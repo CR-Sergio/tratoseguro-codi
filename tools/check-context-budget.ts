@@ -11,6 +11,8 @@ const BUDGETS: readonly { match: RegExp; max: number }[] = [
   { match: /^\.claude\/rules\/[^/]+\.md$/, max: 30 },
 ];
 
+const PNPM_BUILTINS = new Set(["install", "i", "add", "remove", "exec", "dlx", "run", "-r", "--filter", "update", "why"]);
+
 const PATH_ROOTS = /^(\.claude|\.agents|\.github|server|tools|docs|apps|packages|formal|verification|bank-connector)\//;
 
 export function checkContext(
@@ -28,13 +30,13 @@ export function checkContext(
       );
     }
     for (const [, script] of file.text.matchAll(/`pnpm ([\w:-]+)[^`]*`/g)) {
-      if (script !== undefined && !scripts.has(script)) {
+      if (script !== undefined && !scripts.has(script) && !PNPM_BUILTINS.has(script)) {
         errors.push(`${file.path}: names \`pnpm ${script}\`, which is not a script in package.json. Add the script or delete the line.`);
       }
     }
     for (const [, ref] of file.text.matchAll(/`([^`\s]+)`/g)) {
       if (ref === undefined || !PATH_ROOTS.test(ref) || /[<*{]/.test(ref)) continue;
-      if (!exists(ref)) {
+      if (!exists(ref.replace(/:\d+(-\d+)?$/, ""))) {
         errors.push(`${file.path}: names enforcer or path '${ref}', which does not exist. Create it or delete the line.`);
       }
     }

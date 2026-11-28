@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildPost, clip, envVarFor, MAX_TEXT, send } from "../notify.ts";
+import { attachable, buildPost, clip, envVarFor, MAX_TEXT, send } from "../notify.ts";
 
 describe("notify", () => {
+  it("only attaches run logs or temp files, never .env", () => {
+    expect(attachable(".agents/runs/B-1/fail.log")).toBe(true);
+    expect(attachable(".env")).toBe(false);
+    expect(attachable("server/src/kernel/money.ts")).toBe(false);
+  });
+
   it("maps each role to its own environment variable", () => {
     expect(envVarFor("impl")).toBe("DISCORD_WEBHOOK_IMPL");
     expect(envVarFor("verificador-bugs")).toBe("DISCORD_WEBHOOK_VERIFICADOR_BUGS");

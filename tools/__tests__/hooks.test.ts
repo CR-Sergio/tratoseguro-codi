@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decideStop } from "../hooks/check-receipt.ts";
+import { bugProven, countTests, type BugRun } from "../receipt.ts";
+import { taskIdFromChangedFiles } from "../task-context.ts";
 
 const ROOT = process.cwd();
 const SHA = "a".repeat(40);
@@ -22,6 +24,27 @@ describe("decideStop", () => {
   });
   it("lets the worker stop with an OK receipt for its work", () => {
     expect(decideStop(base).stop).toBe(true);
+  });
+});
+
+describe("bug proof", () => {
+  const run = (over: Partial<BugRun>): BugRun => ({ cmd: "", exitCode: 0, outputSha256: "", log: "", failed: 0, passed: 1, suitesNotLoaded: 0, ...over });
+  it("rejects a 'failure' that is only a load error, like a missing import", () => {
+    const loadError = countTests({ numFailedTests: 0, testResults: [{ assertionResults: [] }] });
+    expect(bugProven({ test: "t", base: "b", before: run({ exitCode: 1, ...loadError }), after: run({}) })).toBe(false);
+  });
+  it("accepts a real failing assertion that passes after the fix", () => {
+    expect(bugProven({ test: "t", base: "b", before: run({ exitCode: 1, failed: 1, passed: 0 }), after: run({}) })).toBe(true);
+  });
+  it("rejects an 'after' run with no passing test", () => {
+    expect(bugProven({ test: "t", base: "b", before: run({ exitCode: 1, failed: 1 }), after: run({ passed: 0 }) })).toBe(false);
+  });
+});
+
+describe("task id", () => {
+  it("comes from the one brief a branch adds", () => {
+    expect(taskIdFromChangedFiles([".agents/tasks/B-3.md", "src/x.ts"])).toBe("B-3");
+    expect(taskIdFromChangedFiles([".agents/tasks/B-3.md", ".agents/tasks/F-1.md"])).toBeUndefined();
   });
 });
 
@@ -100,9 +123,10 @@ describe("end to end in a scratch repo: bug receipt and the Stop hook", () => {
     expect(r.status).toBe(0);
     const receipt = JSON.parse(readFileSync(join(repo, ".agents/runs/B-1.json"), "utf8")) as {
       ok: boolean;
-      bug: { before: { exitCode: number }; after: { exitCode: number } };
+      bug: { before: { exitCode: number; failed: number }; after: { exitCode: number } };
     };
     expect(receipt.bug.before.exitCode).not.toBe(0);
+    expect(receipt.bug.before.failed).toBe(1);
     expect(receipt.bug.after.exitCode).toBe(0);
     expect(receipt.ok).toBe(true);
   }, 60_000);
@@ -119,5 +143,10 @@ describe("end to end in a scratch repo: bug receipt and the Stop hook", () => {
     const r = hook();
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("Receipt is for");
+  });
+
+  it("still finds the task after the worker switches to another branch", () => {
+    sh("git", ["switch", "-qc", "wip"]);
+    expect(hook().status).toBe(2);
   });
 });

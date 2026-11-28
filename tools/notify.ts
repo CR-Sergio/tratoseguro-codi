@@ -2,7 +2,8 @@
 // The only way a worker posts to Discord. The webhook URL comes from the cloud
 // environment (DISCORD_WEBHOOK_<ROLE>), never from the repo or the model.
 import { readFileSync, statSync } from "node:fs";
-import { basename } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { readBrief, TaskId } from "../.agents/schema/task-brief.ts";
@@ -13,6 +14,13 @@ export type Role = z.infer<typeof Role>;
 
 export const MAX_TEXT = 1900;
 export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+export function attachable(path: string): boolean {
+  const abs = resolve(path);
+  const inRuns = abs.startsWith(resolve(".agents/runs") + "/");
+  const inTmp = abs.startsWith(resolve(tmpdir()) + "/");
+  return (inRuns || inTmp) && !/^\.env/.test(basename(abs));
+}
 
 export function envVarFor(role: Role): string {
   return `DISCORD_WEBHOOK_${role.toUpperCase().replace(/-/g, "_")}`;
@@ -67,6 +75,7 @@ async function main(): Promise<void> {
   const text = z.string().min(1).parse(values.text);
   const threadId = values.task === undefined ? undefined : readBrief(TaskId.parse(values.task)).threadId;
   const files = values.file.map((path) => {
+    if (!attachable(path)) throw new Error(`${path}: only files under .agents/runs/ or the temp folder can be attached.`);
     if (statSync(path).size > MAX_FILE_BYTES) throw new Error(`${path} is over 25 MB. Attach a smaller log or a link.`);
     return { name: basename(path), bytes: readFileSync(path) };
   });
