@@ -11,6 +11,7 @@ Design lives in the claude.ai Project docs (ARQUITECTURA-Y-PROCESO, DISCORD-SERV
 - `pnpm check:full` — check:fast plus integration tests (needs `DATABASE_URL`).
 - `pnpm test` — unit tests only.
 - `pnpm context:check` — line budgets and dead references in agent context files.
+- `pnpm dev:sim --check` — Node and Postgres 16 ready? In a cloud session Postgres starts from `.claude/cloud/db.sh`.
 - `pnpm receipt <id>` — runs the task's acceptance commands and writes `.agents/runs/<id>.json`.
 - `pnpm lint:briefs` — checks every `.agents/tasks/*.md` TaskBrief.
 - `pnpm board new|set|render|publish|pending` — the PM's board; refuses illegal state changes.
@@ -37,6 +38,7 @@ Prefer adding an enforcer over adding prose.
 | A bug fix proves its new test fails on base and passes on HEAD | `tools/receipt.ts` |
 | Every brief opens with worker.md + poteto-mode and gives pointers, not pasted code | `tools/lint-briefs.ts` |
 | Board states follow the lifecycle; a bug reaches PR_READY only with its test proven | `.agents/schema/board.ts` |
+| A cloud session without pstack or Postgres says so before work starts | `tools/hooks/session-start.ts` |
 | `main` changes only through a PR with `check:fast` and `check:full` green | GitHub ruleset on `main` |
 
 ## Always stop for a human

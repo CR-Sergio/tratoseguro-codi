@@ -13,6 +13,7 @@
   },
   "permissions": {
     "allow": [
+      "Bash(pnpm dev:sim:*)",
       "Bash(pnpm lint:briefs)",
       "Bash(pnpm board:*)",
       "Bash(pnpm receipt:*)",
@@ -43,6 +44,17 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tools/hooks/session-start.ts\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
