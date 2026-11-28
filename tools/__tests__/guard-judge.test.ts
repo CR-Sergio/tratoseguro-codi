@@ -6,7 +6,10 @@ const worker = { toolName: "Edit", isWorker: true, existsOnMain: false };
 
 describe("guard-judge", () => {
   it("blocks a cloud worker from editing CI, hooks, lint or agent rules", () => {
-    for (const filePath of [".github/workflows/ci.yml", ".claude/settings.json", "tools/check-context-budget.ts", "CLAUDE.md"]) {
+    for (const filePath of [
+      ".github/workflows/ci.yml", ".claude/settings.json", "tools/check-context-budget.ts", "CLAUDE.md",
+      ".agents/runs/B-1.json", ".agents/tasks/B-1.md", "package.json", "eslint.config.js", "vitest.config.ts", "tsconfig.json",
+    ]) {
       expect(guard({ ...worker, filePath }).allow).toBe(false);
     }
   });
@@ -30,6 +33,21 @@ describe("guard-judge", () => {
 
   it("ignores tools that do not write files", () => {
     expect(guard({ ...worker, toolName: "Read", filePath: ".github/workflows/ci.yml" }).allow).toBe(true);
+  });
+
+  it("blocks paths outside the repository", () => {
+    expect(guard({ ...worker, filePath: "../elsewhere/x.ts" }).allow).toBe(false);
+  });
+
+  it("resolves paths from the repo root even when the session cwd is a subdirectory", () => {
+    const input = JSON.stringify({ tool_name: "Write", tool_input: { file_path: `${process.cwd()}/tools/receipt.ts` }, cwd: `${process.cwd()}/server` });
+    let status = 0;
+    try {
+      execFileSync("node", ["tools/hooks/guard-judge.ts"], { input, env: { ...process.env, CLAUDE_CODE_REMOTE: "true", CLAUDE_PROJECT_DIR: "" }, stdio: "pipe" });
+    } catch (e) {
+      status = (e as { status: number }).status;
+    }
+    expect(status).toBe(2);
   });
 
   it("exits 2 with the reason when run as a hook in a cloud session", () => {

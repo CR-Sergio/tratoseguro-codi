@@ -15,11 +15,17 @@ export type GuardVerdict = { allow: true } | { allow: false; reason: string };
 
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
-const JUDGE_PREFIXES = [".github/", ".claude/", "tools/", ".agents/worker.md", "CLAUDE.md", "AGENTS.md"];
+const JUDGE_PREFIXES = [
+  ".github/", ".claude/", "tools/", ".agents/", "CLAUDE.md", "AGENTS.md", "package.json", "pnpm-lock.yaml",
+  "pnpm-workspace.yaml", "tsconfig.json", "eslint.config.js", "vitest.config.ts", ".gitignore", ".nvmrc",
+];
 
 export function guard(input: GuardInput): GuardVerdict {
   if (!EDIT_TOOLS.has(input.toolName)) return { allow: true };
   const path = input.filePath;
+  if (path.startsWith("../") || path === "..") {
+    return { allow: false, reason: `${path} is outside the repository. Work only inside the repo.` };
+  }
   if (/(^|\/)\.env(\.|$)/.test(path)) {
     return { allow: false, reason: `${path} holds secrets. Secrets live in the cloud environment settings, never in the repo.` };
   }
@@ -39,9 +45,9 @@ export function guard(input: GuardInput): GuardVerdict {
   return { allow: true };
 }
 
-function existsOnMain(path: string): boolean {
+function existsOnMain(root: string, path: string): boolean {
   try {
-    execFileSync("git", ["cat-file", "-e", `origin/main:${path}`], { stdio: "ignore" });
+    execFileSync("git", ["cat-file", "-e", `origin/main:${path}`], { stdio: "ignore", cwd: root });
     return true;
   } catch {
     return false;
@@ -56,12 +62,13 @@ function main(): void {
   };
   const abs = raw.tool_input?.file_path ?? raw.tool_input?.notebook_path;
   if (raw.tool_name === undefined || abs === undefined) return;
-  const path = relative(raw.cwd ?? process.cwd(), abs);
+  const root = process.env.CLAUDE_PROJECT_DIR ?? execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", cwd: raw.cwd }).trim();
+  const path = relative(root, abs);
   const verdict = guard({
     toolName: raw.tool_name,
     filePath: path,
     isWorker: process.env.CLAUDE_CODE_REMOTE === "true" || process.env.TRATOSEGURO_ROLE === "worker",
-    existsOnMain: existsOnMain(path),
+    existsOnMain: existsOnMain(root, path),
   });
   if (!verdict.allow) {
     process.stderr.write(verdict.reason + "\n");
