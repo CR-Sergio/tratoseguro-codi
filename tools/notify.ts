@@ -18,7 +18,8 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 export function attachable(path: string): boolean {
   const abs = resolve(path);
   const inRuns = abs.startsWith(resolve(".agents/runs") + "/");
-  const inTmp = abs.startsWith(resolve(tmpdir()) + "/");
+  const inRepo = abs.startsWith(resolve(".") + "/");
+  const inTmp = abs.startsWith(resolve(tmpdir()) + "/") && !inRepo;
   return (inRuns || inTmp) && !/^\.env/.test(basename(abs));
 }
 
