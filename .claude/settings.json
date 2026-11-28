@@ -13,6 +13,8 @@
   },
   "permissions": {
     "allow": [
+      "Bash(pnpm lint:briefs)",
+      "Bash(pnpm board:*)",
       "Bash(pnpm receipt:*)",
       "Bash(pnpm notify:*)",
       "Bash(pnpm check:fast)",

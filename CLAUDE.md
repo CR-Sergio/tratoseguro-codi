@@ -12,6 +12,8 @@ Design lives in the claude.ai Project docs (ARQUITECTURA-Y-PROCESO, DISCORD-SERV
 - `pnpm test` — unit tests only.
 - `pnpm context:check` — line budgets and dead references in agent context files.
 - `pnpm receipt <id>` — runs the task's acceptance commands and writes `.agents/runs/<id>.json`.
+- `pnpm lint:briefs` — checks every `.agents/tasks/*.md` TaskBrief.
+- `pnpm board new|set|render|publish|pending` — the PM's board; refuses illegal state changes.
 - `pnpm notify --role <role> --task <id> --text "..." [--file <log>]` — the only way to post to Discord.
 
 ## How work runs
@@ -33,6 +35,8 @@ Prefer adding an enforcer over adding prose.
 | Workers never edit the judge or `.env*` | `tools/hooks/guard-judge.ts` |
 | A worker cannot stop without an OK receipt for its committed work | `tools/hooks/check-receipt.ts` |
 | A bug fix proves its new test fails on base and passes on HEAD | `tools/receipt.ts` |
+| Every brief opens with worker.md + poteto-mode and gives pointers, not pasted code | `tools/lint-briefs.ts` |
+| Board states follow the lifecycle; a bug reaches PR_READY only with its test proven | `.agents/schema/board.ts` |
 | `main` changes only through a PR with `check:fast` and `check:full` green | GitHub ruleset on `main` |
 
 ## Always stop for a human

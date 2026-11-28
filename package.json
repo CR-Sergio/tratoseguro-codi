@@ -12,10 +12,12 @@
     "context:check": "node tools/check-context-budget.ts",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration --passWithNoTests",
-    "check:fast": "pnpm typecheck && pnpm lint && pnpm context:check && pnpm test",
+    "check:fast": "pnpm typecheck && pnpm lint && pnpm context:check && pnpm lint:briefs && pnpm test",
     "check:full": "pnpm check:fast && pnpm test:integration",
     "receipt": "node tools/receipt.ts",
-    "notify": "node tools/notify.ts"
+    "notify": "node tools/notify.ts",
+    "lint:briefs": "node tools/lint-briefs.ts",
+    "board": "node tools/board.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
