@@ -6,8 +6,8 @@ const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.ur
 };
 
 describe("CI entry points", () => {
-  it("check:fast runs typecheck, lint and unit tests", () => {
-    expect(pkg.scripts["check:fast"]).toBe("pnpm typecheck && pnpm lint && pnpm test");
+  it("check:fast runs typecheck, lint, context budget and unit tests", () => {
+    expect(pkg.scripts["check:fast"]).toBe("pnpm typecheck && pnpm lint && pnpm context:check && pnpm test");
   });
 
   it("check:full runs check:fast plus integration tests", () => {
