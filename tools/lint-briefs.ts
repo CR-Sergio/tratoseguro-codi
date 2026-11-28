@@ -14,7 +14,7 @@ export function lintBrief(file: string, text: string, exists: (p: string) => boo
   try {
     const meta = parseBrief(text);
     if (!file.endsWith(`/${meta.id}.md`)) errors.push(`${file}: id ${meta.id} does not match the file name.`);
-    for (const p of meta.pointers) if (!exists(p)) errors.push(`${file}: pointer '${p}' does not exist.`);
+    for (const p of meta.pointers) if (!exists(p.replace(/:\d+(-\d+)?$/, ""))) errors.push(`${file}: pointer '${p}' does not exist.`);
     if (meta.zone === "red" && meta.kind === "feature" && meta.acceptance.length === 0) {
       errors.push(`${file}: a red-zone task needs acceptance commands beyond check:fast.`);
     }

@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { BoardEntry, State, transition, Verdict, type Evidence } from "../.agents/schema/board.ts";
 import { TaskId } from "../.agents/schema/task-brief.ts";
-import type { Receipt } from "./receipt.ts";
+import { bugProven, type Receipt } from "./receipt.ts";
 import { clip } from "./notify.ts";
 
 const DIR = ".agents/board";
@@ -17,7 +17,7 @@ export function evidenceFor(id: string, readReceipt: (id: string) => Receipt | u
   const r = readReceipt(id);
   return {
     receiptOk: r?.ok === true,
-    bugProven: r?.ok === true && r.bug !== undefined && r.bug.before.exitCode !== 0 && r.bug.after.exitCode === 0,
+    bugProven: r?.ok === true && r.bug !== undefined && bugProven(r.bug),
   };
 }
 
@@ -80,6 +80,10 @@ async function main(): Promise<void> {
     options: { pr: { type: "string" }, verdict: { type: "string" } },
   });
   const [cmd, ...args] = positionals;
+  if ((cmd === "new" || cmd === "set") && process.env.CLAUDE_CODE_REMOTE === "true") {
+    console.error("Only the PM changes the board. Workers report through pnpm notify and their receipt.");
+    process.exit(1);
+  }
   const now = new Date().toISOString();
   switch (cmd) {
     case "new": {

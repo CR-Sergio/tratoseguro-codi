@@ -45,6 +45,16 @@ describe("board lifecycle", () => {
     expect(resumed.ok && resumed.entry.resumeTo).toBeUndefined();
   });
 
+  it("does not let BLOCKED skip ahead to work it never reached", () => {
+    const blocked = transition(feature("IDEA"), "BLOCKED", none, NOW);
+    expect(blocked.ok && transition(blocked.entry, "IN_PROGRESS", none, NOW).ok).toBe(false);
+  });
+
+  it("drops a PASS verdict when work goes back, so a new verifier must run", () => {
+    const back = transition(feature("VERIFYING", { verdict: "PASS", pr: "https://github.com/x/y/pull/1" }), "IN_PROGRESS", none, NOW);
+    expect(back.ok && back.entry.verdict).toBeUndefined();
+  });
+
   it("treats MERGED as final", () => {
     expect(transition(bug("MERGED"), "BLOCKED", none, NOW).ok).toBe(false);
   });
