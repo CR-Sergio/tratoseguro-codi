@@ -4,8 +4,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { taskIdFromBranch } from "../../.agents/schema/task-brief.ts";
 import { DEFAULT_DATABASE_URL } from "../../server/src/sim/health.ts";
+import { currentTaskId } from "../task-context.ts";
 
 export function findPstack(pluginRoots: readonly string[]): boolean {
   const walk = (dir: string, depth: number): boolean => {
@@ -32,8 +32,7 @@ function main(): void {
     appendFileSync(envFile, `export DATABASE_URL=${DEFAULT_DATABASE_URL}\n`);
   }
   const pstack = findPstack([join(homedir(), ".claude/plugins")]);
-  const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
-  const taskId = taskIdFromBranch(branch);
+  const taskId = currentTaskId();
   for (const line of sessionContext(pstack, db.status === 0, taskId)) console.log(line);
   if (taskId !== undefined && process.env.DISCORD_WEBHOOK_IMPL !== undefined) {
     const role = taskId.startsWith("B-") ? "fix" : "impl";
