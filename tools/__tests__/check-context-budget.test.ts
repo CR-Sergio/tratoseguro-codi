@@ -33,6 +33,11 @@ describe("check-context-budget", () => {
     expect(checkContext([{ path: "CLAUDE.md", text }], scripts, exists)).toEqual([]);
   });
 
+  it("accepts pnpm builtins and path:line pointers", () => {
+    const text = "`pnpm install --frozen-lockfile`, `pnpm exec vitest`, `tools/check-context-budget.ts:12`";
+    expect(checkContext([{ path: "CLAUDE.md", text }], scripts, exists)).toEqual([]);
+  });
+
   it("passes on this repository", () => {
     expect(() => execFileSync("node", ["tools/check-context-budget.ts"], { stdio: "pipe" })).not.toThrow();
   });
