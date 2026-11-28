@@ -45,13 +45,15 @@ export function transition(entry: BoardEntry, to: State, evidence: Evidence, now
     return { ok: true, entry: { ...entry, state: to, ...(resumeTo === undefined ? {} : { resumeTo }), updatedAt: now } };
   }
   if (from === "BLOCKED" || from === "GAP") {
-    if (to !== entry.resumeTo && to !== WORK_STATE[entry.kind]) return deny(`Resume to ${entry.resumeTo ?? "?"} or ${WORK_STATE[entry.kind]}.`);
+    if (to !== entry.resumeTo) return deny(`Resume to ${entry.resumeTo ?? "?"}, where it stopped.`);
     const resumed: BoardEntry = { ...entry, state: to, updatedAt: now };
     delete resumed.resumeTo;
     return { ok: true, entry: resumed };
   }
   if (from === "VERIFYING" && to === WORK_STATE[entry.kind]) {
-    return { ok: true, entry: { ...entry, state: to, updatedAt: now } };
+    const back: BoardEntry = { ...entry, state: to, updatedAt: now };
+    delete back.verdict;
+    return { ok: true, entry: back };
   }
   if (nextInFlow(entry.kind, from) !== to) return deny(`The next state is ${nextInFlow(entry.kind, from) ?? "none"}.`);
   if (to === "VERIFYING" && !evidence.receiptOk) return deny(`No OK receipt in .agents/runs/${entry.id}.json.`);

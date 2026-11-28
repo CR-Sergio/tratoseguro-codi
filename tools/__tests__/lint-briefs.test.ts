@@ -27,6 +27,10 @@ describe("lint-briefs", () => {
     expect(lintBrief(".agents/tasks/F-2.md", brief(), exists)).toEqual([expect.stringContaining("does not match")]);
   });
 
+  it("accepts path:line pointers", () => {
+    expect(lintBrief(".agents/tasks/F-1.md", brief("", meta({ pointers: ["tools/receipt.ts:12-30"] })), exists)).toEqual([]);
+  });
+
   it("requires bugs to name their new failing test file", () => {
     expect(lintBrief(".agents/tasks/B-1.md", brief("", meta({ id: "B-1", kind: "bug", playbook: "bug-fix" })), exists)).toHaveLength(1);
   });
