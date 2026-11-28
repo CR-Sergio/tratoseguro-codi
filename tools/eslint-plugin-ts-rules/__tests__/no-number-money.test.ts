@@ -15,9 +15,10 @@ const err = { message: MESSAGE };
 describe("money names", () => {
   it.each([
     ["amount", true], ["AMOUNT_DUE", true], ["amountDue", true], ["maxDealAmount", true],
-    ["price_centavos", true], ["fees", true], ["due", true], ["monto", true],
+    ["price_centavos", true], ["fees", true], ["feeTotal", true], ["monto", true],
     ["dueAt", false], ["feeBps", false], ["totalCount", false], ["chargeId", false],
     ["balanceId", false], ["receivedAt", false], ["inspectionHours", false], ["feeRate", false],
+    ["total", false], ["due", false], ["timeoutDue", false], ["subtotal", false],
   ])("%s → %s", (name, expected) => {
     expect(isMoneyName(name)).toBe(expected);
   });
@@ -36,6 +37,8 @@ tester.run("no-number-money", noNumberMoney as never, {
     "interface Row { amount_centavos: bigint }",
     "declare const maxDealAmount: Mxn;",
     "const amount = mxn.add(a, b);",
+    "const page = { total: 3 }; let total = 0; interface Page { total: number }",
+    "const timeoutDue = Math.round(1.5);",
   ],
   invalid: [
     { code: "function pay(amount: number) {}", errors: [err] },
@@ -52,6 +55,7 @@ tester.run("no-number-money", noNumberMoney as never, {
     { code: "let amounts: readonly number[] = [];", errors: [err] },
     { code: "type Price = number;", errors: [err] },
     { code: "balance += 100;", errors: [err] },
+    { code: "interface Charge { amountDue: number }", errors: [err] },
   ],
 });
 
