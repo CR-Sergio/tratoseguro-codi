@@ -5,8 +5,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { taskIdFromBranch } from "../../.agents/schema/task-brief.ts";
 import type { Receipt } from "../receipt.ts";
+import { currentTaskId } from "../task-context.ts";
 
 export const MAX_BLOCKS = 8;
 
@@ -34,7 +34,7 @@ export function decideStop(s: ReceiptState): StopVerdict {
 const git = (args: string[]): string => execFileSync("git", args, { encoding: "utf8" }).trim();
 
 function readState(): ReceiptState {
-  const taskId = taskIdFromBranch(git(["rev-parse", "--abbrev-ref", "HEAD"]));
+  const taskId = currentTaskId();
   const dirty = git(["status", "--porcelain", "--", ".", ":!.agents/runs"]) !== "";
   const workSha = git(["log", "-1", "--format=%H", "--", ".", ":!.agents/runs"]);
   const file = taskId === undefined ? undefined : `.agents/runs/${taskId}.json`;
@@ -42,8 +42,8 @@ function readState(): ReceiptState {
   return { taskId, dirty, workSha, receipt };
 }
 
-function bumpBlocks(sessionId: string): number {
-  const counter = join(tmpdir(), `check-receipt-${sessionId}`);
+function bumpBlocks(key: string): number {
+  const counter = join(tmpdir(), `check-receipt-${key.replace(/[^\w-]/g, "_")}`);
   const n = (existsSync(counter) ? Number(readFileSync(counter, "utf8")) : 0) + 1;
   writeFileSync(counter, String(n));
   return n;
@@ -52,11 +52,12 @@ function bumpBlocks(sessionId: string): number {
 function main(): void {
   const isWorker = process.env.CLAUDE_CODE_REMOTE === "true" || process.env.TRATOSEGURO_ROLE === "worker";
   if (!isWorker) return;
-  const input = JSON.parse(readFileSync(0, "utf8")) as { session_id?: string };
+  const input = JSON.parse(readFileSync(0, "utf8")) as { session_id?: string; agent_id?: string };
   const verdict = decideStop(readState());
   if (verdict.stop) return;
-  if (bumpBlocks(input.session_id ?? "unknown") > MAX_BLOCKS) {
+  if (bumpBlocks(`${input.session_id ?? "unknown"}-${input.agent_id ?? "main"}`) > MAX_BLOCKS) {
     process.stdout.write(`BLOCKED after ${String(MAX_BLOCKS)} stop attempts: ${verdict.reason}\n`);
+    process.stderr.write(`Gate released after ${String(MAX_BLOCKS)} blocks. Report BLOCKED in your thread with pnpm notify.\n`);
     return;
   }
   process.stderr.write(verdict.reason + "\n");
