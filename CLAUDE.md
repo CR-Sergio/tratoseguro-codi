@@ -11,6 +11,8 @@ Design lives in the claude.ai Project docs (ARQUITECTURA-Y-PROCESO, DISCORD-SERV
 - `pnpm check:full` — check:fast plus integration tests (needs `DATABASE_URL`).
 - `pnpm test` — unit tests only.
 - `pnpm context:check` — line budgets and dead references in agent context files.
+- `pnpm receipt <id>` — runs the task's acceptance commands and writes `.agents/runs/<id>.json`.
+- `pnpm notify --role <role> --task <id> --text "..." [--file <log>]` — the only way to post to Discord.
 
 ## How work runs
 
@@ -29,6 +31,8 @@ Prefer adding an enforcer over adding prose.
 |---|---|
 | Context files stay short and reference only real commands and paths | `tools/check-context-budget.ts` |
 | Workers never edit the judge or `.env*` | `tools/hooks/guard-judge.ts` |
+| A worker cannot stop without an OK receipt for its committed work | `tools/hooks/check-receipt.ts` |
+| A bug fix proves its new test fails on base and passes on HEAD | `tools/receipt.ts` |
 | `main` changes only through a PR with `check:fast` and `check:full` green | GitHub ruleset on `main` |
 
 ## Always stop for a human
