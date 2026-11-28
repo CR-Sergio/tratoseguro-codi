@@ -9,9 +9,10 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "context:check": "node tools/check-context-budget.ts",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration --passWithNoTests",
-    "check:fast": "pnpm typecheck && pnpm lint && pnpm test",
+    "check:fast": "pnpm typecheck && pnpm lint && pnpm context:check && pnpm test",
     "check:full": "pnpm check:fast && pnpm test:integration"
   },
   "devDependencies": {
