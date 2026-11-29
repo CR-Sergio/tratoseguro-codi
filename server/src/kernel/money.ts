@@ -64,9 +64,11 @@ function allocate(total: Mxn, weights: readonly number[]): readonly Mxn[] {
 }
 
 function toDecimalString(amount: Mxn): string {
-  const pesos = amount / 100n;
-  const centavos = (amount < 0n ? 0n - amount : amount) % 100n;
-  return `${pesos.toString()}.${centavos.toString().padStart(2, "0")}`;
+  const negative = amount < 0n;
+  const abs: bigint = negative ? 0n - amount : amount;
+  const pesos = abs / 100n;
+  const centavos = abs % 100n;
+  return `${negative ? "-" : ""}${pesos.toString()}.${centavos.toString().padStart(2, "0")}`;
 }
 
 export const mxn = {
