@@ -24,10 +24,23 @@ export function sessionContext(h: SessionHealth): string[] {
   const lines: string[] = [];
   if (!h.depsOk) lines.push("WARNING: dependencies are missing and `pnpm install --frozen-lockfile` failed. Report BLOCKED: setup failed. Do not start the task.");
   if (h.depsInstalledNow) lines.push("WARNING: the environment setup script did not install dependencies; this hook installed them. Tell the humans to fix the setup script.");
-  if (!h.pstack) lines.push("WARNING: pstack is NOT loaded in this session. Report BLOCKED: pstack missing. Do not start the task.");
+  if (!h.pstack) {
+    lines.push(
+      "WARNING: pstack was not found on disk at session start (account plugins may still be syncing). Check your skills list: if `pstack:poteto-mode` is there, continue; if it is not, report BLOCKED: pstack missing and do not start the task.",
+    );
+  }
   if (!h.dbOk) lines.push("WARNING: Postgres did not start. Run `sh .claude/cloud/db.sh` and read its error before anything else.");
   if (h.taskId !== undefined) lines.push(`Your task is ${h.taskId}. Read .agents/tasks/${h.taskId}.md.`);
   return lines;
+}
+
+// Account plugins are copied in while the session starts, so the first look can miss them.
+function waitForPstack(roots: readonly string[], tries = 15): boolean {
+  for (let i = 0; i < tries; i++) {
+    if (findPstack(roots)) return true;
+    spawnSync("sleep", ["1"]);
+  }
+  return false;
 }
 
 function ensureDeps(): { depsOk: boolean; depsInstalledNow: boolean } {
@@ -45,7 +58,7 @@ function main(): void {
   if (envFile !== undefined && process.env.DATABASE_URL === undefined) {
     appendFileSync(envFile, `export DATABASE_URL=${DEFAULT_DATABASE_URL}\n`);
   }
-  const pstack = findPstack([join(homedir(), ".claude/plugins")]);
+  const pstack = waitForPstack([join(homedir(), ".claude/plugins")]);
   const taskId = currentTaskId();
   for (const line of sessionContext({ ...deps, pstack, dbOk: db.status === 0, taskId })) console.log(line);
   if (taskId !== undefined && deps.depsOk && process.env.DISCORD_WEBHOOK_IMPL !== undefined) {
