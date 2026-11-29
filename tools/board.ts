@@ -1,5 +1,5 @@
 // `pnpm board <command>`: the PM's only way to change .agents/board, and the #tablero renderer.
-//   new <id> <feature|bug> <title>     create an entry (IDEA or REPORTED)
+//   new <id> <feature|bug> <title> [--thread <id>]   create an entry (IDEA or REPORTED)
 //   set <id> <STATE> [--pr <url>] [--verdict <V>]   move it, if the lifecycle allows
 //   render                             print the #tablero message
 //   publish                            edit the pinned #tablero message through its webhook
@@ -77,7 +77,7 @@ async function publish(): Promise<void> {
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { pr: { type: "string" }, verdict: { type: "string" } },
+    options: { pr: { type: "string" }, verdict: { type: "string" }, thread: { type: "string" } },
   });
   const [cmd, ...args] = positionals;
   if ((cmd === "new" || cmd === "set") && process.env.CLAUDE_CODE_REMOTE === "true") {
@@ -92,7 +92,8 @@ async function main(): Promise<void> {
       if (existsSync(`${DIR}/${id}.json`)) throw new Error(`${id} already exists.`);
       const k = kind === "bug" ? "bug" : kind === "feature" ? "feature" : undefined;
       if (k === undefined || !id.startsWith(k === "bug" ? "B-" : "F-")) throw new Error("Use `new F-<n> feature <title>` or `new B-<n> bug <title>`.");
-      save({ id, kind: k, title: title.join(" "), state: k === "bug" ? "REPORTED" : "IDEA", updatedAt: now });
+      const entry: BoardEntry = { id, kind: k, title: title.join(" "), state: k === "bug" ? "REPORTED" : "IDEA", updatedAt: now };
+      save(BoardEntry.parse(values.thread === undefined ? entry : { ...entry, threadId: values.thread }) as BoardEntry);
       return;
     }
     case "set": {

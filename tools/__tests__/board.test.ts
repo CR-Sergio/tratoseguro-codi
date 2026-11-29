@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { transition, type BoardEntry, type Evidence } from "../../.agents/schema/board.ts";
+import { BoardEntry as BoardEntrySchema, transition, type BoardEntry, type Evidence } from "../../.agents/schema/board.ts";
 import { pending, render } from "../board.ts";
 
 const NOW = "2026-11-28T20:00:00.000Z";
@@ -57,6 +57,13 @@ describe("board lifecycle", () => {
 
   it("treats MERGED as final", () => {
     expect(transition(bug("MERGED"), "BLOCKED", none, NOW).ok).toBe(false);
+  });
+});
+
+describe("board entry", () => {
+  it("keeps the Discord thread id so every update lands in the same thread", () => {
+    expect(BoardEntrySchema.parse(bug("REPORTED", { threadId: "1576999999999999999" })).threadId).toBe("1576999999999999999");
+    expect(() => BoardEntrySchema.parse(bug("REPORTED", { threadId: "not-an-id" }))).toThrow();
   });
 });
 
