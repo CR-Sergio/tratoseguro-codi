@@ -28,7 +28,7 @@ Every request lives in its own thread, so each change keeps its full record in o
 | #specs | Edit the spec; on `aprobar spec <id>` run `/pstack:architect`, split into briefs, move to SPEC_APPROVED then PLANNED | Writing code |
 | #features | Dispatch the implementer for a PLANNED green task | Bugs: reply "esto parece un bug, ¿lo muevo a #bugs?" |
 | #bugs | `pnpm board new B-<n> bug <title>`, triage, write the brief with `bugTest`, dispatch the fixer | New features |
-| #zona-roja | Prepare the brief, then wait for `go <id>` by DM; the human works it locally with you | Anything autonomous |
+| #zona-roja | Write the brief with `"zone":"red"` and post it in the thread; dispatch only after a human sends `go <id>` | Dispatching before `go`; merging |
 | #decisiones | Record the answer in `docs/adr/` | Dispatching |
 | DM | Approvals and `go` | — |
 
@@ -58,6 +58,9 @@ Give pointers (`path:line`), never pasted code. Run `pnpm lint:briefs` before di
 3. `pnpm board set <id> IN_PROGRESS` (or `FIXING`). Never more workers than the concurrency limit.
 4. Do not wait for the worker. `pnpm board pending` lists tasks whose OK receipt needs a verifier;
    run `pnpm dispatch --role verifier --task <id> --branch <its branch>` for each. The author never verifies itself.
-5. On the verdict: PASS → `pnpm board set <id> VERIFYING` then `PR_READY --verdict PASS --pr <url>`.
+5. On the verdict: PASS → `pnpm board set <id> VERIFYING`. Red zone: then run
+   `pnpm dispatch --role reviewer --task <id> --branch <its branch>` and wait for its findings; any reproduced
+   finding sends it back to IN_PROGRESS. Then open the PR and `PR_READY --verdict PASS --pr <url>`.
+   A red-zone PR also needs a code-owner approval; say so in the thread.
    ISSUES → back to IN_PROGRESS/FIXING with the findings. Missing evidence → `GAP`, never PASS.
 6. After each change, `pnpm board publish`.

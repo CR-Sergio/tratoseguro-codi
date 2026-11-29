@@ -1,7 +1,7 @@
 # TratoSeguro CoDi
 
 P2P escrow over CoDi/SPEI. TypeScript strict, Node 22, pnpm, Postgres 16.
-Design lives in the claude.ai Project docs (ARQUITECTURA-Y-PROCESO, DISCORD-SERVIDOR, PLAN-ARRANQUE).
+Build against `docs/design/` (types and invariants). Planning docs stay in the claude.ai Project.
 
 @.claude/pstack-models.md
 
@@ -16,7 +16,7 @@ Design lives in the claude.ai Project docs (ARQUITECTURA-Y-PROCESO, DISCORD-SERV
 - `pnpm lint:briefs` — checks every `.agents/tasks/*.md` TaskBrief.
 - `pnpm board new|set|render|publish|pending` — the PM's board; refuses illegal state changes.
 - `pnpm thread --channel <id> --message <id> --name "<id> · <title>"` — opens the Discord thread for a new request.
-- `pnpm dispatch --role worker|verifier --task <id> --branch <branch>` — PM only: starts one cloud session.
+- `pnpm dispatch --role worker|verifier|reviewer --task <id> --branch <branch>` — PM only: starts one cloud session.
 - `pnpm notify --role <role> --task <id> --text "..." [--file <log>]` — the only way to post to Discord.
 
 ## How work runs
@@ -36,6 +36,7 @@ Prefer adding an enforcer over adding prose.
 |---|---|
 | Context files stay short and reference only real commands and paths | `tools/check-context-budget.ts` |
 | Workers never edit the judge or `.env*` | `tools/hooks/guard-judge.ts` |
+| `domain/` does no I/O and reads no clock; switches over unions are exhaustive | `tools/eslint-domain-purity.ts` |
 | A worker cannot stop without an OK receipt for its committed work | `tools/hooks/check-receipt.ts` |
 | A bug fix proves its new test fails on base and passes on HEAD | `tools/receipt.ts` |
 | Every brief opens with worker.md + poteto-mode and gives pointers, not pasted code | `tools/lint-briefs.ts` |
