@@ -1,0 +1,37 @@
+{
+  "id": "B-1",
+  "sha": "68c1ca14fd81eb25ae09156fedb8c873d9fc6a90",
+  "branch": "agent/B-1-negative-centavos-sign",
+  "createdAt": "2026-11-29T18:31:00.171Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "fa4e4b5943fe49dec42553465dbd819aab2b19ea252a019c67edc52683979468",
+      "log": ".agents/runs/B-1/cmd-0.log"
+    }
+  ],
+  "bug": {
+    "test": "server/src/kernel/money.bug-1.test.ts",
+    "base": "2ad2a391ead582a7144606ca12e2f47bb78ca2c5",
+    "before": {
+      "cmd": "pnpm exec vitest run server/src/kernel/money.bug-1.test.ts --reporter=default --reporter=json --outputFile.json=/tmp/receipt-B-1-fail-1795977058562.json",
+      "exitCode": 1,
+      "outputSha256": "024c23609cd420f64b6b48691e47f985c93050e916f6d0b5f422de1c4e195efe",
+      "log": ".agents/runs/B-1/fail.log",
+      "failed": 3,
+      "passed": 2,
+      "suitesNotLoaded": 0
+    },
+    "after": {
+      "cmd": "pnpm exec vitest run server/src/kernel/money.bug-1.test.ts --reporter=default --reporter=json --outputFile.json=/tmp/receipt-B-1-pass-1795977059319.json",
+      "exitCode": 0,
+      "outputSha256": "df1012fc997fa73997692fc13b4383f25cf36c6e87ff0f52d94d8bb249d983a3",
+      "log": ".agents/runs/B-1/pass.log",
+      "failed": 0,
+      "passed": 5,
+      "suitesNotLoaded": 0
+    }
+  },
+  "ok": true
+}
