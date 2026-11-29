@@ -1,10 +1,10 @@
 // `pnpm dev:sim --check`: is this machine ready to run TratoSeguro? Exit 0 only if every check passes.
 // The simulators themselves arrive in P1; this is the Doctor step they will extend.
 import pg from "pg";
+import { DEFAULT_DATABASE_URL } from "./database-url.ts";
 
 export type Check = { name: string; ok: boolean; detail: string };
 
-export const DEFAULT_DATABASE_URL = "postgres://tratoseguro:tratoseguro@localhost:5432/tratoseguro";
 
 export function checkNode(version: string): Check {
   const major = Number(/^v(\d+)/.exec(version)?.[1] ?? 0);

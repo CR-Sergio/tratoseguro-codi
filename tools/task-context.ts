@@ -1,7 +1,12 @@
 // Which task is this checkout working on? The branch name when it follows agent/<id>-<slug>;
 // otherwise the one TaskBrief this branch adds over origin/main. Switching branches does not hide it.
 import { execFileSync } from "node:child_process";
-import { taskIdFromBranch, type TaskId } from "../.agents/schema/task-brief.ts";
+import type { TaskId } from "../.agents/schema/task-brief.ts";
+
+// No npm imports here: the SessionStart and Stop hooks load this before dependencies may exist.
+export function taskIdFromBranch(branch: string): TaskId | undefined {
+  return /^agent\/([FB]-\d+)-/.exec(branch)?.[1];
+}
 
 export function taskIdFromChangedFiles(files: readonly string[]): TaskId | undefined {
   const ids = [...new Set(files.flatMap((f) => /^\.agents\/tasks\/([FB]-\d+)\.md$/.exec(f)?.[1] ?? []))];
