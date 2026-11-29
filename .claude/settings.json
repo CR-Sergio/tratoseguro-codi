@@ -13,6 +13,11 @@
   },
   "permissions": {
     "allow": [
+      "Bash(pnpm dev:sim:*)",
+      "Bash(pnpm lint:briefs)",
+      "Bash(pnpm board:*)",
+      "Bash(pnpm receipt:*)",
+      "Bash(pnpm notify:*)",
       "Bash(pnpm check:fast)",
       "Bash(pnpm check:full)",
       "Bash(pnpm test:*)",
@@ -43,6 +48,17 @@
     ]
   },
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tools/hooks/session-start.ts\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit",
@@ -51,6 +67,28 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/tools/hooks/guard-judge.ts\"",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tools/hooks/check-receipt.ts\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/tools/hooks/check-receipt.ts\"",
+            "timeout": 30
           }
         ]
       }
