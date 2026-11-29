@@ -44,8 +44,12 @@ let remote: { entries: BoardEntry[]; receipts: Map<string, Receipt> } | undefine
 
 function loadRemote(): NonNullable<typeof remote> {
   if (remote !== undefined) return remote;
-  git("fetch", "--quiet", "--prune", "origin", "+refs/heads/agent/*:refs/remotes/origin/agent/*");
+  git("fetch", "--quiet", "--prune", "origin", "+refs/heads/agent/*:refs/remotes/origin/agent/*", "+refs/heads/main:refs/remotes/origin/main");
   remote = { entries: [], receipts: new Map() };
+  for (const f of (git("ls-tree", "--name-only", `origin/main:${DIR}`) ?? "").split(/\r?\n/).filter((n) => n.endsWith(".json"))) {
+    const entry = git("show", `origin/main:${DIR}/${f}`);
+    if (entry !== undefined) remote.entries.push(onMain(BoardEntry.parse(JSON.parse(entry)) as BoardEntry));
+  }
   for (const { id, ref } of agentBranches(git("for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/agent/") ?? "")) {
     const entry = git("show", `${ref}:${DIR}/${id}.json`);
     if (entry !== undefined) remote.entries.push(BoardEntry.parse(JSON.parse(entry)) as BoardEntry);
@@ -55,11 +59,18 @@ function loadRemote(): NonNullable<typeof remote> {
   return remote;
 }
 
+// An entry reaches main only through its task's PR, and it leaves the branch as PR_READY.
+// So PR_READY on main means that PR merged: no board-only PR to record it.
+export function onMain(e: BoardEntry): BoardEntry {
+  return e.state === "PR_READY" ? { ...e, state: "MERGED" } : e;
+}
+
 export function newest(local: readonly BoardEntry[], pushed: readonly BoardEntry[]): BoardEntry[] {
   const byId = new Map<string, BoardEntry>();
   for (const e of [...pushed, ...local]) {
     const seen = byId.get(e.id);
-    if (seen === undefined || e.updatedAt >= seen.updatedAt) byId.set(e.id, e);
+    if (seen?.state === "MERGED") continue;
+    if (seen === undefined || e.state === "MERGED" || e.updatedAt >= seen.updatedAt) byId.set(e.id, e);
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
 }

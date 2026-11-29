@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BoardEntry as BoardEntrySchema, transition, type BoardEntry, type Evidence } from "../../.agents/schema/board.ts";
-import { agentBranches, newest, pending, render } from "../board.ts";
+import { agentBranches, newest, onMain, pending, render } from "../board.ts";
 
 const NOW = "2026-11-28T20:00:00.000Z";
 const none: Evidence = { receiptOk: false, bugProven: false };
@@ -98,5 +98,20 @@ describe("board across agent branches", () => {
   it("keeps the newer copy when main's checkout and the branch disagree", () => {
     expect(newest([entry("BLOCKED", "2026-11-29T09:00:00Z")], [entry("FIXING", "2026-11-29T10:00:00Z")])[0]?.state).toBe("FIXING");
     expect(newest([entry("VERIFYING", "2026-11-29T11:00:00Z")], [entry("FIXING", "2026-11-29T10:00:00Z")])[0]?.state).toBe("VERIFYING");
+  });
+});
+
+describe("merged tasks", () => {
+  const e = (state: BoardEntry["state"], updatedAt: string): BoardEntry => ({ id: "B-1", kind: "bug", title: "t", state, updatedAt });
+
+  it("reads PR_READY on main as MERGED, because the entry only reaches main through its PR", () => {
+    expect(onMain(e("PR_READY", "2026-11-29T19:02:58Z")).state).toBe("MERGED");
+    expect(onMain(e("FIXING", "2026-11-29T19:02:58Z")).state).toBe("FIXING");
+  });
+
+  it("keeps MERGED even when a stale local copy is as new or newer", () => {
+    const merged = onMain(e("PR_READY", "2026-11-29T19:02:58Z"));
+    expect(newest([e("PR_READY", "2026-11-29T19:02:58Z")], [merged])[0]?.state).toBe("MERGED");
+    expect(newest([e("VERIFYING", "2026-11-29T20:00:00Z")], [merged])[0]?.state).toBe("MERGED");
   });
 });
