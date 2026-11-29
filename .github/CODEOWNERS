@@ -1,0 +1,24 @@
+# Red zone: changes here need an approving review from a code owner who is not the PR author.
+# Agent PRs are opened as CR-Sergio, so in practice Xraight approves them (four eyes).
+# Everything not listed is the green zone: CI checks only, no review required.
+
+# Money and the deal state machine
+/server/src/modules/ledger/        @CR-Sergio @Xraight
+/server/src/modules/payments/      @CR-Sergio @Xraight
+/server/src/modules/deals/domain/  @CR-Sergio @Xraight
+/server/src/kernel/money.ts        @CR-Sergio @Xraight
+/server/migrations/                @CR-Sergio @Xraight
+/formal/                           @CR-Sergio @Xraight
+
+# The judge: CI, agent rules, hooks, lint rules and the build config they rely on
+/.github/                          @CR-Sergio @Xraight
+/.claude/                          @CR-Sergio @Xraight
+/.agents/schema/                   @CR-Sergio @Xraight
+/.agents/worker.md                 @CR-Sergio @Xraight
+/tools/                            @CR-Sergio @Xraight
+/CLAUDE.md                         @CR-Sergio @Xraight
+/package.json                      @CR-Sergio @Xraight
+/pnpm-lock.yaml                    @CR-Sergio @Xraight
+/tsconfig.json                     @CR-Sergio @Xraight
+/eslint.config.js                  @CR-Sergio @Xraight
+/vitest.config.ts                  @CR-Sergio @Xraight
