@@ -53,10 +53,11 @@ Give pointers (`path:line`), never pasted code. Run `pnpm lint:briefs` before di
 ## Dispatch (one task, one cloud session, one branch)
 
 1. Commit the brief and the board entry on `agent/<id>-<slug>` and push it.
-2. Run `claude --cloud "Read .agents/tasks/<id>.md and follow it."` from that branch.
+2. Run `pnpm dispatch --role worker --task <id> --branch agent/<id>-<slug>`. Post the printed session URL
+   in the request's thread. `claude --cloud` does not work here; it needs an interactive terminal.
 3. `pnpm board set <id> IN_PROGRESS` (or `FIXING`). Never more workers than the concurrency limit.
 4. Do not wait for the worker. `pnpm board pending` lists tasks whose OK receipt needs a verifier;
-   launch a **new** cloud session with the `verifier` agent for each. The author never verifies itself.
+   run `pnpm dispatch --role verifier --task <id> --branch <its branch>` for each. The author never verifies itself.
 5. On the verdict: PASS → `pnpm board set <id> VERIFYING` then `PR_READY --verdict PASS --pr <url>`.
    ISSUES → back to IN_PROGRESS/FIXING with the findings. Missing evidence → `GAP`, never PASS.
 6. After each change, `pnpm board publish`.
