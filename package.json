@@ -9,19 +9,30 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
+    "context:check": "node tools/check-context-budget.ts",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration --passWithNoTests",
-    "check:fast": "pnpm typecheck && pnpm lint && pnpm test",
-    "check:full": "pnpm check:fast && pnpm test:integration"
+    "check:fast": "pnpm typecheck && pnpm lint && pnpm context:check && pnpm lint:briefs && pnpm test",
+    "check:full": "pnpm check:fast && pnpm test:integration",
+    "receipt": "node tools/receipt.ts",
+    "notify": "node tools/notify.ts",
+    "lint:briefs": "node tools/lint-briefs.ts",
+    "board": "node tools/board.ts",
+    "dev:sim": "node server/src/sim/health.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.7",
+    "@types/pg": "8.23.1",
     "@typescript-eslint/parser": "8.74.0",
     "@typescript-eslint/utils": "8.74.0",
     "eslint": "10.16.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "zod": "4.6.7"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
   }
 }
