@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BoardEntry as BoardEntrySchema, transition, type BoardEntry, type Evidence } from "../../.agents/schema/board.ts";
-import { pending, render } from "../board.ts";
+import { agentBranches, newest, pending, render } from "../board.ts";
 
 const NOW = "2026-11-28T20:00:00.000Z";
 const none: Evidence = { receiptOk: false, bugProven: false };
@@ -78,5 +78,25 @@ describe("board output", () => {
   it("lists work whose OK receipt waits for a verifier", () => {
     const ev = (id: string): Evidence => (id === "B-1" ? proven : none);
     expect(pending([bug("FIXING"), feature("IN_PROGRESS")], ev)).toEqual(["B-1"]);
+  });
+});
+
+describe("board across agent branches", () => {
+  const entry = (state: BoardEntry["state"], updatedAt: string): BoardEntry => ({ id: "B-1", kind: "bug", title: "t", state, updatedAt });
+
+  it("finds each task's branch among the pushed refs", () => {
+    expect(agentBranches("origin/agent/B-1-negative-centavos-sign\norigin/main\norigin/agent/pr01-skeleton\r\norigin/agent/F-12-deal-history\n")).toEqual([
+      { id: "B-1", ref: "origin/agent/B-1-negative-centavos-sign" },
+      { id: "F-12", ref: "origin/agent/F-12-deal-history" },
+    ]);
+  });
+
+  it("shows a task that exists only on its branch, so the PM on main sees it", () => {
+    expect(newest([], [entry("FIXING", "2026-11-29T10:00:00Z")]).map((e) => e.state)).toEqual(["FIXING"]);
+  });
+
+  it("keeps the newer copy when main's checkout and the branch disagree", () => {
+    expect(newest([entry("BLOCKED", "2026-11-29T09:00:00Z")], [entry("FIXING", "2026-11-29T10:00:00Z")])[0]?.state).toBe("FIXING");
+    expect(newest([entry("VERIFYING", "2026-11-29T11:00:00Z")], [entry("FIXING", "2026-11-29T10:00:00Z")])[0]?.state).toBe("VERIFYING");
   });
 });

@@ -4,6 +4,7 @@
 //   render                             print the #tablero message
 //   publish                            edit the pinned #tablero message through its webhook
 //   pending                            tasks whose OK receipt still waits for a verifier
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { BoardEntry, State, transition, Verdict, type Evidence } from "../.agents/schema/board.ts";
@@ -21,12 +22,56 @@ export function evidenceFor(id: string, readReceipt: (id: string) => Receipt | u
   };
 }
 
+// Each task's entry and receipt live on its own agent/<id>-<slug> branch, written by the PM and the
+// worker there. The PM reads the board from main, so the read commands also look at every pushed
+// agent branch. Local copies win only when newer (the PM ran `board set` and has not pushed yet).
+function git(...args: string[]): string | undefined {
+  try {
+    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return undefined;
+  }
+}
+
+export function agentBranches(refs: string): { id: string; ref: string }[] {
+  return refs
+    .split(/\r?\n/)
+    .map((r) => /^(origin\/agent\/([FB]-\d+)-[a-z0-9-]+)$/.exec(r.trim()))
+    .flatMap((m) => (m?.[1] === undefined || m[2] === undefined ? [] : [{ id: m[2], ref: m[1] }]));
+}
+
+let remote: { entries: BoardEntry[]; receipts: Map<string, Receipt> } | undefined;
+
+function loadRemote(): NonNullable<typeof remote> {
+  if (remote !== undefined) return remote;
+  git("fetch", "--quiet", "--prune", "origin", "+refs/heads/agent/*:refs/remotes/origin/agent/*");
+  remote = { entries: [], receipts: new Map() };
+  for (const { id, ref } of agentBranches(git("for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/agent/") ?? "")) {
+    const entry = git("show", `${ref}:${DIR}/${id}.json`);
+    if (entry !== undefined) remote.entries.push(BoardEntry.parse(JSON.parse(entry)) as BoardEntry);
+    const receipt = git("show", `${ref}:.agents/runs/${id}.json`);
+    if (receipt !== undefined) remote.receipts.set(id, JSON.parse(receipt) as Receipt);
+  }
+  return remote;
+}
+
+export function newest(local: readonly BoardEntry[], pushed: readonly BoardEntry[]): BoardEntry[] {
+  const byId = new Map<string, BoardEntry>();
+  for (const e of [...pushed, ...local]) {
+    const seen = byId.get(e.id);
+    if (seen === undefined || e.updatedAt >= seen.updatedAt) byId.set(e.id, e);
+  }
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+}
+
 function loadReceipt(id: string): Receipt | undefined {
   const f = `.agents/runs/${id}.json`;
-  return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Receipt) : undefined;
+  // The committed receipt on the task's branch is the evidence; a local file is only a fallback.
+  return loadRemote().receipts.get(id) ?? (existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as Receipt) : undefined);
 }
 
 function load(id: string): BoardEntry {
+  if (!existsSync(`${DIR}/${id}.json`)) throw new Error(`${id} is not in this checkout. Run \`git switch\` to its agent/${id}-<slug> branch, then set, commit and push.`);
   return BoardEntry.parse(JSON.parse(readFileSync(`${DIR}/${id}.json`, "utf8"))) as BoardEntry;
 }
 
@@ -35,9 +80,12 @@ function save(e: BoardEntry): void {
 }
 
 export function loadAll(): BoardEntry[] {
-  return readdirSync(DIR)
-    .filter((f) => f.endsWith(".json"))
-    .map((f) => load(f.replace(/\.json$/, "")));
+  const local = existsSync(DIR)
+    ? readdirSync(DIR)
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => load(f.replace(/\.json$/, "")))
+    : [];
+  return newest(local, loadRemote().entries);
 }
 
 const ICON: Record<string, string> = { MERGED: "✅", PR_READY: "🟢", VERIFYING: "🔍", BLOCKED: "⛔", GAP: "🕳️" };
