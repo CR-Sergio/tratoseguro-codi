@@ -49,10 +49,13 @@ export function toFormData(post: Post): FormData {
   return form;
 }
 
-export async function send(post: Post, fetchImpl: typeof fetch = fetch): Promise<void> {
+export async function send(post: Post, fetchImpl: typeof fetch = fetch): Promise<string> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const res = await fetchImpl(post.url, { method: "POST", body: toFormData(post) });
-    if (res.ok) return;
+    if (res.ok) {
+      const { id } = (await res.json()) as { id?: string };
+      return id ?? "?";
+    }
     if (res.status === 429 && attempt === 0) {
       const { retry_after } = (await res.json()) as { retry_after: number };
       await new Promise((r) => setTimeout(r, Math.ceil(retry_after * 1000)));
@@ -60,6 +63,7 @@ export async function send(post: Post, fetchImpl: typeof fetch = fetch): Promise
     }
     throw new Error(`Discord answered ${String(res.status)}: ${await res.text()}`);
   }
+  throw new Error("Discord kept answering 429 (rate limited). Try again in a minute.");
 }
 
 async function main(): Promise<void> {
@@ -89,7 +93,8 @@ async function main(): Promise<void> {
     console.error(`${envVarFor(role)} is not set. Webhook URLs live in the cloud environment settings, not in the repo.`);
     process.exit(1);
   }
-  await send(buildPost(webhook, threadId, text, files));
+  const id = await send(buildPost(webhook, threadId, text, files));
+  console.log(`sent: Discord accepted message ${id} (${envVarFor(role)})`);
 }
 
 if (import.meta.main) await main();

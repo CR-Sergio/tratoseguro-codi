@@ -29,9 +29,10 @@ describe("notify", () => {
     let body: FormData | undefined;
     const fake = ((_url: string, init: { body: FormData }) => {
       body = init.body;
-      return Promise.resolve(new Response("{}", { status: 200 }));
+      return Promise.resolve(new Response(JSON.stringify({ id: "999" }), { status: 200 }));
     }) as unknown as typeof fetch;
-    await send(buildPost("https://discord.com/api/webhooks/1/abc", undefined, "@everyone hola", [{ name: "fail.log", bytes: new TextEncoder().encode("boom") }]), fake);
+    const id = await send(buildPost("https://discord.com/api/webhooks/1/abc", undefined, "@everyone hola", [{ name: "fail.log", bytes: new TextEncoder().encode("boom") }]), fake);
+    expect(id).toBe("999");
     const raw = body?.get("payload_json");
     expect(typeof raw).toBe("string");
     const payload = JSON.parse(raw as string) as { content: string; allowed_mentions: { parse: string[] } };

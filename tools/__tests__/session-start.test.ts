@@ -19,7 +19,7 @@ describe("session-start", () => {
   });
 
   it("tells the agent to stop when pstack is missing", () => {
-    expect(sessionContext({ ...healthy, pstack: false, taskId: "B-1" })[0]).toContain("BLOCKED: pstack missing");
+    expect(sessionContext({ ...healthy, pstack: false, taskId: "B-1" })[0]).toContain("if `pstack:poteto-mode` is there, continue");
   });
 
   it("says nothing extra for a healthy session outside a task", () => {
