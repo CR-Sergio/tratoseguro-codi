@@ -16,6 +16,7 @@ Design lives in the claude.ai Project docs (ARQUITECTURA-Y-PROCESO, DISCORD-SERV
 - `pnpm lint:briefs` — checks every `.agents/tasks/*.md` TaskBrief.
 - `pnpm board new|set|render|publish|pending` — the PM's board; refuses illegal state changes.
 - `pnpm thread --channel <id> --message <id> --name "<id> · <title>"` — opens the Discord thread for a new request.
+- `pnpm dispatch --role worker|verifier --task <id> --branch <branch>` — PM only: starts one cloud session.
 - `pnpm notify --role <role> --task <id> --text "..." [--file <log>]` — the only way to post to Discord.
 
 ## How work runs
