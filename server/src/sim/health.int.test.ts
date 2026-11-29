@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkNode, checkPostgres, DEFAULT_DATABASE_URL } from "./health.ts";
+import { DEFAULT_DATABASE_URL } from "./database-url.ts";
+import { checkNode, checkPostgres } from "./health.ts";
 
 const url = process.env.DATABASE_URL ?? DEFAULT_DATABASE_URL;
 

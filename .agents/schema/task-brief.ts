@@ -42,7 +42,3 @@ export function readBrief(id: TaskId): TaskMeta {
   return parseBrief(readFileSync(briefPath(id), "utf8"));
 }
 
-export function taskIdFromBranch(branch: string): TaskId | undefined {
-  const m = /^agent\/([FB]-\d+)-/.exec(branch);
-  return m?.[1];
-}
