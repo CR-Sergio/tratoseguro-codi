@@ -15,6 +15,7 @@ Design lives in the claude.ai Project docs (ARQUITECTURA-Y-PROCESO, DISCORD-SERV
 - `pnpm receipt <id>` — runs the task's acceptance commands and writes `.agents/runs/<id>.json`.
 - `pnpm lint:briefs` — checks every `.agents/tasks/*.md` TaskBrief.
 - `pnpm board new|set|render|publish|pending` — the PM's board; refuses illegal state changes.
+- `pnpm thread --channel <id> --message <id> --name "<id> · <title>"` — opens the Discord thread for a new request.
 - `pnpm notify --role <role> --task <id> --text "..." [--file <log>]` — the only way to post to Discord.
 
 ## How work runs

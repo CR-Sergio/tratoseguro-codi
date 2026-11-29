@@ -13,6 +13,7 @@
   },
   "permissions": {
     "allow": [
+      "Bash(pnpm thread:*)",
       "Bash(pnpm dev:sim:*)",
       "Bash(pnpm lint:briefs)",
       "Bash(pnpm board:*)",

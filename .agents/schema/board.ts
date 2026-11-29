@@ -17,6 +17,7 @@ export const BoardEntry = z.object({
   title: z.string().min(1),
   state: State,
   resumeTo: State.optional(),
+  threadId: z.string().regex(/^\d{15,22}$/).optional(),
   pr: z.url().optional(),
   verdict: Verdict.optional(),
   updatedAt: z.iso.datetime(),

@@ -18,7 +18,8 @@
     "notify": "node tools/notify.ts",
     "lint:briefs": "node tools/lint-briefs.ts",
     "board": "node tools/board.ts",
-    "dev:sim": "node server/src/sim/health.ts"
+    "dev:sim": "node server/src/sim/health.ts",
+    "thread": "node tools/thread.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
