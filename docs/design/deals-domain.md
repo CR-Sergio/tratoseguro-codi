@@ -90,7 +90,7 @@ money during a dispute (`Disputed` has no deadline, so `TimerFired` there is a `
 
 ```ts
 export type DealInput =
-  | { kind: 'Propose' } | { kind: 'Sign'; signature: Signature } | { kind: 'Withdraw' }
+  | { kind: 'Propose'; termsHash: Sha256Hex } | { kind: 'Sign'; signature: Signature } | { kind: 'Withdraw' }  // edge hashes the terms; domain cannot hash
   | { kind: 'RequestCancel' } | { kind: 'AcceptCancel' }
   | { kind: 'RegisterShipment'; shipmentId: string } | { kind: 'ConfirmHandover'; proof: HandoverProof }
   | { kind: 'ChargeSettled'; chargeId: ChargeId; amount: Mxn }
