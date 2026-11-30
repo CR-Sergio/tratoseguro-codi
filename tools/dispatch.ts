@@ -1,4 +1,4 @@
-// `pnpm dispatch --role worker|verifier --task <id> --branch agent/<id>-<slug>`: starts one cloud
+// `pnpm dispatch --role worker|verifier|reviewer --task <id> --branch agent/<id>-<slug>`: starts one cloud
 // session by firing the matching Claude Code scheduled task (API trigger). `claude --cloud "<task>"`
 // needs an interactive terminal, so the PM dispatches this way. URL and token come from the PM
 // machine's env (<ROLE>_FIRE_URL, <ROLE>_FIRE_TOKEN); the token is never printed.
@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { TaskId } from "../.agents/schema/task-brief.ts";
 
-export const DispatchRole = z.enum(["worker", "verifier"]);
+export const DispatchRole = z.enum(["worker", "verifier", "reviewer"]);
 export type DispatchRole = z.infer<typeof DispatchRole>;
 
 const FireUrl = z.string().regex(/^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]+\/fire$/, "not a scheduled-task Fire URL");
