@@ -5,7 +5,7 @@ import type { Instant } from "../../../kernel/time.ts";
 import type { Signature } from "./state.ts";
 
 /** Invented: the timers this slice schedules. */
-export type TimerKind = "PROPOSAL_EXPIRY" | "FUNDING_DEADLINE";
+export type TimerKind = "PROPOSAL_EXPIRY" | "FUNDING_EXPIRY";
 /** Invented placeholders, widened when the handover slice is built. */
 export type HandoverProof = { tokenHash: Sha256Hex };
 export type Ruling = "RELEASE_TO_SELLER" | "REFUND_BUYER" | "SPLIT";

@@ -65,9 +65,8 @@ describe("Sign", () => {
       expect(transition(dealIn(state), stale, { now: NOW, actor: party("BUYER") })).toMatchObject({ ok: false, error: { reason: "STALE_TERMS_HASH" } });
     }
   });
-  it("treats the same party signing twice as a duplicate fact, not a second signature", () => {
-    const r = must(transition(dealIn(partial), sig("BUYER"), { now: NOW, actor: party("BUYER") }));
-    expect(r).toEqual({ kind: "NoOp", why: "DUPLICATE_FACT" });
+  it("rejects the same party signing twice", () => {
+    expect(transition(dealIn(partial), sig("BUYER"), { now: NOW, actor: party("BUYER") })).toMatchObject({ ok: false, error: { reason: "DUPLICATE_SIGNER" } });
   });
   it("rejects a signature on behalf of the other party", () => {
     expect(transition(dealIn(proposed), sig("SELLER"), { now: NOW, actor: party("BUYER") })).toMatchObject({ ok: false, error: { reason: "ACTOR_NOT_ALLOWED" } });
@@ -79,7 +78,7 @@ describe("Sign", () => {
     expect(r).toMatchObject({
       kind: "Changed",
       next: { kind: "AwaitingFunds", termsHash: H1, due: AMOUNT, received: 0n, fundingDeadline: deadline },
-      effects: [{ kind: "RequestSeal", termsHash: H1 }, { kind: "ScheduleTimer", timer: "FUNDING_DEADLINE", at: deadline }],
+      effects: [{ kind: "RequestSeal", termsHash: H1 }, { kind: "ScheduleTimer", timer: "FUNDING_EXPIRY", at: deadline }],
     });
     if (r.kind === "Changed" && r.next.kind === "AwaitingFunds") expect(r.next.signatures.map((s) => s.party)).toEqual(["BUYER", "SELLER"]);
   });
@@ -115,16 +114,16 @@ describe("TimerFired PROPOSAL_EXPIRY", () => {
     };
     expect(must(transition(dealIn(awaiting), timer, { now: at(EXPIRES + 10), actor: SYSTEM }))).toEqual({ kind: "NoOp", why: "STALE_TIMER" });
   });
-  it("is stale once withdrawn or expired", () => {
-    for (const state of [{ kind: "Withdrawn", by: "BUYER", at: NOW }, { kind: "Expired", at: NOW }] as const) {
-      expect(must(transition(dealIn(state), timer, { now: at(EXPIRES + 1), actor: SYSTEM }))).toEqual({ kind: "NoOp", why: "STALE_TIMER" });
+  it("is rejected outside the proposal states and AwaitingFunds", () => {
+    for (const state of [{ kind: "Draft" }, { kind: "Withdrawn", by: "BUYER", at: NOW }, { kind: "Expired", at: NOW }] as const) {
+      expect(transition(dealIn(state), timer, { now: at(EXPIRES + 1), actor: SYSTEM })).toMatchObject({ ok: false, error: { reason: "INVALID_STATE" } });
     }
   });
 });
 
 describe("inputs outside this slice", () => {
   it("are rejected, never thrown", () => {
-    const later: DealInput[] = [{ kind: "RequestCancel" }, { kind: "AcceptCancel" }, { kind: "TimerFired", timer: "FUNDING_DEADLINE" }];
+    const later: DealInput[] = [{ kind: "RequestCancel" }, { kind: "AcceptCancel" }, { kind: "TimerFired", timer: "FUNDING_EXPIRY" }];
     for (const input of later) {
       expect(transition(dealIn(proposed), input, { now: NOW, actor: SYSTEM })).toMatchObject({ ok: false, error: { reason: "INVALID_STATE", input: input.kind } });
     }

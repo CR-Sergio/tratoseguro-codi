@@ -21,7 +21,7 @@ export function sign(deal: Deal, input: Extract<DealInput, { kind: "Sign" }>, ct
           effects: [],
         });
       }
-      if (state.first.party === signature.party) return ok({ kind: "NoOp", why: "DUPLICATE_FACT" });
+      if (state.first.party === signature.party) return reject("DUPLICATE_SIGNER", deal, input);
       const fundingDeadline = addHours(ctx.now, deal.policy.fundingTtl);
       return ok({
         kind: "Changed",
@@ -36,7 +36,7 @@ export function sign(deal: Deal, input: Extract<DealInput, { kind: "Sign" }>, ct
         event: { kind: "FUNDING_OPENED", at: ctx.now },
         effects: [
           { kind: "RequestSeal", termsHash: state.termsHash },
-          { kind: "ScheduleTimer", timer: "FUNDING_DEADLINE", at: fundingDeadline },
+          { kind: "ScheduleTimer", timer: "FUNDING_EXPIRY", at: fundingDeadline },
         ],
       });
     }

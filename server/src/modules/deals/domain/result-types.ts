@@ -16,7 +16,7 @@ export type Transition =
   | { kind: "NoOp"; why: "STALE_TIMER" | "DUPLICATE_FACT" };
 
 export type TransitionRejected = {
-  reason: "INVALID_STATE" | "ACTOR_NOT_ALLOWED" | "STALE_TERMS_HASH";
+  reason: "INVALID_STATE" | "ACTOR_NOT_ALLOWED" | "STALE_TERMS_HASH" | "DUPLICATE_SIGNER";
   state: StateKind;
   input: InputKind;
 };

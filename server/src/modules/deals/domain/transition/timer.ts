@@ -7,7 +7,7 @@ export function timerFired(deal: Deal, input: Extract<DealInput, { kind: "TimerF
   switch (input.timer) {
     case "PROPOSAL_EXPIRY":
       return proposalExpiry(deal, ctx);
-    case "FUNDING_DEADLINE":
+    case "FUNDING_EXPIRY":
       return reject("INVALID_STATE", deal, input); // funding slice
   }
 }
@@ -19,10 +19,11 @@ function proposalExpiry(deal: Deal, ctx: Ctx): Outcome {
     case "PartiallySigned":
       if (ctx.now < state.expiresAt) return ok({ kind: "NoOp", why: "STALE_TIMER" });
       return ok({ kind: "Changed", next: { kind: "Expired", at: ctx.now }, event: { kind: "EXPIRED", at: ctx.now }, effects: [] });
-    // The proposal was already decided, or the deal moved past it: the timer is stale.
-    case "Draft": case "Expired": case "Withdrawn": case "AwaitingFunds": case "FundedInPerson":
-    case "FundedCourier": case "InTransit": case "Inspecting": case "Disputed": case "Settling":
-    case "SettlementBlocked": case "Closed":
+    // Both signatures are in: the proposal timer no longer matters.
+    case "AwaitingFunds":
       return ok({ kind: "NoOp", why: "STALE_TIMER" });
+    case "Draft": case "Expired": case "Withdrawn": case "FundedInPerson": case "FundedCourier":
+    case "InTransit": case "Inspecting": case "Disputed": case "Settling": case "SettlementBlocked": case "Closed":
+      return reject("INVALID_STATE", deal, { kind: "TimerFired", timer: "PROPOSAL_EXPIRY" });
   }
 }
