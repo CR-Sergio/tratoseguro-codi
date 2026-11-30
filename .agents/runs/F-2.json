@@ -1,0 +1,15 @@
+{
+  "id": "F-2",
+  "sha": "cb9711044d4faf7de21ae4ab464e50c61b41d31c",
+  "branch": "agent/F-2-deal-fsm-before-money",
+  "createdAt": "2026-11-30T00:39:27.954Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "f3b4599d1cee3f61516beeaa4235dbcf96fb594ed26e00374a3f2b3a835b6956",
+      "log": ".agents/runs/F-2/cmd-0.log"
+    }
+  ],
+  "ok": true
+}
