@@ -23,9 +23,9 @@ pey key. The agent harness stays TypeScript and now judges Python.
 | Data | One DynamoDB table, on-demand, Streams `NEW_IMAGE`, PITR, TTL, `RETAIN` | Bounty asks for DynamoDB. Single table keeps the transaction in one place. |
 | Side effects | Streams -> `outbox` Lambda, filtered to `OUTBOX#` inserts, `ReportBatchItemFailures` | At-least-once, ordered per deal, no extra queue. |
 | Timers | EventBridge Scheduler one-shot `at()` with `ActionAfterCompletion=DELETE` | Push and QR expiry produce no pey event; a timer does. DynamoDB TTL is too late to rely on. |
-| Secrets | One Secrets Manager secret `{apiKey, webhookSecret}`, set by a human | Never in code or CDK context. |
+| Secrets | Secrets Manager `tratoseguro/pey` = `{apiKey, webhookSecret}`, created by a human; CDK references it by name | No value in code, context or template; a Lambda that finds it missing fails with the create-secret command. |
 | Frontend | Static `web/index.html` on private S3 + CloudFront OAC, `config.json` written by CDK | All of it inside CDK. No build step. |
-| Auth | Capability links: seller and buyer each get a random token; the table stores its SHA-256 | Creating a deal in under 2 minutes, no sign-up. Cognito is post-hackathon. |
+| Auth | Capability links: the seller gets a token and a one-time buyer invite; `POST /deals/<id>/join` swaps the invite for the buyer's token, once. The table stores only SHA-256 hashes | Creating a deal in under 2 minutes, no sign-up, and the seller never holds a buyer token. Cognito is post-hackathon. |
 | Notifications | `Notify` effect, logged today | WhatsApp is a later task; the effect already exists. |
 
 ## Repo layout
@@ -47,7 +47,7 @@ tools/, .agents/, .claude/ the harness (TypeScript) plus domain_purity.py and bo
 
 | pk | sk | Holds | Written by |
 |---|---|---|---|
-| `DEAL#<id>` | `META` | deal JSON (terms, frozen policy, state), `version`, token hashes | create; every transition (condition `version = :v`) |
+| `DEAL#<id>` | `META` | deal JSON (terms, frozen policy, state), `version`, token hashes, invite hash until redeemed | create; join (condition `invite = :h`); every transition (condition `version = :v`) |
 | `DEAL#<id>` | `EVENT#<ver>` | event name, input, actor, time | every transition |
 | `DEAL#<id>` | `LEDGER#<ver>#<n>` | one balanced ledger transaction | transitions that move money |
 | `DEAL#<id>` | `OUTBOX#<ver>#<n>` | one effect: `RequestCodiCharge`, `ScheduleTimer`, `RequestPayout`, `Notify` | transitions; Streams fan out |
@@ -83,9 +83,9 @@ disputes keep the shape in `docs/design/deals-domain.md` and come after the demo
 | Webhooks are Standard Webhooks | `adapters/webhooks.py` verifies HMAC over the raw body, 5-minute tolerance, several `v1,` signatures; tested against the spec's reference vector. Bad signature: 401, nothing written. |
 | A webhook is a hint | The handler re-reads `GET /transaction/{id}`: must be `PAID`, same QR, same amount. The ledger uses pey's amount. A mismatch goes to `UNMATCHED#`. |
 | `webhook-id` dedupes | `DEDUP#WEBHOOK#` and `DEDUP#PEYTX#` are written in the same transaction as the state change. A redelivery is a 200 with no second ledger entry. |
-| A QR can be paid more than once | The domain keeps the credited `transactionId`s. A second payment after funding is parked today and becomes a `LATE_FUNDS` ledger entry in F-10, never a second funding. |
+| A QR can be paid more than once | The domain keeps the credited `transactionId`s. A payment after funding, and the part of a payment above the amount due, go to `liability:late_funds:<deal>` (reason `LATE_FUNDS`), never to the hold. |
 | No idempotency keys | The outbox reloads the deal and skips `create_qr` if a QR is attached. Only a crash between pey's reply and our write can leave a second QR; a payment to it lands in `UNMATCHED#`. |
-| No event for an expired or rejected push | `ScheduleTimer(FUNDING)` fires at the deadline; the domain compares against its own deadline, so a late or repeated timer is a `NoOp`. |
+| No event for an expired or rejected push | `ScheduleTimer(FUNDING)` fires at the deadline; the domain compares against its own deadline, so a late or repeated timer is a `NoOp`. A timer already due when the outbox runs fires inline (Scheduler rejects `at()` in the past). |
 | Amount limits (CoDi 8,000 MXN, MTU) | `Policy.max_amount` = 8,000.00, frozen per deal; `Propose` rejects above it. |
 | No sandbox; $0.01 tests in production | The demo uses $0.01 to the team's own CLABE. Every test uses `FakePey`; no test touches the network. |
 
@@ -96,7 +96,8 @@ disputes keep the shape in `docs/design/deals-domain.md` and come after the demo
   that misses a variant.
 - The ledger is double entry: `post()` builds one debit equal to the sum of credits, so a
   transaction balances by construction. Accounts: `asset:pey_clearing`, `liability:hold:<deal>`,
-  `liability:payable:<party>:<deal>`, `revenue:fee`.
+  `liability:payable:<party>:<deal>`, `liability:late_funds:<deal>`, `revenue:fee`. `LedgerTx` also
+  refuses to exist unbalanced, whoever builds it. The hold never holds more than the deal amount.
 - Hypothesis drives random input sequences (400 per run, 5000 in `check:full`) and checks: nothing
   raises; only declared edges; `Closed` absorbs; at most one settlement per hold; every transaction
   sums to zero; at close the hold is zero and settlement equals what was funded; re-delivering a fact
@@ -118,7 +119,7 @@ disputes keep the shape in `docs/design/deals-domain.md` and come after the demo
 ## Bounties (R1)
 
 pey's bounty rule: everything deploys with CDK, APIs are Lambda + API Gateway in Python, data in
-DynamoDB. `pnpm py:bounty` reads `cdk.out/*.template.json` and fails on any non-Python Lambda
+DynamoDB. The bounty audit step of `pnpm py:check` reads `cdk.out/*.template.json` and fails on any non-Python Lambda
 (including CDK's Node custom resources), any other database or compute, a missing HTTP API or a
 missing DynamoDB table. Today: 5 Lambdas (4 ours plus CDK's Python `BucketDeployment` handler).
 
@@ -126,7 +127,7 @@ Connectors are checkout connectors, not escrow, because pey forbids collecting f
 the bounty is a purchase of the deliverable. Each merchant stores their own pey key. WooCommerce
 first (gateway class + blocks integration + signed callback to `payment_complete()`), Shopify second
 (custom app, manual payment method, `orders/create` -> pey charge -> `orderMarkAsPaid`). Their
-backend is `backend/peyconnect/`, a separate package `pnpm py:domain` keeps free of `trato`.
+backend is `backend/peyconnect/`, a separate package the domain purity step keeps free of `trato`.
 
 ## What stays from the TypeScript/Postgres repo and what goes
 
@@ -137,6 +138,30 @@ spec, the rule "every rule names an enforcer". The receipt now proves pytest bug
 Goes: `server/` (TypeScript money kernel, Postgres health), the ESLint purity and money rules (their
 Python replacements are `tools/domain_purity.py`, pyright and `Mxn`), Postgres in CI and the cloud
 setup (`.claude/cloud/db.sh` is now `.claude/cloud/py.sh`). B-1's brief moves to `.agents/tasks/archive/`.
+
+## Deliberate divergences from `docs/design/deals-domain.md`
+
+The design doc stays the long-term spec. The code differs on purpose where the hackathon slice is
+smaller or the Python port is simpler. Each row is a decision, not drift; anything else that
+differs is a bug.
+
+| Design doc | Code (`backend/trato/domain/`) | Why |
+|---|---|---|
+| TypeScript in `server/src/modules/deals/domain/`, ESLint purity rules | Python; `tools/domain_purity.py` + pyright `reportMatchNotExhaustive` | Bounty needs Python Lambdas. |
+| Branded ids, `Instant`, `Sha256Hex` | Plain `str` and `int` epoch ms; money stays a type (`Mxn`) | Brands buy little in Python; money is where a mix-up costs. |
+| `Withdrawn`, `FundedCourier`, `InTransit`, `Inspecting`, `Disputed`, `SettlementBlocked` | Not built | Demo is in-person delivery; courier and disputes come after it. |
+| `holdId` per hold | One hold per deal: `liability:hold:<deal>` | One charge, one hold in the slice. |
+| States carry no payment ids | Every state from `AwaitingFunds` on (and `Expired`) carries `credited` pey transaction ids | Dedupe a QR paid twice inside the pure function. |
+| `Result<Transition, Rejected>` | `Rejected` is a third variant of `Transition` | One `match` at the call site. |
+| Typed ledger effects (`LedgerOpenHold`, `LedgerAddToHold`, `LedgerSettleHold`) | One `LedgerPost(tx)` with a reason; `post()` and `LedgerTx` keep it balanced | Fewer effect types; the balance invariant is in the type. |
+| `ScheduleTimer` is an in-transaction effect | Outbox effect (Scheduler is an API call); a due timer fires inline | DynamoDB cannot call Scheduler inside a transaction. |
+| `LATE_FUNDS` is a `SettlementReason` (auto refund) | A ledger reason crediting `liability:late_funds:<deal>`; no payout | pey has no refunds; a human settles it (model C). Overpayment above `due` lands there too. |
+| `Sign { signature }`, `ChargeSettled { chargeId }` | `Sign { terms_hash }` (party from `ctx.actor`), `ChargeSettled { transaction_id, qr_id, amount }` | Party comes from the capability token; pey identifies payments by transaction and QR. |
+| `BurnPass` effect, `HandoverProof` | `IssueHandoverPass { token_hash }` input, `ConfirmHandover { token }` | The pass hash lives in `FundedInPerson`; no separate store. |
+| `DealPolicy` with rules version, inspection, ship-by, dispute windows | `Policy` with limit, proposal/funding/meetup TTLs, `qr_expiration_s` | Only what the slice uses; still frozen per deal. |
+| `RequestSeal`, `IssueQrPass`, `StartTracking`, `OpenRatingSurvey`, `RaiseOpsAlert` | Not built; `IndexCharge` added (QR to deal index) | Out of demo scope; the webhook needs the index. |
+| Properties 1-8 with fast-check | Hypothesis: 1, 2, 3, 4, 6 plus "only declared edges" and "funding capped at the deal amount" | 5 needs `Disputed`, 7 needs a replayable event log (events store names only), 8 needs `rules/`. |
+| Parties identified by user accounts | Capability tokens; the buyer's is minted on invite redemption | No sign-up in a 2-minute deal. |
 
 ## Alternatives considered and rejected
 

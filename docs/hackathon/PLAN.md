@@ -16,7 +16,7 @@ These touch real money, accounts, credentials, deploys or the submission. No age
 | H-1 | Dec 2 | A | pey portal account, API key, register the team's own CLABE (up to 5 business days), use pey's test CLABE until then. Ask pey the 7 questions in `hackaton-pey.md` (legal@ for model C). | Key works; emails sent |
 | H-2 | Dec 2 | B | AWS account, $5 budget alarm, `cdk bootstrap`. Review and merge this architecture PR (it edits the judge). | `main` green on CI |
 | H-3 | Dec 2 | A | Create the project in the hackathon portal (Postulación) and enroll it in both bounties. | Portal shows it; deadline is Dec 10 23:59 |
-| H-4 | Dec 3 | B | `cdk deploy`; put `{apiKey, webhookSecret}` in the stack's secret; set `PeyWebhookUrl` in pey. Pay a real $0.01 QR from a bank app. Check the webhook's fields and that `GET /transaction` returns `payableId` = `codiQrId`. | Deal reaches FUNDED from a real payment; CloudWatch shows the verified webhook |
+| H-4 | Dec 3 | B | Create secret `tratoseguro/pey` = `{apiKey, webhookSecret}` by hand (the stack only references it), then `cdk deploy`; set `PeyWebhookUrl` in pey. Pay a real $0.01 QR from a bank app. Check the webhook's fields and that `GET /transaction` returns `payableId` = `codiQrId`. | Deal reaches FUNDED from a real payment; CloudWatch shows the verified webhook |
 | H-5 | Dec 5 | A | WordPress + WooCommerce test store (hosting or local tunnel); Shopify Partner account and dev store. | Both reachable over HTTPS |
 | H-6 | Dec 8 | B | Switch to the team's CLABE if active; rerun the $0.01 payment. Create one merchant secret per connector store. | Woo and Shopify each charge with their own key |
 | H-7 | Dec 10 | A+B | Postulación closes 23:59. Check members and bounties. Freeze scope. | Portal confirmed |
