@@ -60,6 +60,14 @@ CONTROLS = (
         "FAILED",
     ),
     Control(
+        "post() builds an unbalanced ledger transaction",
+        Path("backend/trato/domain/ledger.py"),
+        "(Entry(debit, Mxn(total)), *legs)",
+        "(Entry(debit, Mxn(total + 1)), *legs)",
+        ".venv/bin/pytest -x -q backend/tests/test_slice.py",
+        "sums to 1 centavos, not 0",
+    ),
+    Control(
         "a Node custom resource enters the stack",
         STACK,
         "            encryption=s3.BucketEncryption.S3_MANAGED,\n",

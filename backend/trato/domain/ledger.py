@@ -1,6 +1,7 @@
 """Double-entry ledger. Debits are positive, credits negative; every transaction sums to zero.
 
 `post` builds a balanced transaction by construction: the one debit equals the sum of the credits.
+`LedgerTx` refuses to exist unbalanced, whoever builds it.
 """
 
 from __future__ import annotations
@@ -32,10 +33,22 @@ class Entry:
     amount: Mxn
 
 
+class UnbalancedLedger(ValueError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class LedgerTx:
+    """Second line of defence behind `post`: an unbalanced transaction cannot exist, even one built by
+    hand or decoded from the table. Raising here is a bug in the caller, so `transition` never sees it."""
+
     reason: str
     entries: tuple[Entry, ...]
+
+    def __post_init__(self) -> None:
+        total = sum(e.amount.centavos for e in self.entries)
+        if total != 0:
+            raise UnbalancedLedger(f"ledger transaction {self.reason} sums to {total} centavos, not 0")
 
 
 def post(reason: str, debit: str, credits: Iterable[tuple[str, Mxn]]) -> LedgerTx:
