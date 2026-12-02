@@ -18,9 +18,28 @@ def test_every_lambda_is_python(template: Template) -> None:
         assert res["Properties"]["Runtime"].startswith("python")
 
 
-def test_api_routes(template: Template) -> None:
+REQUIRED_ROUTES = {"POST /deals", "GET /deals/{proxy+}", "POST /deals/{proxy+}", "POST /webhooks/pey"}
+
+
+def test_the_slice_routes_exist(template: Template) -> None:
+    """A subset check: a new feature adds its own route (and its own test) without editing this one."""
     keys = {r["Properties"]["RouteKey"] for r in template.find_resources("AWS::ApiGatewayV2::Route").values()}
-    assert keys == {"POST /deals", "GET /deals/{proxy+}", "POST /deals/{proxy+}", "POST /webhooks/pey"}
+    assert keys >= REQUIRED_ROUTES, f"missing routes: {REQUIRED_ROUTES - keys}"
+
+
+def test_every_route_is_a_proxy_to_a_python_lambda(template: Template) -> None:
+    """Bounty: every API, including the ones later tasks add, is API Gateway in front of a Python Lambda."""
+    integrations = template.find_resources("AWS::ApiGatewayV2::Integration")
+    functions = template.find_resources("AWS::Lambda::Function")
+    routes = template.find_resources("AWS::ApiGatewayV2::Route").values()
+    assert routes
+    for route in routes:
+        key = route["Properties"]["RouteKey"]
+        integration_id = route["Properties"]["Target"]["Fn::Join"][1][1]["Ref"]
+        integration = integrations[integration_id]["Properties"]
+        assert integration["IntegrationType"] == "AWS_PROXY", key
+        function_id = integration["IntegrationUri"]["Fn::GetAtt"][0]
+        assert functions[function_id]["Properties"]["Runtime"].startswith("python"), key
 
 
 def test_ledger_table_is_retained_with_stream_and_pitr(template: Template) -> None:
