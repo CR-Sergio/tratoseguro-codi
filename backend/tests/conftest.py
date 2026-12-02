@@ -84,7 +84,7 @@ def env() -> Iterator[Env]:
             BillingMode="PAY_PER_REQUEST",
         )
         clock = [T0]
-        e = Env(DealStore("t", db), FakePey(SECRET), FakeScheduler(), clock)
+        e = Env(DealStore("t", db), FakePey(SECRET), FakeScheduler(lambda: clock[0]), clock)
         wiring.use(Deps(e.store, e.pey, SimulatedPayout(), e.scheduler, SECRET, default_policy(), lambda: clock[0]))
         yield e
         wiring.use(None)

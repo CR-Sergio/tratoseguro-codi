@@ -20,11 +20,13 @@ from trato.domain.model import (
     RequestCodiCharge,
     RequestPayout,
     ScheduleTimer,
+    TimerFired,
 )
 from trato.handlers import wiring
 from trato.service import apply
 
 log = logging.getLogger(__name__)
+SCHEDULER_LEAD_MS = 60_000
 _de = TypeDeserializer()
 
 
@@ -41,7 +43,16 @@ def run_effect(deal_id: str, effect: OutboxEffect) -> None:
             charge = Charge(qr.qr_id, qr.qr_string, now + effect.expires_in_s * 1000)
             apply(deps.store, deal_id, ChargeIssued(charge, qr.qr_image), "SYSTEM", now)
         case ScheduleTimer():
-            deps.scheduler.schedule(f"{deal_id}-{effect.timer}-{effect.at}", effect.at, deal_id, effect.timer)
+            now = deps.now_ms()
+            if effect.at <= now:
+                # EventBridge Scheduler rejects at() in the past, which would fail and retry this batch
+                # forever (an outbox retried late, or DEMO_HOUR_MS in minutes). The deadline has passed, so fire now.
+                apply(deps.store, deal_id, TimerFired(effect.timer), "SYSTEM", now)
+                return
+            # A timer that fires up to a minute late is harmless (the deal's own deadline decides); one
+            # scheduled a few ms ahead can be in the past by the time the API call lands.
+            at = max(effect.at, now + SCHEDULER_LEAD_MS)
+            deps.scheduler.schedule(f"{deal_id}-{effect.timer}-{effect.at}", at, deal_id, effect.timer)
         case RequestPayout():
             payout_id = deps.payout.pay(deal_id, effect.leg)
             apply(deps.store, deal_id, PayoutConfirmed(payout_id), "SYSTEM", deps.now_ms())

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from trato.adapters.webhooks import sign
@@ -54,7 +55,12 @@ class FakePey:
 
 @dataclass
 class FakeScheduler:
+    """Behaves like EventBridge Scheduler: a one-shot at() that is not in the future is a ValidationException."""
+
+    now_ms: Callable[[], int]
     scheduled: dict[str, tuple[int, str, TimerKind]] = field(default_factory=dict[str, tuple[int, str, TimerKind]])
 
     def schedule(self, name: str, at_ms: int, deal_id: str, timer: TimerKind) -> None:
+        if at_ms <= self.now_ms():
+            raise ValueError(f"ValidationException: at({at_ms}) for {name} is in the past")
         self.scheduled.setdefault(name, (at_ms, deal_id, timer))
