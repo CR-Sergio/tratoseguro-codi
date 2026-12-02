@@ -26,10 +26,19 @@ from constructs import Construct
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = lambda_.Runtime.PYTHON_3_13
+PEY_SECRET_NAME = "tratoseguro/pey"  # noqa: S105 - a name, not a value
 
 
 class TratoSeguroStack(Stack):
-    def __init__(self, scope: Construct, cid: str, *, demo_hour_ms: int = 3_600_000, **kwargs: object) -> None:
+    def __init__(
+        self,
+        scope: Construct,
+        cid: str,
+        *,
+        demo_hour_ms: int = 3_600_000,
+        pey_secret_name: str = PEY_SECRET_NAME,
+        **kwargs: object,
+    ) -> None:
         super().__init__(scope, cid, **kwargs)
 
         table = dynamodb.Table(
@@ -45,8 +54,10 @@ class TratoSeguroStack(Stack):
             ),
             removal_policy=RemovalPolicy.RETAIN,  # the ledger is never deleted by a stack update
         )
-        # Humans put {"apiKey": "...", "webhookSecret": "whsec_..."} here. Never in code or CDK context.
-        pey_secret = secretsmanager.Secret(self, "PeySecret", description="pey API key and webhook secret")
+        # A human creates this secret by hand ({"apiKey": "...", "webhookSecret": "whsec_..."}); the stack
+        # only references it by name, so no value is generated or written into the template.
+        # The Lambdas fail with the create-secret command if it is missing (trato.adapters.aws).
+        pey_secret = secretsmanager.Secret.from_secret_name_v2(self, "PeySecret", pey_secret_name)
         group = scheduler.CfnScheduleGroup(self, "Timers", name=f"{cid}-timers")
 
         code = lambda_.Code.from_asset(
@@ -65,7 +76,7 @@ class TratoSeguroStack(Stack):
                 timeout=Duration.seconds(timeout_s),
                 environment={
                     "TABLE_NAME": table.table_name,
-                    "PEY_SECRET_ARN": pey_secret.secret_arn,
+                    "PEY_SECRET_NAME": pey_secret_name,
                     "SCHEDULE_GROUP": group.ref,
                     "DEMO_HOUR_MS": str(demo_hour_ms),
                 },
@@ -156,4 +167,4 @@ class TratoSeguroStack(Stack):
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)
         CfnOutput(self, "PeyWebhookUrl", value=f"{api.api_endpoint}/webhooks/pey")
         CfnOutput(self, "WebUrl", value=f"https://{cdn.distribution_domain_name}")
-        CfnOutput(self, "PeySecretArn", value=pey_secret.secret_arn)
+        CfnOutput(self, "PeySecretName", value=pey_secret_name)

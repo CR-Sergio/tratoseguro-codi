@@ -52,20 +52,20 @@ def use(deps: Deps | None) -> None:
 def get() -> Deps:
     global _deps
     if _deps is None:
-        from trato.adapters.aws import EventBridgeScheduler, SimulatedPayout, secret_json
+        from trato.adapters.aws import EventBridgeScheduler, SimulatedPayout, load_pey_secret
         from trato.adapters.pey_http import PeyHttp
 
-        pey_secret = secret_json(os.environ["PEY_SECRET_ARN"])
+        pey_secret = load_pey_secret(os.environ["PEY_SECRET_NAME"])  # fails loudly with the fix if missing
         _deps = Deps(
             store=DealStore(os.environ["TABLE_NAME"]),
-            pey=PeyHttp(pey_secret["apiKey"]),
+            pey=PeyHttp(pey_secret.api_key),
             payout=SimulatedPayout(),
             scheduler=EventBridgeScheduler(  # only the outbox Lambda schedules, so only it gets the ARNs
                 os.environ["SCHEDULE_GROUP"],
                 os.environ.get("TIMERS_FUNCTION_ARN", ""),
                 os.environ.get("SCHEDULER_ROLE_ARN", ""),
             ),
-            webhook_secret=pey_secret["webhookSecret"],
+            webhook_secret=pey_secret.webhook_secret,
             policy=default_policy(int(os.environ.get("DEMO_HOUR_MS", str(HOUR_MS)))),
         )
     return _deps

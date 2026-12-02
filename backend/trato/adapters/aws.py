@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
 from typing import Any
@@ -44,8 +45,41 @@ class EventBridgeScheduler:
             )
 
 
+class PeySecretMissing(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class PeySecret:
+    api_key: str
+    webhook_secret: str
+
+
+def _fix(name: str) -> str:
+    return (
+        f"A human creates it once per AWS account: aws secretsmanager create-secret --name {name} "
+        """--secret-string '{"apiKey": "<pey API key>", "webhookSecret": "whsec_..."}'. """
+        "Agents never do this: it holds the real pey key."
+    )
+
+
+def parse_pey_secret(name: str, raw: str) -> PeySecret:
+    """The secret is created by hand, so its shape is checked here, at the boundary."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        raise PeySecretMissing(f"Secret {name} is not JSON. {_fix(name)}") from None
+    api_key, hook = (data.get(k) if isinstance(data, dict) else None for k in ("apiKey", "webhookSecret"))
+    if not isinstance(api_key, str) or not api_key or not isinstance(hook, str) or not hook.startswith("whsec_"):
+        raise PeySecretMissing(f"Secret {name} needs a non-empty apiKey and a whsec_ webhookSecret. {_fix(name)}")
+    return PeySecret(api_key, hook)
+
+
 @cache
-def secret_json(arn: str) -> dict[str, str]:
-    raw: str = boto3.client("secretsmanager").get_secret_value(SecretId=arn)["SecretString"]
-    parsed: dict[str, str] = json.loads(raw)
-    return parsed
+def load_pey_secret(name: str) -> PeySecret:
+    client: Any = boto3.client("secretsmanager")
+    try:
+        raw: str = client.get_secret_value(SecretId=name)["SecretString"]
+    except client.exceptions.ResourceNotFoundException:
+        raise PeySecretMissing(f"Secret {name} does not exist. {_fix(name)}") from None
+    return parse_pey_secret(name, raw)
