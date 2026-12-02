@@ -3,7 +3,7 @@ META (conditional on version) + EVENT + LEDGER entries + OUTBOX effects + indexe
 All of it is written, or none of it.
 
 pk                  sk                         what
-DEAL#<id>           META                       deal json, version, party token hashes
+DEAL#<id>           META                       deal json, version, party token hashes, buyer invite hash
 DEAL#<id>           EVENT#<ver>                event log (replayable)
 DEAL#<id>           LEDGER#<ver>#<n>           balanced ledger transaction, append-only
 DEAL#<id>           OUTBOX#<ver>#<n>           side effect; DynamoDB Streams -> outbox Lambda
@@ -103,14 +103,32 @@ class DealStore:
         return self._query(deal_id, "OUTBOX#")
 
     # ---- writes ----
-    def create(self, deal: Deal, tokens: dict[str, Party]) -> None:
+    def create(self, deal: Deal, seller_token_hash: str, invite_hash: str) -> None:
+        """The table keeps only SHA-256 hashes. The buyer has no token until the invite is redeemed."""
+        row = {"pk": f"DEAL#{deal.id}", "sk": "META", "version": 0, "data": _deal_json(deal)}
+        tokens: dict[str, Party] = {seller_token_hash: "SELLER"}
         self.db.put_item(
             TableName=self.table,
-            Item=_item(
-                {"pk": f"DEAL#{deal.id}", "sk": "META", "version": 0, "data": _deal_json(deal), "tokens": tokens}
-            ),
+            Item=_item({**row, "tokens": tokens, "invite": invite_hash}),
             ConditionExpression="attribute_not_exists(pk)",
         )
+
+    def redeem_invite(self, deal_id: str, invite_hash: str, buyer_token_hash: str) -> bool:
+        """Swap the one-time invite for the buyer's token, atomically. False if it is wrong or already used."""
+        try:
+            self.db.update_item(
+                TableName=self.table,
+                Key=_item({"pk": f"DEAL#{deal_id}", "sk": "META"}),
+                UpdateExpression="SET #t.#b = :buyer REMOVE #i",
+                ConditionExpression="#i = :invite",
+                ExpressionAttributeNames={"#t": "tokens", "#b": buyer_token_hash, "#i": "invite"},
+                ExpressionAttributeValues=_item({":buyer": "BUYER", ":invite": invite_hash}),
+            )
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+            return False
+        return True
 
     def commit(
         self, before: Deal, changed: Changed, input_name: str, actor: str, now_ms: int, dedupe: tuple[str, ...]

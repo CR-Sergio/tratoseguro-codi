@@ -1,5 +1,7 @@
-"""HTTP API (API Gateway v2 payload). Parties act through capability tokens: the seller gets one when
-creating the deal, the buyer through the invite link. Bodies are parsed here, at the boundary."""
+"""HTTP API (API Gateway v2 payload). Parties act through capability tokens. Creating a deal returns the
+seller's token and a one-time buyer invite; the buyer's token is minted only when the invite is
+redeemed (`POST /deals/<id>/join`), once. So the seller never holds a buyer token and cannot sign,
+take the handover pass or release as the buyer. Bodies are parsed here, at the boundary."""
 
 from __future__ import annotations
 
@@ -18,7 +20,6 @@ from trato.domain.model import (
     Draft,
     IssueHandoverPass,
     NoOp,
-    Party,
     Propose,
     Proposed,
     Rejected,
@@ -79,13 +80,20 @@ def _create(body: dict[str, Any]) -> dict[str, Any]:
         return _resp(400, {"error": f"bad request: {e}"})
     now = deps.now_ms()
     deal = Deal(deps.new_id(), 0, now, Terms(title, amount, "IN_PERSON_QR"), deps.policy, Draft())
-    seller, buyer = deps.new_token(), deps.new_token()
-    tokens: dict[str, Party] = {_token_hash(seller): "SELLER", _token_hash(buyer): "BUYER"}
-    deps.store.create(deal, tokens)
+    seller, invite = deps.new_token(), deps.new_token()
+    deps.store.create(deal, _token_hash(seller), _token_hash(invite))
     proposed = apply(deps.store, deal.id, Propose(), "SELLER", now)
     if not isinstance(proposed, Applied):
         return _outcome(proposed)
-    return _resp(201, {"dealId": deal.id, "sellerToken": seller, "buyerToken": buyer, **view(proposed.deal, None)})
+    return _resp(201, {"dealId": deal.id, "sellerToken": seller, "invite": invite, **view(proposed.deal, None)})
+
+
+def _join(deal: Deal, body: dict[str, Any]) -> dict[str, Any]:
+    deps = wiring.get()
+    buyer = deps.new_token()
+    if not deps.store.redeem_invite(deal.id, _token_hash(str(body.get("invite", ""))), _token_hash(buyer)):
+        return _resp(409, {"error": "INVITE_USED", "detail": "this invite was already redeemed or is wrong"})
+    return _resp(201, {"buyerToken": buyer, **view(deal, None)})
 
 
 def _outcome(result: object) -> dict[str, Any]:
@@ -102,7 +110,7 @@ def _outcome(result: object) -> dict[str, Any]:
             raise TypeError(type(result).__name__)
 
 
-_ACTION = re.compile(r"^/deals/([0-9a-f]{32})(?:/(sign|handover-pass|handover))?$")
+_ACTION = re.compile(r"^/deals/([0-9a-f]{32})(?:/(join|sign|handover-pass|handover))?$")
 
 
 def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
@@ -127,6 +135,8 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
         charge = s.charge if isinstance(s, AwaitingFunds) else None
         indexed = None if charge is None else deps.store.deal_for_charge(charge.qr_id)
         return _resp(200, view(deal, None if indexed is None else indexed[1]))
+    if method == "POST" and action == "join":
+        return _join(deal, body)
     auth = event.get("headers", {}).get("authorization", "")
     party = tokens.get(_token_hash(auth.removeprefix("Bearer ")))
     if method != "POST" or party is None:

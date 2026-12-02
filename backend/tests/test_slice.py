@@ -15,7 +15,9 @@ from trato.domain.transition import transition
 def open_deal(env: Env) -> tuple[str, str, str]:
     r = env.call("POST", "/deals", {"title": "iPhone 13 usado", "amount": "0.01"})
     assert r["http"] == 201 and r["state"] == "Proposed"
-    return r["dealId"], r["sellerToken"], r["buyerToken"]
+    joined = env.call("POST", f"/deals/{r['dealId']}/join", {"invite": r["invite"]})
+    assert joined["http"] == 201
+    return r["dealId"], r["sellerToken"], joined["buyerToken"]
 
 
 def sign_both(env: Env) -> tuple[str, str, str]:

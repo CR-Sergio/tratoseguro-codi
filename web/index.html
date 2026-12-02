@@ -37,6 +37,7 @@ const cfg = await fetch("config.json").then((r) => r.json()).catch(() => ({ apiU
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.hash.slice(1));
 let dealId = params.get("deal"), token = params.get("t");
+const invite = params.get("invite");
 
 async function api(method, path, body) {
   const r = await fetch(cfg.apiUrl + path, {
@@ -77,11 +78,20 @@ $("go").onclick = async () => {
   if (!r.dealId) { alert(r.error); return; }
   dealId = r.dealId; token = r.sellerToken;
   location.hash = `deal=${dealId}&t=${token}`;
-  const invite = `${location.origin}${location.pathname}#deal=${dealId}&t=${r.buyerToken}`;
-  $("summary").innerHTML = `Comparte con el comprador: <code>${invite}</code>`;
+  const link = `${location.origin}${location.pathname}#deal=${dealId}&invite=${r.invite}`;
+  $("summary").innerHTML = `Comparte con el comprador (sirve una sola vez): <code>${link}</code>`;
   render();
 };
-if (dealId) { render(); setInterval(render, 3000); }
+async function join() {
+  const r = await api("POST", `/deals/${dealId}/join`, { invite });
+  if (!r.buyerToken) {
+    $("summary").textContent = "Esta invitación ya se usó. No pagues: pide al vendedor un trato nuevo.";
+    return;
+  }
+  token = r.buyerToken;
+  location.hash = `deal=${dealId}&t=${token}`;  // the invite is spent; keep only the buyer's token
+}
+if (dealId) { if (invite && !token) await join(); render(); setInterval(render, 3000); }
 </script>
 </body>
 </html>
