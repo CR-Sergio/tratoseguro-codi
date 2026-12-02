@@ -18,6 +18,10 @@ def hold(deal_id: str) -> str:
     return f"liability:hold:{deal_id}"
 
 
+def late_funds(deal_id: str) -> str:
+    return f"liability:late_funds:{deal_id}"
+
+
 def payable(deal_id: str, party: str) -> str:
     return f"liability:payable:{party.lower()}:{deal_id}"
 

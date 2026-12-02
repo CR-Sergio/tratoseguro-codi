@@ -17,7 +17,7 @@ Party = Literal["BUYER", "SELLER"]
 Actor = Literal["BUYER", "SELLER", "SYSTEM"]
 TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP"]
 SettlementReason = Literal["HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED"]
-NotifyTemplate = Literal["PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED"]
+NotifyTemplate = Literal["PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +122,7 @@ class Closed:
 @dataclass(frozen=True, slots=True)
 class Expired:
     at: int
+    credited: tuple[str, ...]
 
 
 DealState = Draft | Proposed | PartiallySigned | AwaitingFunds | FundedInPerson | Settling | Closed | Expired
@@ -256,7 +257,6 @@ RejectCode = Literal[
     "UNKNOWN_CHARGE",
     "NO_HANDOVER_PASS",
     "BAD_HANDOVER_PASS",
-    "LATE_FUNDS_UNHANDLED",
 ]
 
 

@@ -78,7 +78,7 @@ def transition(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
         case Settling():
             return _settling(deal, s, inp, ctx)
         case Closed() | Expired():
-            return _terminal(s, inp)
+            return _terminal(deal, s, inp)
         case _:
             assert_never(s)
 
@@ -87,10 +87,18 @@ def _reject(state: object, inp: object) -> Rejected:
     return Rejected("NOT_ACCEPTED_IN_STATE", f"{type(state).__name__} does not accept {type(inp).__name__}")
 
 
-def _late_funds(credited: tuple[str, ...], inp: ChargeSettled) -> Transition:
-    if inp.transaction_id in credited:
+def _late_funds(deal: Deal, s: FundedInPerson | Settling | Closed | Expired, inp: ChargeSettled) -> Transition:
+    """Money that reaches the team after funding: owned by the ledger, never re-funds, never pays out."""
+    if inp.transaction_id in s.credited:
         return NoOp("DUPLICATE_FACT")
-    return Rejected("LATE_FUNDS_UNHANDLED", f"payment {inp.transaction_id} arrived after funding")
+    if inp.amount <= ZERO:
+        return Rejected("UNKNOWN_CHARGE", f"payment {inp.transaction_id} has no positive amount")
+    post = LedgerPost(ledger.post("LATE_FUNDS", ledger.CLEARING, [(ledger.late_funds(deal.id), inp.amount)]))
+    return Changed(
+        replace(s, credited=(*s.credited, inp.transaction_id)),
+        "LateFundsRecorded",
+        (post, Notify("BUYER", "LATE_FUNDS")),
+    )
 
 
 def _draft(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
@@ -134,7 +142,7 @@ def _proposed(deal: Deal, s: Proposed | PartiallySigned, inp: DealInput, ctx: Ct
         case TimerFired():
             if inp.timer != "PROPOSAL" or ctx.now < s.expires_at:
                 return NoOp("STALE_TIMER")
-            return Changed(Expired(ctx.now), "ProposalExpired", (Notify("SELLER", "EXPIRED"),))
+            return Changed(Expired(ctx.now, ()), "ProposalExpired", (Notify("SELLER", "EXPIRED"),))
         case Propose() | ChargeIssued() | ChargeSettled() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
             return _reject(s, inp)
         case _:
@@ -185,7 +193,7 @@ def _awaiting_funds(deal: Deal, s: AwaitingFunds, inp: DealInput, ctx: Ctx) -> T
             if inp.timer != "FUNDING" or ctx.now < s.funding_deadline:
                 return NoOp("STALE_TIMER")
             if s.received == ZERO:
-                return Changed(Expired(ctx.now), "FundingExpired", (Notify("BUYER", "EXPIRED"),))
+                return Changed(Expired(ctx.now, ()), "FundingExpired", (Notify("BUYER", "EXPIRED"),))
             return _settle(deal, s.received, ZERO, s.received, "FUNDING_LAPSED_PARTIAL", s.credited)
         case Propose() | Sign() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
             return _reject(s, inp)
@@ -208,7 +216,7 @@ def _funded_in_person(deal: Deal, s: FundedInPerson, inp: DealInput, ctx: Ctx) -
                 return Rejected("BAD_HANDOVER_PASS", "the pass does not match")
             return _settle(deal, s.funded, s.funded, ZERO, "HANDOVER_CONFIRMED", s.credited)
         case ChargeSettled():
-            return _late_funds(s.credited, inp)
+            return _late_funds(deal, s, inp)
         case TimerFired():
             if inp.timer != "MEETUP" or ctx.now < s.meetup_deadline:
                 return NoOp("STALE_TIMER")
@@ -248,7 +256,7 @@ def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
                 return Changed(replace(s, pending=pending), "PayoutConfirmed", (post,))
             return Changed(Closed(s.settlement, ctx.now, s.credited), "Closed", (post,))
         case ChargeSettled():
-            return _late_funds(s.credited, inp)
+            return _late_funds(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
         case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
@@ -257,16 +265,10 @@ def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
             assert_never(inp)
 
 
-def _terminal(s: Closed | Expired, inp: DealInput) -> Transition:
+def _terminal(deal: Deal, s: Closed | Expired, inp: DealInput) -> Transition:
     match inp:
         case ChargeSettled():
-            match s:
-                case Closed():
-                    return _late_funds(s.credited, inp)
-                case Expired():
-                    return _late_funds((), inp)
-                case _:
-                    assert_never(s)
+            return _late_funds(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
         case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():

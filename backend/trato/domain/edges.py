@@ -34,6 +34,10 @@ TRANSITION_EDGES: frozenset[tuple[str, str, str]] = frozenset(
         ("FundedInPerson", "TimerFired", "Settling"),
         ("Settling", "PayoutConfirmed", "Settling"),
         ("Settling", "PayoutConfirmed", "Closed"),
+        ("FundedInPerson", "ChargeSettled", "FundedInPerson"),
+        ("Settling", "ChargeSettled", "Settling"),
+        ("Closed", "ChargeSettled", "Closed"),
+        ("Expired", "ChargeSettled", "Expired"),
     }
 )
 

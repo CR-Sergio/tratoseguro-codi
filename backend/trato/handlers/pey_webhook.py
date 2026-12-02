@@ -70,6 +70,5 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
         case NoOp():
             return _ok(f"noop {result.why}")
         case Rejected():
-            # LATE_FUNDS_UNHANDLED lands here until F-10: money arrived, ops must see it.
             deps.store.record_unmatched(tx_id, result.code, hook.body.decode())
             return _ok(f"parked {result.code}")
