@@ -7,13 +7,13 @@ export type ContextFile = { path: string; text: string };
 
 const BUDGETS: readonly { match: RegExp; max: number }[] = [
   { match: /^CLAUDE\.md$/, max: 80 },
-  { match: /^server\/src\/modules\/[^/]+\/CLAUDE\.md$/, max: 40 },
+  { match: /^backend\/trato\/[^/]+\/CLAUDE\.md$/, max: 40 },
   { match: /^\.claude\/rules\/[^/]+\.md$/, max: 30 },
 ];
 
 const PNPM_BUILTINS = new Set(["install", "i", "add", "remove", "exec", "dlx", "run", "-r", "--filter", "update", "why"]);
 
-const PATH_ROOTS = /^(\.claude|\.agents|\.github|server|tools|docs|apps|packages|formal|verification|bank-connector)\//;
+const PATH_ROOTS = /^(\.claude|\.agents|\.github|backend|infra|web|connectors|tools|docs)\//;
 
 export function checkContext(
   files: readonly ContextFile[],
@@ -48,10 +48,10 @@ function contextFiles(root: string): ContextFile[] {
   const paths = ["CLAUDE.md"];
   const rulesDir = join(root, ".claude/rules");
   if (existsSync(rulesDir)) paths.push(...readdirSync(rulesDir).map((f) => `.claude/rules/${f}`));
-  const modulesDir = join(root, "server/src/modules");
+  const modulesDir = join(root, "backend/trato");
   if (existsSync(modulesDir)) {
     for (const m of readdirSync(modulesDir)) {
-      if (existsSync(join(modulesDir, m, "CLAUDE.md"))) paths.push(`server/src/modules/${m}/CLAUDE.md`);
+      if (existsSync(join(modulesDir, m, "CLAUDE.md"))) paths.push(`backend/trato/${m}/CLAUDE.md`);
     }
   }
   return paths.map((path) => ({ path, text: readFileSync(join(root, path), "utf8") }));

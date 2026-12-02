@@ -1,6 +1,6 @@
 // `pnpm receipt <id>`: runs the task's acceptance commands and writes .agents/runs/<id>.json.
 // The model never writes the receipt; this script does. For bugs it proves the new test
-// fails on the base commit and passes on HEAD.
+// fails on the base commit and passes on HEAD. A bug test is vitest (`*.test.ts`) or pytest (`test_*.py`).
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -48,6 +48,15 @@ export function countTests(report: VitestJson | undefined): TestCounts {
   };
 }
 
+// pytest --junitxml: a collection error is an "error", not a failure, so it never counts as proof.
+export function countJunit(xml: string | undefined): TestCounts {
+  const suite = xml === undefined ? undefined : /<testsuite\b[^>]*>/.exec(xml)?.[0];
+  if (suite === undefined) return { failed: 0, passed: 0, suitesNotLoaded: 1 };
+  const attr = (name: string): number => Number(new RegExp(`\\b${name}="(\\d+)"`).exec(suite)?.[1] ?? "0");
+  const [tests, failures, errors, skipped] = [attr("tests"), attr("failures"), attr("errors"), attr("skipped")];
+  return { failed: failures, passed: tests - failures - errors - skipped, suitesNotLoaded: errors > 0 || tests === 0 ? 1 : 0 };
+}
+
 export function commandsFor(meta: TaskMeta): string[] {
   return [MANDATORY_COMMAND, ...meta.acceptance.filter((c) => c !== MANDATORY_COMMAND)];
 }
@@ -65,15 +74,21 @@ function run(cmd: string, cwd: string, logPath: string): CommandResult {
 function proveBug(meta: Extract<TaskMeta, { kind: "bug" }>, root: string, runDir: string): BugProof {
   const base = git(["merge-base", "HEAD", "origin/main"]);
   const runTest = (cwd: string, name: "fail" | "pass"): BugRun => {
-    const json = join(tmpdir(), `receipt-${meta.id}-${name}-${String(Date.now())}.json`);
-    const result = run(`pnpm exec vitest run ${meta.bugTest} --reporter=default --reporter=json --outputFile.json=${json}`, cwd, join(runDir, `${name}.log`));
-    const report = existsSync(json) ? (JSON.parse(readFileSync(json, "utf8")) as VitestJson) : undefined;
+    const out = join(tmpdir(), `receipt-${meta.id}-${name}-${String(Date.now())}`);
+    const log = join(runDir, `${name}.log`);
+    if (meta.bugTest.endsWith(".py")) {
+      const result = run(`.venv/bin/pytest ${meta.bugTest} -p no:cacheprovider --junitxml=${out}.xml`, cwd, log);
+      return { ...result, ...countJunit(existsSync(`${out}.xml`) ? readFileSync(`${out}.xml`, "utf8") : undefined) };
+    }
+    const result = run(`pnpm exec vitest run ${meta.bugTest} --reporter=default --reporter=json --outputFile.json=${out}.json`, cwd, log);
+    const report = existsSync(`${out}.json`) ? (JSON.parse(readFileSync(`${out}.json`, "utf8")) as VitestJson) : undefined;
     return { ...result, ...countTests(report) };
   };
   const wt = mkdtempSync(join(tmpdir(), `receipt-${meta.id}-`));
   try {
     git(["worktree", "add", "--detach", wt, base]);
     symlinkSync(join(root, "node_modules"), join(wt, "node_modules"));
+    if (existsSync(join(root, ".venv"))) symlinkSync(join(root, ".venv"), join(wt, ".venv"));
     mkdirSync(dirname(join(wt, meta.bugTest)), { recursive: true });
     copyFileSync(join(root, meta.bugTest), join(wt, meta.bugTest));
     const before = runTest(wt, "fail");

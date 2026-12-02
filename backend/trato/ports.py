@@ -1,0 +1,44 @@
+"""Everything outside the process, behind a port. Tests use the fakes in trato.adapters.fakes."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, Protocol
+
+from trato.domain.model import PayoutLeg, TimerKind
+from trato.domain.money import Mxn
+
+
+@dataclass(frozen=True, slots=True)
+class CreatedQr:
+    qr_id: str
+    qr_string: str
+    qr_image: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PeyTransaction:
+    id: str
+    status: Literal["PENDING", "PAID"]
+    amount: Mxn
+    payable_id: str | None
+
+
+class PeyPort(Protocol):
+    """pey only collects money. It has no idempotency keys, payouts, refunds or holds."""
+
+    def create_qr(self, amount: Mxn, concept: str, expiration_s: int, metadata: dict[str, str]) -> CreatedQr: ...
+
+    def get_transaction(self, transaction_id: str) -> PeyTransaction: ...
+
+
+class PayoutPort(Protocol):
+    """Model C: the release is simulated. Returns the payout id once the (simulated) SPEI left."""
+
+    def pay(self, deal_id: str, leg: PayoutLeg) -> str: ...
+
+
+class SchedulerPort(Protocol):
+    """One-shot timers. Must be idempotent by name: scheduling the same name twice is a no-op."""
+
+    def schedule(self, name: str, at_ms: int, deal_id: str, timer: TimerKind) -> None: ...

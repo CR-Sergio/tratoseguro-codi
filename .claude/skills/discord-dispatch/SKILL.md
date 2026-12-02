@@ -44,8 +44,8 @@ two or three sentences, then one block that `.agents/schema/task-brief.ts` valid
 
     ```json task
     {"id":"B-7","kind":"bug","slug":"add-rounding","zone":"green","playbook":"bug-fix",
-     "threadId":"<discord thread id>","pointers":["server/src/kernel/money.ts"],
-     "acceptance":[],"bugTest":"server/src/kernel/money.bug-7.test.ts"}
+     "threadId":"<discord thread id>","pointers":["backend/trato/domain/money.py"],
+     "acceptance":[],"bugTest":"backend/tests/test_money_bug_7.py"}
     ```
 
 Give pointers (`path:line`), never pasted code. Run `pnpm lint:briefs` before dispatching.

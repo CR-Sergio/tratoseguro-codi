@@ -14,7 +14,6 @@
   "permissions": {
     "allow": [
       "Bash(pnpm thread:*)",
-      "Bash(pnpm dev:sim:*)",
       "Bash(pnpm lint:briefs)",
       "Bash(pnpm board:*)",
       "Bash(pnpm receipt:*)",
@@ -31,7 +30,13 @@
       "Bash(git switch:*)",
       "Bash(git add:*)",
       "Bash(git commit:*)",
-      "Bash(pnpm lint)"
+      "Bash(pnpm lint)",
+      "Bash(pnpm env:check)",
+      "Bash(pnpm py:*)",
+      "Bash(pnpm synth)",
+      "Bash(sh .claude/cloud/py.sh)",
+      "Bash(.venv/bin/pytest:*)",
+      "Bash(.venv/bin/ruff:*)"
     ],
     "deny": [
       "Read(./.env)",
@@ -45,7 +50,10 @@
       "Bash(git push origin HEAD:main:*)",
       "Bash(git push --force-with-lease:*)",
       "Bash(git branch -f:*)",
-      "Bash(git branch -D:*)"
+      "Bash(git branch -D:*)",
+      "Bash(cdk deploy:*)",
+      "Bash(pnpm exec cdk deploy:*)",
+      "Bash(npx cdk deploy:*)"
     ]
   },
   "hooks": {

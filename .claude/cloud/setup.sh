@@ -7,4 +7,4 @@ set -eu
 cd /home/user/tratoseguro-codi
 corepack enable
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile
-sh .claude/cloud/db.sh
+sh .claude/cloud/py.sh

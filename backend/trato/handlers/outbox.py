@@ -1,0 +1,65 @@
+"""DynamoDB Streams consumer for OUTBOX# items (filtered in CDK). At-least-once, in order per deal.
+Each effect is idempotent: it checks the deal before calling out, or uses a deterministic id."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, assert_never, cast
+
+from boto3.dynamodb.types import TypeDeserializer
+
+from trato.codec import decode
+from trato.domain.model import (
+    AwaitingFunds,
+    Charge,
+    ChargeIssued,
+    Notify,
+    OutboxEffect,
+    PayoutConfirmed,
+    RequestCodiCharge,
+    RequestPayout,
+    ScheduleTimer,
+)
+from trato.handlers import wiring
+from trato.service import apply
+
+log = logging.getLogger(__name__)
+_de = TypeDeserializer()
+
+
+def run_effect(deal_id: str, effect: OutboxEffect) -> None:
+    deps = wiring.get()
+    match effect:
+        case RequestCodiCharge():
+            # pey has no idempotency key: skip if a QR is already attached, so a retry never makes a second one.
+            loaded = deps.store.load(deal_id)
+            if loaded is None or not isinstance(loaded[0].state, AwaitingFunds) or loaded[0].state.charge is not None:
+                return
+            now = deps.now_ms()
+            qr = deps.pey.create_qr(effect.amount, effect.concept, effect.expires_in_s, {"dealId": deal_id})
+            charge = Charge(qr.qr_id, qr.qr_string, now + effect.expires_in_s * 1000)
+            apply(deps.store, deal_id, ChargeIssued(charge, qr.qr_image), "SYSTEM", now)
+        case ScheduleTimer():
+            deps.scheduler.schedule(f"{deal_id}-{effect.timer}-{effect.at}", effect.at, deal_id, effect.timer)
+        case RequestPayout():
+            payout_id = deps.payout.pay(deal_id, effect.leg)
+            apply(deps.store, deal_id, PayoutConfirmed(payout_id), "SYSTEM", deps.now_ms())
+        case Notify():
+            log.info("notify %s %s %s", deal_id, effect.to, effect.template)  # WhatsApp lands in a later task
+        case _:
+            assert_never(effect)
+
+
+def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
+    failures: list[dict[str, str]] = []
+    for record in event.get("Records", []):
+        image = {k: _de.deserialize(v) for k, v in record["dynamodb"]["NewImage"].items()}
+        try:
+            effect = cast(OutboxEffect, decode(json.loads(image["effect"])))
+            run_effect(str(image["dealId"]), effect)
+        except Exception:
+            log.exception("outbox effect failed: %s %s", image.get("pk"), image.get("sk"))
+            failures.append({"itemIdentifier": record["dynamodb"]["SequenceNumber"]})
+            break  # keep per-deal order: retry from the first failure
+    return {"batchItemFailures": failures}

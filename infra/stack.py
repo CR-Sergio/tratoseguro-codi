@@ -1,0 +1,159 @@
+"""The whole deployable project in one CDK stack: HTTP API + 4 Python Lambdas + 1 DynamoDB table +
+EventBridge Scheduler group + S3/CloudFront frontend. No Docker bundling: the Lambdas use only the
+stdlib and the boto3 that ships in the Python runtime, so the asset is the backend/ folder as is."""
+
+# jsii interfaces (IPrincipal, IFunction) are nominal Protocols pyright cannot match; CDK checks at synth.
+# pyright: reportArgumentType=false
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from aws_cdk import CfnOutput, Duration, RemovalPolicy, Stack
+from aws_cdk import aws_apigatewayv2 as apigw
+from aws_cdk import aws_apigatewayv2_integrations as integrations
+from aws_cdk import aws_cloudfront as cloudfront
+from aws_cdk import aws_cloudfront_origins as origins
+from aws_cdk import aws_dynamodb as dynamodb
+from aws_cdk import aws_iam as iam
+from aws_cdk import aws_lambda as lambda_
+from aws_cdk import aws_lambda_event_sources as sources
+from aws_cdk import aws_s3 as s3
+from aws_cdk import aws_s3_deployment as s3deploy
+from aws_cdk import aws_scheduler as scheduler
+from aws_cdk import aws_secretsmanager as secretsmanager
+from constructs import Construct
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNTIME = lambda_.Runtime.PYTHON_3_13
+
+
+class TratoSeguroStack(Stack):
+    def __init__(self, scope: Construct, cid: str, *, demo_hour_ms: int = 3_600_000, **kwargs: object) -> None:
+        super().__init__(scope, cid, **kwargs)
+
+        table = dynamodb.Table(
+            self,
+            "Table",
+            partition_key=dynamodb.Attribute(name="pk", type=dynamodb.AttributeType.STRING),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            stream=dynamodb.StreamViewType.NEW_IMAGE,
+            time_to_live_attribute="ttl",
+            point_in_time_recovery_specification=dynamodb.PointInTimeRecoverySpecification(
+                point_in_time_recovery_enabled=True
+            ),
+            removal_policy=RemovalPolicy.RETAIN,  # the ledger is never deleted by a stack update
+        )
+        # Humans put {"apiKey": "...", "webhookSecret": "whsec_..."} here. Never in code or CDK context.
+        pey_secret = secretsmanager.Secret(self, "PeySecret", description="pey API key and webhook secret")
+        group = scheduler.CfnScheduleGroup(self, "Timers", name=f"{cid}-timers")
+
+        code = lambda_.Code.from_asset(
+            str(ROOT / "backend"), exclude=["tests", "**/__pycache__", "**/*.pyc", ".pytest_cache"]
+        )
+
+        def fn(name: str, handler: str, timeout_s: int = 10) -> lambda_.Function:
+            f = lambda_.Function(
+                self,
+                name,
+                runtime=RUNTIME,
+                architecture=lambda_.Architecture.ARM_64,
+                handler=handler,
+                code=code,
+                memory_size=256,
+                timeout=Duration.seconds(timeout_s),
+                environment={
+                    "TABLE_NAME": table.table_name,
+                    "PEY_SECRET_ARN": pey_secret.secret_arn,
+                    "SCHEDULE_GROUP": group.ref,
+                    "DEMO_HOUR_MS": str(demo_hour_ms),
+                },
+            )
+            table.grant_read_write_data(f)
+            pey_secret.grant_read(f)
+            return f
+
+        api_fn = fn("ApiFn", "trato.handlers.api.handler")
+        webhook_fn = fn("PeyWebhookFn", "trato.handlers.pey_webhook.handler")
+        outbox_fn = fn("OutboxFn", "trato.handlers.outbox.handler", timeout_s=30)
+        timers_fn = fn("TimersFn", "trato.handlers.timers.handler")
+
+        scheduler_role = iam.Role(self, "SchedulerRole", assumed_by=iam.ServicePrincipal("scheduler.amazonaws.com"))
+        timers_fn.grant_invoke(scheduler_role)
+        outbox_fn.add_environment("TIMERS_FUNCTION_ARN", timers_fn.function_arn)
+        outbox_fn.add_environment("SCHEDULER_ROLE_ARN", scheduler_role.role_arn)
+        outbox_fn.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["scheduler:CreateSchedule"],
+                resources=[f"arn:aws:scheduler:{self.region}:{self.account}:schedule/{group.ref}/*"],
+            )
+        )
+        outbox_fn.add_to_role_policy(iam.PolicyStatement(actions=["iam:PassRole"], resources=[scheduler_role.role_arn]))
+        outbox_fn.add_event_source(
+            sources.DynamoEventSource(
+                table,
+                starting_position=lambda_.StartingPosition.TRIM_HORIZON,
+                batch_size=10,
+                retry_attempts=20,
+                report_batch_item_failures=True,
+                filters=[
+                    lambda_.FilterCriteria.filter(
+                        {
+                            "eventName": lambda_.FilterRule.is_equal("INSERT"),
+                            "dynamodb": {"Keys": {"sk": {"S": lambda_.FilterRule.begins_with("OUTBOX#")}}},
+                        }
+                    )
+                ],
+            )
+        )
+
+        api = apigw.HttpApi(
+            self,
+            "Api",
+            cors_preflight=apigw.CorsPreflightOptions(
+                allow_origins=["*"],
+                allow_methods=[apigw.CorsHttpMethod.GET, apigw.CorsHttpMethod.POST],
+                allow_headers=["authorization", "content-type"],
+            ),
+        )
+        deals = integrations.HttpLambdaIntegration("DealsIntegration", api_fn)
+        api.add_routes(path="/deals", methods=[apigw.HttpMethod.POST], integration=deals)
+        api.add_routes(path="/deals/{proxy+}", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
+        api.add_routes(
+            path="/webhooks/pey",
+            methods=[apigw.HttpMethod.POST],
+            integration=integrations.HttpLambdaIntegration("PeyWebhookIntegration", webhook_fn),
+        )
+
+        site = s3.Bucket(
+            self,
+            "Web",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+        )
+        cdn = cloudfront.Distribution(
+            self,
+            "Cdn",
+            default_root_object="index.html",
+            default_behavior=cloudfront.BehaviorOptions(
+                origin=origins.S3BucketOrigin.with_origin_access_control(site),
+                viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+            ),
+        )
+        s3deploy.BucketDeployment(
+            self,
+            "WebDeploy",
+            destination_bucket=site,
+            distribution=cdn,
+            sources=[
+                s3deploy.Source.asset(str(ROOT / "web")),
+                s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint}),
+            ],
+        )
+
+        CfnOutput(self, "ApiUrl", value=api.api_endpoint)
+        CfnOutput(self, "PeyWebhookUrl", value=f"{api.api_endpoint}/webhooks/pey")
+        CfnOutput(self, "WebUrl", value=f"https://{cdn.distribution_domain_name}")
+        CfnOutput(self, "PeySecretArn", value=pey_secret.secret_arn)

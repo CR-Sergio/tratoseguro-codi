@@ -6,11 +6,15 @@ const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.ur
 };
 
 describe("CI entry points", () => {
-  it("check:fast runs typecheck, lint, context budget, briefs and unit tests", () => {
-    expect(pkg.scripts["check:fast"]).toBe("pnpm typecheck && pnpm lint && pnpm context:check && pnpm lint:briefs && pnpm test");
+  it("check:fast runs the TS harness checks, then the Python product checks", () => {
+    expect(pkg.scripts["check:fast"]).toBe("pnpm typecheck && pnpm lint && pnpm context:check && pnpm lint:briefs && pnpm test && pnpm py:check");
   });
 
-  it("check:full runs check:fast plus integration tests", () => {
-    expect(pkg.scripts["check:full"]).toBe("pnpm check:fast && pnpm test:integration");
+  it("py:check lints, type-checks, proves domain purity, tests, synthesizes and audits the bounty stack", () => {
+    expect(pkg.scripts["py:check"]).toBe("pnpm py:lint && pnpm py:types && pnpm py:domain && pnpm py:test && pnpm synth && pnpm py:bounty");
+  });
+
+  it("check:full adds the long property run", () => {
+    expect(pkg.scripts["check:full"]).toBe("pnpm check:fast && pnpm py:slow");
   });
 });

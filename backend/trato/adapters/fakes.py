@@ -1,0 +1,60 @@
+"""In-memory PeyPort and SchedulerPort for tests and the local simulator. No network."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from trato.adapters.webhooks import sign
+from trato.domain.model import TimerKind
+from trato.domain.money import Mxn, to_decimal_string
+from trato.ports import CreatedQr, PeyTransaction
+
+
+@dataclass
+class FakePey:
+    """Behaves like pey: a QR can be paid more than once, each payment is its own transaction."""
+
+    webhook_secret: str
+    qrs: dict[str, Mxn] = field(default_factory=dict[str, Mxn])
+    transactions: dict[str, PeyTransaction] = field(default_factory=dict[str, PeyTransaction])
+    created: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
+
+    def create_qr(self, amount: Mxn, concept: str, expiration_s: int, metadata: dict[str, str]) -> CreatedQr:
+        qr_id = f"qr{len(self.qrs) + 1:08d}"
+        self.qrs[qr_id] = amount
+        self.created.append(metadata)
+        return CreatedQr(qr_id, f"codi://{qr_id}", None)
+
+    def get_transaction(self, transaction_id: str) -> PeyTransaction:
+        return self.transactions[transaction_id]
+
+    def pay(self, qr_id: str, now_s: int, amount: Mxn | None = None) -> tuple[dict[str, str], bytes]:
+        """A buyer pays the QR from their bank app. Returns the signed webhook pey would POST."""
+        paid = self.qrs[qr_id] if amount is None else amount
+        tx_id = f"tx{len(self.transactions) + 1:08d}"
+        self.transactions[tx_id] = PeyTransaction(tx_id, "PAID", paid, qr_id)
+        body = json.dumps(
+            {
+                "type": "codi.qr.payment_received",
+                "amount": float(to_decimal_string(paid)),
+                "codiQrId": qr_id,
+                "transactionId": tx_id,
+                "datePaid": now_s,
+            }
+        ).encode()
+        webhook_id = f"msg_{tx_id}"
+        headers = {
+            "webhook-id": webhook_id,
+            "webhook-timestamp": str(now_s),
+            "webhook-signature": sign(self.webhook_secret, webhook_id, now_s, body),
+        }
+        return headers, body
+
+
+@dataclass
+class FakeScheduler:
+    scheduled: dict[str, tuple[int, str, TimerKind]] = field(default_factory=dict[str, tuple[int, str, TimerKind]])
+
+    def schedule(self, name: str, at_ms: int, deal_id: str, timer: TimerKind) -> None:
+        self.scheduled.setdefault(name, (at_ms, deal_id, timer))

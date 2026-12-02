@@ -9,6 +9,7 @@ describe("guard-judge", () => {
     for (const filePath of [
       ".github/workflows/ci.yml", ".claude/settings.json", "tools/check-context-budget.ts", "CLAUDE.md",
       ".agents/runs/B-1.json", ".agents/tasks/B-1.md", "package.json", "eslint.config.js", "vitest.config.ts", "tsconfig.json",
+      "pyproject.toml", "requirements-dev.txt", "cdk.json", "tools/domain_purity.py",
     ]) {
       expect(guard({ ...worker, filePath }).allow).toBe(false);
     }
@@ -16,11 +17,15 @@ describe("guard-judge", () => {
 
   it("blocks a worker from changing a test that already exists on main", () => {
     expect(guard({ ...worker, filePath: "server/src/kernel/money.test.ts", existsOnMain: true }).allow).toBe(false);
+    expect(guard({ ...worker, filePath: "backend/tests/test_slice.py", existsOnMain: true }).allow).toBe(false);
+    expect(guard({ ...worker, filePath: "backend/tests/conftest.py", existsOnMain: true }).allow).toBe(false);
   });
 
   it("lets a worker add a new test and edit product code", () => {
     expect(guard({ ...worker, filePath: "server/src/kernel/money.bug-12.test.ts" }).allow).toBe(true);
     expect(guard({ ...worker, filePath: "server/src/kernel/money.ts" }).allow).toBe(true);
+    expect(guard({ ...worker, filePath: "backend/tests/test_late_funds.py" }).allow).toBe(true);
+    expect(guard({ ...worker, filePath: "backend/trato/domain/transition.py" }).allow).toBe(true);
   });
 
   it("lets a local human session edit the judge", () => {

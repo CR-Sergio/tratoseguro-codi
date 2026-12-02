@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["server/src", "tools", ".agents/schema", "*.config.ts"]
+  "include": ["tools", ".agents/schema", "*.config.ts"]
 }
