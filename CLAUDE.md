@@ -9,7 +9,7 @@ The harness (`tools/`, `.agents/`) stays TypeScript on Node 22. Read `docs/hacka
 ## Commands
 
 - `pnpm check:fast` — the one gate: TS harness checks, then ruff, pyright, domain purity, pytest, cdk synth, bounty audit. Must pass before you stop.
-- `pnpm check:full` — check:fast plus 5000-example property runs.
+- `pnpm check:full` — check:fast, 5000-example property runs, and `tools/negative_controls.py` (each enforcer rejects its mistake).
 - `pnpm py:test` — pytest only (domain, properties, slice on moto, CDK template).
 - `pnpm synth` — offline `cdk synth` into `cdk.out/`. No AWS credentials needed.
 - `pnpm env:check` — Node deps and `.venv` ready? Repair with `sh .claude/cloud/py.sh`.

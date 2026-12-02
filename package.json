@@ -8,7 +8,7 @@
   },
   "scripts": {
     "check:fast": "pnpm typecheck && pnpm lint && pnpm context:check && pnpm lint:briefs && pnpm test && pnpm py:check",
-    "check:full": "pnpm check:fast && pnpm py:slow",
+    "check:full": "pnpm check:fast && pnpm py:slow && pnpm py:controls",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "context:check": "node tools/check-context-budget.ts",
@@ -27,7 +27,8 @@
     "lint:briefs": "node tools/lint-briefs.ts",
     "board": "node tools/board.ts",
     "thread": "node tools/thread.ts",
-    "dispatch": "node tools/dispatch.ts"
+    "dispatch": "node tools/dispatch.ts",
+    "py:controls": ".venv/bin/python tools/negative_controls.py"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -41,7 +41,8 @@ def check_source(path: str, source: str) -> list[str]:
     if lines > MAX_LINES:
         errors.append(f"{path}: {lines} lines, limit {MAX_LINES}. Split by state into domain/transition_<state>.py.")
     for node in ast.walk(ast.parse(source, path)):
-        where = f"{path}:{getattr(node, 'lineno', 0)}"
+        line = node.pattern.lineno if isinstance(node, ast.match_case) else getattr(node, "lineno", 0)
+        where = f"{path}:{line}"
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if not _allowed(alias.name):

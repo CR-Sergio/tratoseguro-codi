@@ -14,7 +14,7 @@ describe("CI entry points", () => {
     expect(pkg.scripts["py:check"]).toBe("pnpm py:lint && pnpm py:types && pnpm py:domain && pnpm py:test && pnpm synth && pnpm py:bounty");
   });
 
-  it("check:full adds the long property run", () => {
-    expect(pkg.scripts["check:full"]).toBe("pnpm check:fast && pnpm py:slow");
+  it("check:full adds the long property run and the negative controls", () => {
+    expect(pkg.scripts["check:full"]).toBe("pnpm check:fast && pnpm py:slow && pnpm py:controls");
   });
 });
