@@ -3,6 +3,7 @@ redeemed, the invite works once, and the table stores only hashes."""
 
 import json
 
+import pytest
 from conftest import Env
 
 
@@ -48,3 +49,24 @@ def test_table_keeps_only_token_hashes(env: Env) -> None:
     raw = json.dumps(env.store.db.scan(TableName=env.store.table)["Items"])
     for secret in (r["sellerToken"], r["invite"], buyer):
         assert secret not in raw
+
+
+@pytest.mark.xfail(strict=True, reason="repro: GET /deals/<id> shows the charge to anyone")
+def test_seller_who_redeems_his_own_invite_leaves_the_real_buyer_nothing_to_pay(env: Env) -> None:
+    """Verifier repro at 18ca2e0: the seller redeemed his own invite, signed as both parties, and a real
+    buyer paid the QR that GET /deals/<id> showed to anyone. The charge must reach only the holder of the
+    buyer token, so if the seller self-redeems the only possible payer is the seller himself."""
+    r = create(env)
+    deal_id, seller = r["dealId"], r["sellerToken"]
+    fake_buyer = env.call("POST", f"/deals/{deal_id}/join", {"invite": r["invite"]})["buyerToken"]
+    refused = env.call("POST", f"/deals/{deal_id}/join", {"invite": r["invite"]})
+    assert refused["http"] == 409 and refused["error"] == "INVITE_USED"
+    h = env.call("GET", f"/deals/{deal_id}")["termsHash"]
+    env.call("POST", f"/deals/{deal_id}/sign", {"termsHash": h}, seller)
+    assert env.call("POST", f"/deals/{deal_id}/sign", {"termsHash": h}, fake_buyer)["state"] == "AwaitingFunds"
+    env.drain(deal_id)
+    for token in ("", "not-a-token", seller):  # the real buyer holds no token; the seller's is not the payer's
+        view = env.call("GET", f"/deals/{deal_id}", token=token)
+        assert view["http"] == 200 and view["state"] == "AwaitingFunds" and "charge" not in view
+    assert env.call("GET", f"/deals/{deal_id}", token=fake_buyer)["charge"]["qrId"]
+    assert "do not pay" in refused["detail"].lower()  # and the refused buyer is told so
