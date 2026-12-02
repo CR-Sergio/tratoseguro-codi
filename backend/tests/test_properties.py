@@ -53,6 +53,7 @@ def progress(deal: Deal, n: int) -> list[Move]:
                 (ChargeIssued(Charge("qr1", "codi://qr1", T0), None), "SYSTEM"),
                 (ChargeSettled(f"tx{n}", "qr1", s.due - s.received), "SYSTEM"),
                 (ChargeSettled(f"tx{n}", "qr1", Mxn(10_000)), "SYSTEM"),
+                (ChargeSettled(f"tx{n}", "qr1", s.due - s.received + Mxn(500)), "SYSTEM"),  # overpaid QR
             ]
         case FundedInPerson():
             return [(IssueHandoverPass(pass_hash("p")), "BUYER"), (ConfirmHandover("p"), "SELLER")]
@@ -116,4 +117,5 @@ def test_random_runs_keep_every_invariant(data: st.DataObject) -> None:
         late = sum((v for k, v in bal.items() if k.startswith("liability:late_funds:")), ZERO)
         assert bal.get(ledger.CLEARING, ZERO) + late == st_.fee  # money in went back out, except fee and late funds
     if isinstance(deal.state, FundedInPerson):
-        assert -held == deal.state.funded
+        assert -held == deal.state.funded == deal.terms.amount, "funding is capped at the deal amount"
+    assert -held <= deal.terms.amount, "the hold never holds more than the deal amount"

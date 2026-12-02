@@ -178,16 +178,27 @@ def _awaiting_funds(deal: Deal, s: AwaitingFunds, inp: DealInput, ctx: Ctx) -> T
                 return NoOp("DUPLICATE_FACT")
             if s.charge is None or inp.qr_id != s.charge.qr_id or inp.amount <= ZERO:
                 return Rejected("UNKNOWN_CHARGE", f"QR {inp.qr_id} is not this deal's charge")
-            received = s.received + inp.amount
             credited = (*s.credited, inp.transaction_id)
-            post = LedgerPost(ledger.post("FUNDING", ledger.CLEARING, [(ledger.hold(deal.id), inp.amount)]))
-            if received < s.due:
-                return Changed(replace(s, received=received, credited=credited), "PartiallyFunded", (post,))
+            to_hold = min(inp.amount, s.due - s.received)  # the hold never holds more than the deal amount
+            excess = inp.amount - to_hold
+            post = LedgerPost(ledger.post("FUNDING", ledger.CLEARING, [(ledger.hold(deal.id), to_hold)]))
+            if s.received + to_hold < s.due:
+                return Changed(replace(s, received=s.received + to_hold, credited=credited), "PartiallyFunded", (post,))
             meetup = ctx.now + deal.policy.meetup_ttl_ms
+            overpaid: tuple[Effect, ...] = ()
+            if excess > ZERO:
+                late = ledger.post("LATE_FUNDS", ledger.CLEARING, [(ledger.late_funds(deal.id), excess)])
+                overpaid = (LedgerPost(late), Notify("BUYER", "LATE_FUNDS"))
             return Changed(
-                FundedInPerson(received, meetup, None, credited),
+                FundedInPerson(s.due, meetup, None, credited),
                 "Funded",
-                (post, ScheduleTimer("MEETUP", meetup), Notify("BUYER", "FUNDED"), Notify("SELLER", "FUNDED")),
+                (
+                    post,
+                    *overpaid,
+                    ScheduleTimer("MEETUP", meetup),
+                    Notify("BUYER", "FUNDED"),
+                    Notify("SELLER", "FUNDED"),
+                ),
             )
         case TimerFired():
             if inp.timer != "FUNDING" or ctx.now < s.funding_deadline:
