@@ -31,7 +31,7 @@ def sign_both(env: Env) -> tuple[str, str, str]:
 
 def test_full_slice_create_to_closed(env: Env) -> None:
     deal_id, seller, buyer = sign_both(env)
-    view = env.call("GET", f"/deals/{deal_id}")
+    view = env.call("GET", f"/deals/{deal_id}", token=buyer)
     assert view["status"] == "SIGNED" and view["charge"]["qrString"].startswith("codi://")
     assert env.pey.created == [{"dealId": deal_id}]
     assert any(t == "FUNDING" for _, _, t in env.scheduler.scheduled.values())
@@ -58,8 +58,8 @@ def test_full_slice_create_to_closed(env: Env) -> None:
 
 
 def test_redelivered_webhook_is_applied_once(env: Env) -> None:
-    deal_id, _, _ = sign_both(env)
-    qr = env.call("GET", f"/deals/{deal_id}")["charge"]["qrId"]
+    deal_id, _, buyer = sign_both(env)
+    qr = env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"]
     headers, body = env.pey.pay(qr, env.now_s())
     assert env.webhook(headers, body)["result"] == "Funded"
     assert env.webhook(headers, body)["result"] == "noop DUPLICATE_FACT"
@@ -67,16 +67,16 @@ def test_redelivered_webhook_is_applied_once(env: Env) -> None:
 
 
 def test_bad_signature_is_401_and_changes_nothing(env: Env) -> None:
-    deal_id, _, _ = sign_both(env)
-    qr = env.call("GET", f"/deals/{deal_id}")["charge"]["qrId"]
+    deal_id, _, buyer = sign_both(env)
+    qr = env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"]
     headers, body = env.pey.pay(qr, env.now_s())
     assert env.webhook(headers, body.replace(b"0.01", b"9.99"))["http"] == 401
     assert env.call("GET", f"/deals/{deal_id}")["status"] == "SIGNED"
 
 
 def test_webhook_amount_that_pey_does_not_confirm_is_parked(env: Env) -> None:
-    deal_id, _, _ = sign_both(env)
-    qr = env.call("GET", f"/deals/{deal_id}")["charge"]["qrId"]
+    deal_id, _, buyer = sign_both(env)
+    qr = env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"]
     headers, body = env.pey.pay(qr, env.now_s())
     tx_id = next(iter(env.pey.transactions))
     env.pey.transactions[tx_id] = replace(env.pey.transactions[tx_id], status="PENDING")
@@ -85,8 +85,8 @@ def test_webhook_amount_that_pey_does_not_confirm_is_parked(env: Env) -> None:
 
 
 def test_second_payment_to_same_qr_is_not_a_second_funding(env: Env) -> None:
-    deal_id, _, _ = sign_both(env)
-    qr = env.call("GET", f"/deals/{deal_id}")["charge"]["qrId"]
+    deal_id, _, buyer = sign_both(env)
+    qr = env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"]
     env.webhook(*env.pey.pay(qr, env.now_s()))
     assert env.webhook(*env.pey.pay(qr, env.now_s()))["http"] == 200  # pey must not retry a fact we hold
     assert env.call("GET", f"/deals/{deal_id}")["status"] == "FUNDED"
@@ -101,8 +101,8 @@ def test_outbox_retry_does_not_create_a_second_qr(env: Env) -> None:
 
 
 def test_stale_version_commit_writes_nothing(env: Env) -> None:
-    deal_id, _, _ = sign_both(env)
-    env.webhook(*env.pey.pay(env.call("GET", f"/deals/{deal_id}")["charge"]["qrId"], env.now_s()))
+    deal_id, _, buyer = sign_both(env)
+    env.webhook(*env.pey.pay(env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"], env.now_s()))
     loaded = env.store.load(deal_id)
     assert loaded is not None
     deal = loaded[0]

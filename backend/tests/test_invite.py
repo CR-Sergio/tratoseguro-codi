@@ -3,7 +3,6 @@ redeemed, the invite works once, and the table stores only hashes."""
 
 import json
 
-import pytest
 from conftest import Env
 
 
@@ -51,7 +50,6 @@ def test_table_keeps_only_token_hashes(env: Env) -> None:
         assert secret not in raw
 
 
-@pytest.mark.xfail(strict=True, reason="repro: GET /deals/<id> shows the charge to anyone")
 def test_seller_who_redeems_his_own_invite_leaves_the_real_buyer_nothing_to_pay(env: Env) -> None:
     """Verifier repro at 18ca2e0: the seller redeemed his own invite, signed as both parties, and a real
     buyer paid the QR that GET /deals/<id> showed to anyone. The charge must reach only the holder of the

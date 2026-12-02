@@ -85,7 +85,7 @@ def test_late_payment_without_positive_amount_is_rejected() -> None:
 
 def test_slice_second_payment_is_on_the_ledger_and_deal_still_closes(env: Env) -> None:
     deal_id, seller, buyer = sign_both(env)
-    qr = env.call("GET", f"/deals/{deal_id}")["charge"]["qrId"]
+    qr = env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"]
     assert env.webhook(*env.pey.pay(qr, env.now_s()))["result"] == "Funded"
     headers, body = env.pey.pay(qr, env.now_s())
     assert env.webhook(headers, body) == {"http": 200, "result": "LateFundsRecorded"}

@@ -25,7 +25,7 @@ pey key. The agent harness stays TypeScript and now judges Python.
 | Timers | EventBridge Scheduler one-shot `at()` with `ActionAfterCompletion=DELETE` | Push and QR expiry produce no pey event; a timer does. DynamoDB TTL is too late to rely on. |
 | Secrets | Secrets Manager `tratoseguro/pey` = `{apiKey, webhookSecret}`, created by a human; CDK references it by name | No value in code, context or template; a Lambda that finds it missing fails with the create-secret command. |
 | Frontend | Static `web/index.html` on private S3 + CloudFront OAC, `config.json` written by CDK | All of it inside CDK. No build step. |
-| Auth | Capability links: the seller gets a token and a one-time buyer invite; `POST /deals/<id>/join` swaps the invite for the buyer's token, once. The table stores only SHA-256 hashes | Creating a deal in under 2 minutes, no sign-up, and the seller never holds a buyer token. Cognito is post-hackathon. |
+| Auth | Capability links: the seller gets a token and a one-time buyer invite; `POST /deals/<id>/join` swaps the invite for the buyer's token, once. Only the buyer token sees the CoDi charge. The table stores only SHA-256 hashes | Creating a deal in under 2 minutes, no sign-up, and the seller never holds a buyer token. Limits under "Who can pay". Cognito is post-hackathon. |
 | Notifications | `Notify` effect, logged today | WhatsApp is a later task; the effect already exists. |
 
 ## Repo layout
@@ -105,6 +105,24 @@ disputes keep the shape in `docs/design/deals-domain.md` and come after the demo
 - `store.commit` is one `TransactWriteItems`: `META` update conditioned on `version`, plus event,
   ledger, outbox, index and dedupe puts. Tests on moto prove a stale version and a duplicate fact
   both write nothing.
+
+### Who can pay
+
+Money enters a deal only from the holder of the buyer token. `GET /deals/<id>` and every other
+response show state to anyone with the deal id, but the charge (`qrId`, `qrString`, `qrImage`) only to
+the buyer token (`view(deal, viewer)` in `backend/trato/handlers/api.py`). A second `join` gets
+`409 INVITE_USED` with "do not pay", and the web page says the same. So if the seller redeems his own
+invite, the only person who can see the QR is the seller himself: no third party's money can reach
+that deal through the app. `test_seller_who_redeems_his_own_invite_leaves_the_real_buyer_nothing_to_pay`
+replays the verifier's attack.
+
+Honest limits. A token is a capability, not an identity: whoever opens the invite first is "the
+buyer", and the app cannot tell the real buyer from the seller on a second phone. The seller can still
+screenshot his own QR and send it to a victim outside the app. The victim's page then shows "do not
+pay", but nothing stops a bank app from paying a forwarded QR. There is no push charge (CoDi cobro to
+a phone number) in this slice; if one is added it must go only to a phone the buyer gave at `join`.
+Production needs identity: OTP on the buyer's phone at `join`, the charge bound to that phone, and
+KYC for both parties through the authorized partner.
 
 ## How each judging criterion is earned
 

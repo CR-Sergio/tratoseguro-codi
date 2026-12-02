@@ -61,6 +61,8 @@ async function render() {
     if (d.charge.qrImage) img.src = `data:image/png;base64,${d.charge.qrImage}`;
     const p = document.createElement("p"); p.innerHTML = `Paga con CoDi desde tu banco. Concepto y monto exactos; el estado cambia solo.<br><code>${d.charge.qrString}</code>`;
     actions.append(img, p);
+  } else if (d.status === "SIGNED") {
+    actions.append(Object.assign(document.createElement("p"), { textContent: "El QR de pago solo aparece a quien abrió la invitación del comprador. Si no la abriste tú, no pagues." }));
   }
   if (d.status === "FUNDED") {
     actions.append(button("Comprador: mostrar pase de entrega", async () => {
