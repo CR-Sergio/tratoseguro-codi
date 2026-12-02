@@ -1,7 +1,8 @@
-"""`pnpm py:controls`: prove each enforcer rejects the mistake it exists for.
+"""Negative controls (`pnpm py:full`): prove each enforcer rejects the mistake it exists for.
 
 Each control edits one real file, runs the gate that should catch it, expects a non-zero exit and a
-message, then restores the file byte for byte. Run by `pnpm check:full`; output goes to EVIDENCE.md.
+message, then restores the file byte for byte. Each runs the real gate step (tools/check_py.py), so
+it also proves the gate surfaces the message. Run by `pnpm check:full`; output goes to EVIDENCE.md.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ CONTROLS = (
         TRANSITION,
         "import hashlib\n",
         "import hashlib\nimport time\n",
-        "pnpm -s py:domain",
+        "python3 tools/check_py.py purity",
         "imports 'time'",
     ),
     Control(
@@ -39,7 +40,7 @@ CONTROLS = (
         TRANSITION,
         "        case Settling():\n            return _settling(deal, s, inp, ctx)\n",
         "",
-        "pnpm -s py:types",
+        "python3 tools/check_py.py pyright",
         'Argument of type "Settling" cannot be assigned to parameter "arg" of type "Never"',
     ),
     Control(
@@ -48,7 +49,7 @@ CONTROLS = (
         "        case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():\n"
         "            return _reject(s, inp)\n        case _:\n            assert_never(inp)",
         "        case _:\n            return _reject(s, inp)",
-        "pnpm -s py:domain",
+        "python3 tools/check_py.py purity",
         "swallows variants",
     ),
     Control(
@@ -56,7 +57,7 @@ CONTROLS = (
         TRANSITION,
         "    shares: tuple[tuple[Party, Mxn], ...] = (",
         "    to_seller = to_seller + to_seller\n    shares: tuple[tuple[Party, Mxn], ...] = (",
-        ".venv/bin/pytest -x -q backend/tests/test_properties.py backend/tests/test_slice.py",
+        "python3 tools/check_py.py pytest",
         "FAILED",
     ),
     Control(
@@ -64,7 +65,7 @@ CONTROLS = (
         Path("backend/trato/domain/ledger.py"),
         "(Entry(debit, Mxn(total)), *legs)",
         "(Entry(debit, Mxn(total + 1)), *legs)",
-        ".venv/bin/pytest -x -q backend/tests/test_slice.py",
+        "python3 tools/check_py.py pytest",
         "sums to 1 centavos, not 0",
     ),
     Control(
@@ -73,7 +74,7 @@ CONTROLS = (
         "            encryption=s3.BucketEncryption.S3_MANAGED,\n",
         "            encryption=s3.BucketEncryption.S3_MANAGED,\n"
         "            auto_delete_objects=True,\n            removal_policy=RemovalPolicy.DESTROY,\n",
-        "pnpm -s synth >/dev/null && pnpm -s py:bounty",
+        "python3 tools/check_py.py synth bounty",
         "Lambda runtime 'nodejs",
     ),
 )
@@ -100,7 +101,8 @@ def run(c: Control) -> bool:
 
 def main() -> int:
     results = [run(c) for c in CONTROLS]
-    subprocess.run("pnpm -s synth >/dev/null", shell=True, check=False)  # noqa: S602, S607 - leave cdk.out clean
+    print(f"{sum(results)} of {len(results)} negative controls rejected")  # noqa: T201
+    subprocess.run("python3 tools/check_py.py synth >/dev/null", shell=True, check=False)  # noqa: S602, S607 - clean cdk.out
     return 0 if all(results) else 1
 
 

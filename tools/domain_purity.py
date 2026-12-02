@@ -1,4 +1,4 @@
-"""`pnpm py:domain`: backend/trato/domain/ is pure and its matches are exhaustive, and the bounty
+"""`pnpm py:check` (step "domain purity"): backend/trato/domain/ is pure and its matches are exhaustive, and the bounty
 connector backend (backend/peyconnect/) never imports the escrow core, so it can be assigned to pey alone.
 
 pyright (reportMatchNotExhaustive) proves every variant is listed. This checker adds what pyright

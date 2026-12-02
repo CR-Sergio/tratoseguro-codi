@@ -10,11 +10,12 @@ describe("CI entry points", () => {
     expect(pkg.scripts["check:fast"]).toBe("pnpm typecheck && pnpm lint && pnpm context:check && pnpm lint:briefs && pnpm test && pnpm py:check");
   });
 
-  it("py:check lints, type-checks, proves domain purity, tests, synthesizes and audits the bounty stack", () => {
-    expect(pkg.scripts["py:check"]).toBe("pnpm py:lint && pnpm py:types && pnpm py:domain && pnpm py:test && pnpm synth && pnpm py:bounty");
+  it("py:check is the one Python runner (lint, types, purity, pytest, synth, bounty audit)", () => {
+    expect(pkg.scripts["py:check"]).toBe("python3 tools/check_py.py");
   });
 
   it("check:full adds the long property run and the negative controls", () => {
-    expect(pkg.scripts["check:full"]).toBe("pnpm check:fast && pnpm py:slow && pnpm py:controls");
+    expect(pkg.scripts["check:full"]).toBe("pnpm check:fast && pnpm py:full");
+    expect(pkg.scripts["py:full"]).toBe("python3 tools/check_py.py --full");
   });
 });

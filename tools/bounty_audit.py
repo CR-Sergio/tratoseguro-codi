@@ -1,4 +1,4 @@
-"""`pnpm py:bounty`: prove the pey bounty stack from the synthesized template, not from prose.
+"""`pnpm py:check` (step "bounty audit"): prove the pey bounty stack from the synthesized template, not from prose.
 
 Bounty rules (pey.build/prizes): the whole project deploys with AWS CDK; APIs are Lambda + API
 Gateway with Python functions; data lives in DynamoDB. Reads cdk.out/*.template.json.
