@@ -31,4 +31,4 @@ reportUnnecessaryTypeIgnoreComment = "error"
 [tool.pytest.ini_options]
 testpaths = ["backend/tests", "infra/tests", "tools/tests"]
 pythonpath = ["backend", "infra", "tools"]
-addopts = "-q -p no:cacheprovider"
+addopts = "-q -p no:cacheprovider -p no_network"

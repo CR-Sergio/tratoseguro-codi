@@ -1,4 +1,5 @@
-"""Root test guard: no test opens a network connection to AWS, pey or anything else.
+"""pytest plugin, loaded for every run by `-p no_network` in pyproject.toml: no test opens a
+network connection to AWS, pey or anything else.
 
 moto and the fakes in backend/trato/adapters/fakes.py run in-process, and the CDK template tests talk
 to jsii over pipes, so a test that reaches for a socket is calling a real service by mistake.
