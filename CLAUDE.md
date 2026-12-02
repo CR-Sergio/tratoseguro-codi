@@ -8,11 +8,11 @@ The harness (`tools/`, `.agents/`) stays TypeScript on Node 22. Read `docs/hacka
 
 ## Commands
 
-- `pnpm check:fast` — the one gate: TS harness checks, then ruff, pyright, domain purity, pytest, cdk synth, bounty audit. Must pass before you stop.
-- `pnpm check:full` — check:fast, 5000-example property runs, and `tools/negative_controls.py` (each enforcer rejects its mistake).
-- `pnpm py:test` — pytest only (domain, properties, slice on moto, CDK template).
+- `pnpm check:fast` — the one gate: TS harness checks, then `pnpm py:check` (`tools/check_py.py`: ruff, pyright, domain purity, pytest, cdk synth, bounty audit; each failure prints its fix). Must pass before you stop.
+- `pnpm check:full` — check:fast, then `pnpm py:full`: 5000-example properties and `tools/negative_controls.py` (each enforcer rejects its mistake).
+- `pnpm py:test` — the pytest step only. One file: `.venv/bin/pytest <path>`.
 - `pnpm synth` — offline `cdk synth` into `cdk.out/`. No AWS credentials needed.
-- `pnpm env:check` — Node deps and `.venv` ready? Repair with `sh .claude/cloud/py.sh`.
+- `pnpm env:check` — Node deps and `.venv` ready? Setup: `pnpm install --frozen-lockfile && sh .claude/cloud/py.sh`.
 - `pnpm receipt <id>` — runs the task's acceptance commands and writes `.agents/runs/<id>.json`.
 - `pnpm lint:briefs` — checks every `.agents/tasks/*.md` TaskBrief.
 - `pnpm context:check` — line budgets and dead references in agent context files.
@@ -46,14 +46,17 @@ Prefer adding an enforcer over adding prose.
 |---|---|
 | `domain/` does no I/O, reads no clock, draws no randomness; no swallowing `case _:` | `tools/domain_purity.py` |
 | Every `match` over a union lists every variant | `pyproject.toml` (pyright `reportMatchNotExhaustive`) |
-| A transition changes state only along a declared edge; ledger always balances | `backend/tests/test_properties.py` |
+| A transition changes state only along a declared edge; funding never exceeds the deal amount | `backend/tests/test_properties.py` |
+| A ledger transaction cannot exist unbalanced | `backend/trato/domain/ledger.py` (`LedgerTx.__post_init__`) |
 | State, ledger, outbox and dedupe keys commit in one conditional transaction | `backend/tests/test_slice.py` |
 | Every Lambda is Python; API Gateway + DynamoDB only (pey bounty) | `tools/bounty_audit.py` |
+| Every API route proxies to a Python Lambda; no secret value in the template | `infra/tests/test_stack.py` |
+| No test opens a network connection (AWS, pey) | `tools/no_network.py` (pytest plugin) |
 | Context files stay short and reference only real commands and paths | `tools/check-context-budget.ts` |
 | Workers never edit the judge or `.env*` | `tools/hooks/guard-judge.ts` |
 | A worker cannot stop without an OK receipt for its committed work | `tools/hooks/check-receipt.ts` |
 | A bug fix proves its new test fails on base and passes on HEAD (vitest or pytest) | `tools/receipt.ts` |
-| Every brief opens with worker.md + poteto-mode and gives pointers, not pasted code | `tools/lint-briefs.ts` |
+| Every brief opens with worker.md + poteto-mode; pointers are `path#symbol`, never line numbers or pasted code | `tools/lint-briefs.ts` |
 | Board states follow the lifecycle; a bug reaches PR_READY only with its test proven | `.agents/schema/board.ts` |
 | A cloud session without pstack or the Python venv says so before work starts | `tools/hooks/session-start.ts` |
 | `main` changes only through a PR with `check:fast` and `check:full` green | GitHub ruleset on `main` |
