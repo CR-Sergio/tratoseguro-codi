@@ -30,9 +30,9 @@ Size: S under 2 h of agent time, M half a day, L a day. Every F-task needs H-2 m
 
 | Id | Title | Zone | Size | Depends on | Day |
 |---|---|---|---|---|---|
-| F-10 | Second payment to the same QR is recorded as LATE_FUNDS and does not re-fund (brief ready) | red | S | H-2 | Dec 2 |
+| F-10 | Second payment to the same QR is recorded as LATE_FUNDS and does not re-fund (done on this branch; brief archived) | red | S | none | done |
 | F-11 | WooCommerce plugin skeleton creates a pey charge through `backend/peyconnect` (brief ready) | green | M | H-2 | Dec 2 |
-| F-14 | Pay screen: QR image, amount, concept, expiry countdown, live status; handover pass shown as a QR and scanned with the phone camera | green | M | H-2 | Dec 3 |
+| F-14 | Pay screen: QR image, amount, concept, expiry countdown, live status; handover pass shown as a QR and scanned with the phone camera | green | M | H-2 | Dec 2 |
 | F-15 | CoDi push charge (`POST /codi/pn`, 10-digit phone) as an alternative to the QR; push expiry handled by the FUNDING timer, since pey sends no event | red | M | F-10 | Dec 3 |
 | F-12 | Connector webhook: per-merchant pey webhook URL and `whsec_`, verify, dedupe, re-check, then call the store's signed callback; Woo marks the order with `payment_complete()` | green | M | F-11 | Dec 4 |
 | F-19 | Ops page: `UNMATCHED#` and `LATE_FUNDS` items per deal, read-only | green | S | F-10 | Dec 4 |
@@ -43,14 +43,45 @@ Size: S under 2 h of agent time, M half a day, L a day. Every F-task needs H-2 m
 | F-21 | Connector packaging: WordPress zip and readme, Shopify app README and install steps, CDK outputs documented | green | S | F-13, F-16 | Dec 9 |
 | F-22 | Stretch: WhatsApp notification for the `Notify` effects | green | M | F-20 | Dec 10 if time |
 
-Cut first if late: F-22, then F-18, then F-13 (the classic checkout still works), never F-10 or F-12.
+## Calendar
+
+| Day | Humans | Agents (dispatched by the PM, at most 3 at once) |
+|---|---|---|
+| Wed Dec 2 | H-1, H-2 (merge this branch), H-3 | F-11, F-14 |
+| Thu Dec 3 | H-4: deploy, first real $0.01 payment through the webhook | F-15 |
+| Fri Dec 4 | Review and merge F-11, F-14, F-15 the same day | F-12, F-19 |
+| Sat Dec 5 | H-5: WordPress and Shopify stores reachable | F-13 |
+| Sun Dec 6 | Try the Woo plugin with a real $0.01 order | F-18 |
+| Mon Dec 7 | Test the deal flow from two phones; file what hurts as briefs | F-16 (day 1) |
+| Tue Dec 8 | H-6: own CLABE, per-merchant secrets | F-16 (day 2) |
+| Wed Dec 9 | Freeze features. Disclaimer and security pass | F-20, F-21 |
+| Thu Dec 10 | H-7: portal confirmed (closes 23:59) | F-22 only if everything above merged; else fixes |
+| Fri Dec 11 | H-8: video and texts; a stranger follows the test instructions | fixes only |
+| Sat Dec 12 | H-9: submit before noon. No deploys after it | none |
+
+## Cut order if time runs out
+
+1. F-22 (WhatsApp), then F-18 (payment links): nice to have, not judged on their own.
+2. F-13 (Woo blocks checkout): the classic checkout still works for the bounty demo.
+3. F-16 (Shopify) before any Woo task: one bounty done well beats two half done.
+4. F-15 (push charge) last among features; the QR alone earns the CoDi criterion.
+5. Never cut: H-4, F-12, F-14, H-8, H-9. They are the 30 % CoDi criterion, a bounty and the submission.
+
+## Dependency check
+
+- Every agent task waits for H-2 (this branch merged). F-10 is done, so F-15 and F-19 are unblocked by it.
+- Free on Dec 2: F-11 and F-14 (different folders: `backend/peyconnect`, `web`).
+- Blocked on a human: F-12 and F-16 need H-5 stores to try them; H-6 needs F-11 merged.
+- Chains: F-11 -> F-12 -> F-18 and F-16; F-11 -> F-13; F-14 -> F-20; F-13 + F-16 -> F-21.
+- Critical path: H-1 (pey key) -> H-2 -> H-4 (first real payment) -> F-14 -> H-8 (video) -> H-9.
+  pey's own CLABE (up to 5 business days from H-1) is off the critical path: the test CLABE works.
 
 ## How the humans run the agents
 
 - PM chat writes each brief from this table with `pnpm board new`, checks it with `pnpm lint:briefs`,
   and starts it with `pnpm dispatch --role worker --task <id> --branch agent/<id>-<slug>`.
-- At most 3 workers at once; F-11/F-14/F-10 can run in parallel on Dec 2 because they touch different
-  folders (`backend/peyconnect`, `web`, `backend/trato/domain`).
+- At most 3 workers at once; F-11 and F-14 run in parallel on Dec 2 because they touch different
+  folders (`backend/peyconnect`, `web`).
 - A worker stops only with an OK receipt (`pnpm receipt <id>`). A human reviews and merges each PR
   the same day, because the next brief builds on `main`.
 - Anything that needs a judge change (`tools/`, CI, `pyproject.toml`) comes back as BLOCKED; a human
