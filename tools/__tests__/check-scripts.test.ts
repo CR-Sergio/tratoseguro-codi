@@ -11,11 +11,11 @@ describe("CI entry points", () => {
   });
 
   it("py:check is the one Python runner (lint, types, purity, pytest, synth, bounty audit)", () => {
-    expect(pkg.scripts["py:check"]).toBe("python3 tools/check_py.py");
+    expect(pkg.scripts["py:check"]).toBe("node tools/py.ts tools/check_py.py");
   });
 
   it("check:full adds the long property run and the negative controls", () => {
     expect(pkg.scripts["check:full"]).toBe("pnpm check:fast && pnpm py:full");
-    expect(pkg.scripts["py:full"]).toBe("python3 tools/check_py.py --full");
+    expect(pkg.scripts["py:full"]).toBe("node tools/py.ts tools/check_py.py --full");
   });
 });

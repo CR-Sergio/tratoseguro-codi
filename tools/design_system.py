@@ -147,7 +147,7 @@ def check() -> list[str]:
 
 def main(argv: list[str]) -> int:
     if argv[1:] == ["gen"]:
-        OUT.write_text(generate(), encoding="utf-8")
+        OUT.write_text(generate(), encoding="utf-8", newline="\n")
         sys.stdout.write(f"wrote {OUT.relative_to(ROOT).as_posix()}" + "\n")
         return 0
     errors = check()
