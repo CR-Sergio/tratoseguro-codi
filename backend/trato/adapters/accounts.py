@@ -1,0 +1,261 @@
+"""Accounts on the deal table (same table, new key families; see docs/design/accounts.md).
+
+pk                  sk                  what
+ACCOUNT#<id>        META                displayName, createdAt, credentials [{id, alg, publicKey, signCount}]
+ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt
+CRED#<credentialId> META                accountId
+CHALLENGE#<id>      META                kind, challenge, accountId, displayName, ttl (one use)
+SESSION#<sha256>    META                accountId, ttl
+DEAL#<id>           META                accounts {accountId: party}, linked {party: accountId}
+
+Session tokens are stored only as SHA-256. DynamoDB TTL deletes lazily, so every read also checks `ttl`."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from typing import Any, Literal, cast
+
+from botocore.exceptions import ClientError
+
+from trato.adapters.store import _item, _plain
+from trato.domain.model import Party
+
+CHALLENGE_TTL_S = 5 * 60
+SESSION_TTL_S = 30 * 24 * 3600
+
+ChallengeKind = Literal["register", "device", "login"]
+
+
+def sha256_hex(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class Credential:
+    id: str
+    alg: int
+    public_key: str
+    sign_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    id: str
+    display_name: str
+    created_at: int
+    credentials: tuple[Credential, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Challenge:
+    challenge: str
+    account_id: str
+    display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Linked:
+    deal_id: str
+    role: Party
+    title: str
+    amount: str
+    linked_at: int
+
+
+class AccountConflict(Exception):
+    """Something this write needs to be unique already exists (a credential, or a deal's party)."""
+
+
+def _code(e: ClientError) -> str:
+    return str(e.response.get("Error", {}).get("Code", ""))
+
+
+def _cred_item(c: Credential) -> dict[str, Any]:
+    return {"id": c.id, "alg": c.alg, "publicKey": c.public_key, "signCount": c.sign_count}
+
+
+class AccountStore:
+    def __init__(self, table: str, client: Any) -> None:
+        self.table, self.db = table, client
+
+    # ---- accounts ----
+    def get(self, account_id: str) -> Account | None:
+        r = self.db.get_item(
+            TableName=self.table, Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}), ConsistentRead=True
+        )
+        if "Item" not in r:
+            return None
+        it = _plain(r["Item"])
+        creds = tuple(
+            Credential(str(c["id"]), int(c["alg"]), str(c["publicKey"]), int(c["signCount"])) for c in it["credentials"]
+        )
+        return Account(account_id, str(it["displayName"]), int(it["createdAt"]), creds)
+
+    def account_for_credential(self, credential_id: str) -> str | None:
+        r = self.db.get_item(TableName=self.table, Key=_item({"pk": f"CRED#{credential_id}", "sk": "META"}))
+        return str(_plain(r["Item"])["accountId"]) if "Item" in r else None
+
+    def create(self, account_id: str, display_name: str, cred: Credential, now_ms: int) -> None:
+        """Account and its first passkey, together or not at all. A credential id belongs to one account."""
+        ops = [
+            self._put({"pk": f"ACCOUNT#{account_id}", "sk": "META", "displayName": display_name,
+                       "createdAt": now_ms, "credentials": [_cred_item(cred)]}),
+            self._put({"pk": f"CRED#{cred.id}", "sk": "META", "accountId": account_id}),
+        ]  # fmt: skip
+        self._transact(ops)
+
+    def add_credential(self, account_id: str, cred: Credential) -> None:
+        ops = [
+            {
+                "Update": {
+                    "TableName": self.table,
+                    "Key": _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+                    "UpdateExpression": "SET credentials = list_append(credentials, :c)",
+                    "ConditionExpression": "attribute_exists(pk)",
+                    "ExpressionAttributeValues": _item({":c": [_cred_item(cred)]}),
+                }
+            },
+            self._put({"pk": f"CRED#{cred.id}", "sk": "META", "accountId": account_id}),
+        ]
+        self._transact(ops)
+
+    def rename(self, account_id: str, display_name: str) -> None:
+        self.db.update_item(
+            TableName=self.table,
+            Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+            UpdateExpression="SET displayName = :n",
+            ConditionExpression="attribute_exists(pk)",
+            ExpressionAttributeValues=_item({":n": display_name}),
+        )
+
+    def bump_sign_count(self, account: Account, cred: Credential, new_count: int) -> bool:
+        """Compare-and-set on the stored count, so two sign-ins racing on one passkey cannot both win."""
+        if new_count == cred.sign_count:
+            return True
+        index = next(i for i, c in enumerate(account.credentials) if c.id == cred.id)
+        try:
+            self.db.update_item(
+                TableName=self.table,
+                Key=_item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
+                UpdateExpression=f"SET credentials[{index}].signCount = :new",
+                ConditionExpression=f"credentials[{index}].id = :id AND credentials[{index}].signCount = :old",
+                ExpressionAttributeValues=_item({":new": new_count, ":id": cred.id, ":old": cred.sign_count}),
+            )
+        except ClientError as e:
+            if _code(e) != "ConditionalCheckFailedException":
+                raise
+            return False
+        return True
+
+    # ---- challenges: one use ----
+    def put_challenge(
+        self, challenge_id: str, kind: ChallengeKind, challenge_b64: str, account_id: str, name: str, now_s: int
+    ) -> None:
+        row = {
+            "pk": f"CHALLENGE#{challenge_id}",
+            "sk": "META",
+            "kind": kind,
+            "challenge": challenge_b64,
+            "accountId": account_id,
+            "displayName": name,
+            "ttl": now_s + CHALLENGE_TTL_S,
+        }
+        self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
+
+    def take_challenge(self, challenge_id: str, kind: ChallengeKind, now_s: int) -> Challenge | None:
+        """Delete-and-read in one conditional call: the second caller finds nothing. Expired or wrong kind: None."""
+        try:
+            r = self.db.delete_item(
+                TableName=self.table,
+                Key=_item({"pk": f"CHALLENGE#{challenge_id}", "sk": "META"}),
+                ConditionExpression="#k = :kind AND #t > :now",
+                ExpressionAttributeNames={"#k": "kind", "#t": "ttl"},
+                ExpressionAttributeValues=_item({":kind": kind, ":now": now_s}),
+                ReturnValues="ALL_OLD",
+            )
+        except ClientError as e:
+            if _code(e) != "ConditionalCheckFailedException":
+                raise
+            return None
+        it = _plain(r["Attributes"])
+        return Challenge(str(it["challenge"]), str(it["accountId"]), str(it["displayName"]))
+
+    # ---- sessions ----
+    def put_session(self, token: str, account_id: str, now_s: int) -> None:
+        row = {
+            "pk": f"SESSION#{sha256_hex(token)}",
+            "sk": "META",
+            "accountId": account_id,
+            "ttl": now_s + SESSION_TTL_S,
+        }
+        self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
+
+    def session_account(self, token: str, now_s: int) -> str | None:
+        if not token:
+            return None
+        r = self.db.get_item(
+            TableName=self.table, Key=_item({"pk": f"SESSION#{sha256_hex(token)}", "sk": "META"}), ConsistentRead=True
+        )
+        if "Item" not in r:
+            return None
+        it = _plain(r["Item"])
+        return str(it["accountId"]) if int(it["ttl"]) > now_s else None
+
+    def end_session(self, token: str) -> None:
+        self.db.delete_item(TableName=self.table, Key=_item({"pk": f"SESSION#{sha256_hex(token)}", "sk": "META"}))
+
+    # ---- deals of an account ----
+    def link(self, account_id: str, deal_id: str, role: Party, title: str, amount: str, now_ms: int) -> None:
+        """Tie a deal's party to an account, once. AccountConflict if the party or the account is already linked."""
+        ops = [
+            {
+                "Update": {
+                    "TableName": self.table,
+                    "Key": _item({"pk": f"DEAL#{deal_id}", "sk": "META"}),
+                    "UpdateExpression": "SET accounts.#a = :role, linked.#r = :a",
+                    "ConditionExpression": "attribute_exists(pk) AND attribute_not_exists(linked.#r)"
+                    " AND attribute_not_exists(accounts.#a)",
+                    "ExpressionAttributeNames": {"#a": account_id, "#r": role},
+                    "ExpressionAttributeValues": _item({":role": role, ":a": account_id}),
+                }
+            },
+            self._put(
+                {"pk": f"ACCOUNT#{account_id}", "sk": f"DEAL#{deal_id}", "role": role, "title": title,
+                 "amount": amount, "linkedAt": now_ms}
+            ),
+        ]  # fmt: skip
+        self._transact(ops)
+
+    def linked_deals(self, account_id: str) -> list[Linked]:
+        r = self.db.query(
+            TableName=self.table,
+            KeyConditionExpression="pk = :pk AND begins_with(sk, :p)",
+            ExpressionAttributeValues=_item({":pk": f"ACCOUNT#{account_id}", ":p": "DEAL#"}),
+            ConsistentRead=True,
+        )
+        out = [
+            Linked(
+                str(i["sk"]).removeprefix("DEAL#"),
+                cast(Party, i["role"]),
+                str(i["title"]),
+                str(i["amount"]),
+                int(i["linkedAt"]),
+            )
+            for i in map(_plain, r["Items"])
+        ]
+        return sorted(out, key=lambda x: x.linked_at, reverse=True)
+
+    # ---- plumbing ----
+    def _put(self, row: dict[str, Any]) -> dict[str, Any]:
+        return {"Put": {"TableName": self.table, "Item": _item(row), "ConditionExpression": "attribute_not_exists(pk)"}}
+
+    def _transact(self, ops: list[dict[str, Any]]) -> None:
+        try:
+            self.db.transact_write_items(TransactItems=ops)
+        except ClientError as e:
+            if _code(e) != "TransactionCanceledException":
+                raise
+            raise AccountConflict(
+                ",".join(str(r.get("Code")) for r in e.response.get("CancellationReasons", []))
+            ) from e

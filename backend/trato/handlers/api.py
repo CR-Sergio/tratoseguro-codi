@@ -11,6 +11,7 @@ import json
 import re
 from typing import Any
 
+from trato.adapters.accounts import AccountConflict
 from trato.domain.edges import public_status
 from trato.domain.ledger import balances
 from trato.domain.model import (
@@ -34,7 +35,8 @@ from trato.domain.model import (
 )
 from trato.domain.money import MoneyError, parse_mxn, to_decimal_string
 from trato.domain.transition import pass_hash
-from trato.handlers import wiring
+from trato.handlers import accounts_routes, wiring
+from trato.handlers.accounts_routes import header, resp, session_account
 from trato.service import Applied, NotFound, apply
 
 DISCLAIMER = (
@@ -43,12 +45,34 @@ DISCLAIMER = (
 )
 
 
-def _resp(status: int, body: dict[str, Any]) -> dict[str, Any]:
-    return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(body)}
+_resp = resp
+_SESSION_INVALID = resp(401, {"error": "SESSION_INVALID", "detail": "your session ended; sign in again"})
 
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def viewer(deal_parties: dict[str, Party], deal_accounts: dict[str, Party], headers: dict[str, str]) -> Party | None:
+    """The one place that decides who is asking: the capability token wins, else the signed-in account
+    that is linked to this deal. `view` only renders for whatever this returns."""
+    bearer = header(headers, "authorization")
+    party = deal_parties.get(_token_hash(bearer.removeprefix("Bearer ")))
+    if party is not None:
+        return party
+    account_id = session_account(headers)
+    return None if account_id is None else deal_accounts.get(account_id)
+
+
+def _link(account_id: str, deal: Deal, role: Party) -> bool:
+    deps = wiring.get()
+    try:
+        deps.accounts.link(
+            account_id, deal.id, role, deal.terms.title, to_decimal_string(deal.terms.amount), deps.now_ms()
+        )
+    except AccountConflict:
+        return False
+    return True
 
 
 def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
@@ -97,8 +121,11 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
     return out
 
 
-def _create(body: dict[str, Any]) -> dict[str, Any]:
+def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     deps = wiring.get()
+    account_id = session_account(headers)
+    if account_id is None and header(headers, "x-trato-session"):
+        return _SESSION_INVALID
     try:
         amount = parse_mxn(str(body["amount"]))
         title = str(body["title"]).strip()[:80]
@@ -111,16 +138,44 @@ def _create(body: dict[str, Any]) -> dict[str, Any]:
     proposed = apply(deps.store, deal.id, Propose(), "SELLER", now)
     if not isinstance(proposed, Applied):
         return _outcome(proposed, "SELLER")
-    return _resp(201, {"dealId": deal.id, "sellerToken": seller, "invite": invite, **view(proposed.deal, "SELLER")})
+    linked = account_id is not None and _link(account_id, proposed.deal, "SELLER")
+    return _resp(
+        201,
+        {"dealId": deal.id, "sellerToken": seller, "invite": invite, "linked": linked, **view(proposed.deal, "SELLER")},
+    )
 
 
-def _join(deal: Deal, body: dict[str, Any]) -> dict[str, Any]:
+def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     deps = wiring.get()
+    account_id = session_account(headers)
+    if account_id is None and header(headers, "x-trato-session"):
+        return _SESSION_INVALID
     buyer = deps.new_token()
     if not deps.store.redeem_invite(deal.id, _token_hash(str(body.get("invite", ""))), _token_hash(buyer)):
         detail = "this invite was already redeemed or is wrong. Do not pay anything for this deal; ask for a new one"
         return _resp(409, {"error": "INVITE_USED", "detail": detail})
-    return _resp(201, {"buyerToken": buyer, **view(deal, "BUYER")})
+    linked = False
+    if account_id is not None and account_id not in deps.store.load_accounts(deal.id):
+        linked = _link(account_id, deal, "BUYER")  # a seller joining their own deal keeps just the token
+    return _resp(201, {"buyerToken": buyer, "linked": linked, **view(deal, "BUYER")})
+
+
+def _claim(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+    """Tie a deal this browser already holds a token for to the signed-in account, once."""
+    deps = wiring.get()
+    account_id = session_account(headers)
+    if account_id is None:
+        return _SESSION_INVALID
+    deal_id = str(body.get("dealId", ""))
+    loaded = deps.store.load(deal_id) if re.fullmatch(r"[0-9a-f]{32}", deal_id) else None
+    party = None if loaded is None else loaded[1].get(_token_hash(str(body.get("token", ""))))
+    if loaded is None or party is None:
+        return _resp(403, {"error": "BAD_TOKEN", "detail": "that deal or token is not valid"})
+    if deps.store.load_accounts(deal_id).get(account_id) == party:
+        return _resp(200, {"deal": view(loaded[0], party)})
+    if not _link(account_id, loaded[0], party):
+        return _resp(409, {"error": "ALREADY_LINKED", "detail": "this part of the deal belongs to another account"})
+    return _resp(200, {"deal": view(loaded[0], party)})
 
 
 def _outcome(result: object, viewer: Party) -> dict[str, Any]:
@@ -147,8 +202,13 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
         body: dict[str, Any] = json.loads(event.get("body") or "{}")
     except json.JSONDecodeError:
         return _resp(400, {"error": "body is not JSON"})
+    headers: dict[str, str] = event.get("headers") or {}
+    if method == "POST" and path == "/me/deals/claim":
+        return _claim(body, headers)
+    if path.startswith("/auth/") or path == "/me" or path.startswith("/me/"):
+        return accounts_routes.handle(method, path, body, headers) or _resp(404, {"error": "no such route"})
     if method == "POST" and path == "/deals":
-        return _create(body)
+        return _create(body, headers)
     m = _ACTION.match(path)
     if m is None:
         return _resp(404, {"error": "no such route"})
@@ -157,12 +217,11 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
     if loaded is None:
         return _resp(404, {"error": "deal not found"})
     deal, tokens = loaded
-    auth = event.get("headers", {}).get("authorization", "")
-    party = tokens.get(_token_hash(auth.removeprefix("Bearer ")))
+    party = viewer(tokens, deps.store.load_accounts(deal_id) if header(headers, "x-trato-session") else {}, headers)
     if method == "GET" and action is None:
         return _resp(200, view(deal, party))
     if method == "POST" and action == "join":
-        return _join(deal, body)
+        return _join(deal, body, headers)
     if method != "POST" or party is None:
         return _resp(401, {"error": "send the party token as Authorization: Bearer <token>"})
     inp: DealInput
