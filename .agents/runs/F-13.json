@@ -1,0 +1,21 @@
+{
+  "id": "F-13",
+  "sha": "918b7203f68ee1790ae419f466e93da0852960d3",
+  "branch": "agent/F-13-accounts-passkeys",
+  "createdAt": "2026-12-03T06:37:13.613Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "82d9c8c876f8e3572dcf875b3cbd2cb8768828522c73b35c54b709cc78e728f7",
+      "log": ".agents/runs/F-13/cmd-0.log"
+    },
+    {
+      "cmd": ".venv/bin/pytest backend/tests/test_webauthn.py backend/tests/test_accounts_api.py",
+      "exitCode": 0,
+      "outputSha256": "d54ed76ad8914597ca3ba090c1e3a939a19d39672f70659667015b5dda9955d8",
+      "log": ".agents/runs/F-13/cmd-1.log"
+    }
+  ],
+  "ok": true
+}
