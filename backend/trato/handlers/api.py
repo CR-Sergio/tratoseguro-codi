@@ -15,12 +15,15 @@ from trato.domain.edges import public_status
 from trato.domain.ledger import balances
 from trato.domain.model import (
     AwaitingFunds,
+    Closed,
     ConfirmHandover,
     Deal,
     DealInput,
     Draft,
+    FundedInPerson,
     IssueHandoverPass,
     NoOp,
+    PartiallySigned,
     Party,
     Propose,
     Proposed,
@@ -63,14 +66,32 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
         "events": deps.store.events(deal.id),
         "ledger": {k: to_decimal_string(v) for k, v in balances(deps.store.ledger(deal.id)).items()},
     }
+    out["you"] = viewer
     if isinstance(s, Proposed):
-        out["termsHash"] = s.terms_hash
+        out["termsHash"], out["signedBy"], out["deadline"] = s.terms_hash, [], s.expires_at
+    if isinstance(s, PartiallySigned):
+        out["termsHash"], out["signedBy"], out["deadline"] = s.terms_hash, [s.first.party], s.expires_at
     if isinstance(s, AwaitingFunds):
         out["termsHash"], out["received"] = s.terms_hash, to_decimal_string(s.received)
+        out["due"], out["deadline"] = to_decimal_string(s.due), s.funding_deadline
         if s.charge is not None and viewer == "BUYER":
             indexed = deps.store.deal_for_charge(s.charge.qr_id)
             qr_image = None if indexed is None else indexed[1]
-            out["charge"] = {"qrId": s.charge.qr_id, "qrString": s.charge.qr_string, "qrImage": qr_image}
+            out["charge"] = {
+                "qrId": s.charge.qr_id,
+                "qrString": s.charge.qr_string,
+                "qrImage": qr_image,
+                "expiresAt": s.charge.expires_at,
+            }
+    if isinstance(s, FundedInPerson):
+        out["deadline"], out["passIssued"] = s.meetup_deadline, s.pass_hash is not None
+    if isinstance(s, Settling | Closed):
+        st = s.settlement
+        out["settlement"] = {
+            "toSeller": to_decimal_string(st.to_seller),
+            "toBuyer": to_decimal_string(st.to_buyer),
+            "reason": st.reason,
+        }
     if isinstance(s, Settling):
         out["release"] = "SIMULATED (modelo C)"
     return out
