@@ -1,7 +1,8 @@
 """Local server for working on `web/` without AWS or pey: the real API handler on moto DynamoDB and
 FakePey, the outbox drained after every request, and `POST /dev/pay/<dealId>` to pay the CoDi QR the
-way a bank app would. Run `pnpm dev`, then open http://127.0.0.1:8787. To open it from a phone on
-the same Wi-Fi, set HOST=0.0.0.0. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS)."""
+way a bank app would. Run `pnpm dev`, then open http://localhost:8787 (passkeys refuse IP addresses, so not 127.0.0.1).
+A phone on the same Wi-Fi (HOST=0.0.0.0) is plain http: invite links work,
+passkeys do not. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS)."""
 
 from __future__ import annotations
 
@@ -49,7 +50,18 @@ class Dev:
         now = lambda: int(time.time() * 1000)  # noqa: E731
         hour_ms = int(os.environ.get("DEMO_HOUR_MS", "60000"))
         policy = default_policy(hour_ms)
-        wiring.use(Deps(self.store, self.pey, SimulatedPayout(), FakeScheduler(now), SECRET, policy, now))
+        wiring.use(
+            Deps(
+                self.store,
+                self.pey,
+                SimulatedPayout(),
+                FakeScheduler(now),
+                SECRET,
+                policy,
+                now,
+                web_origin=f"http://localhost:{PORT}",
+            )
+        )
         self.seen: set[tuple[str, str]] = set()  # outbox sk repeats across deals; pk makes it unique
 
     def drain(self, deal_id: str) -> None:
@@ -92,15 +104,14 @@ class Handler(BaseHTTPRequestHandler):
             "body": self.rfile.read(length).decode() if length else "",
         }
         r = api.handler(event)
-        deal_id = self.path.split("/")[2] if self.path.count("/") >= 2 else ""
-        body = json.loads(r["body"])
-        deal_id = str(body.get("dealId", deal_id))
+        deal_id = self.path.split("/")[2] if self.path.startswith("/deals/") else ""
+        deal_id = str(json.loads(r["body"]).get("dealId", deal_id))
         if deal_id:
             self.dev.drain(deal_id)
         self._send(r["statusCode"], r["body"].encode(), "application/json")
 
     def do_GET(self) -> None:
-        if self.path.startswith("/deals/"):
+        if self.path.startswith(("/deals/", "/me")):
             return self._api("GET")
         if self.path == "/config.json":
             return self._json(200, {"apiUrl": "", "dev": True})
@@ -114,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/dev/pay/"):
             status, body = self.dev.pay(self.path.removeprefix("/dev/pay/"))
             return self._json(status, body)
-        if self.path.startswith("/deals"):
+        if self.path.startswith(("/deals", "/auth/", "/me")):
             return self._api("POST")
         return self._json(404, {"error": "no such route"})
 
@@ -126,7 +137,7 @@ def main() -> None:
     os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
     with mock_aws():
         Handler.dev = Dev()
-        sys.stderr.write(f"TratoSeguro dev server on http://{HOST}:{PORT}\n")
+        sys.stderr.write(f"TratoSeguro dev server on {HOST}:{PORT}. Open http://localhost:{PORT} (not 127.0.0.1)\n")
         HTTPServer((HOST, PORT), Handler).serve_forever()
 
 

@@ -77,6 +77,13 @@ class DealStore:
         deal = cast(Deal, decode(json.loads(it["data"])))
         return replace(deal, version=int(it["version"])), cast(dict[str, Party], it["tokens"])
 
+    def load_accounts(self, deal_id: str) -> dict[str, Party]:
+        """accountId -> party for the accounts linked to this deal."""
+        r = self.db.get_item(
+            TableName=self.table, Key=_item({"pk": f"DEAL#{deal_id}", "sk": "META"}), ConsistentRead=True
+        )
+        return cast(dict[str, Party], _plain(r["Item"]).get("accounts", {})) if "Item" in r else {}
+
     def deal_for_charge(self, qr_id: str) -> tuple[str, str | None] | None:
         r = self.db.get_item(TableName=self.table, Key=_item({"pk": f"CHARGE#{qr_id}", "sk": "CHARGE"}))
         if "Item" not in r:
@@ -109,7 +116,7 @@ class DealStore:
         tokens: dict[str, Party] = {seller_token_hash: "SELLER"}
         self.db.put_item(
             TableName=self.table,
-            Item=_item({**row, "tokens": tokens, "invite": invite_hash}),
+            Item=_item({**row, "tokens": tokens, "invite": invite_hash, "accounts": {}, "linked": {}}),
             ConditionExpression="attribute_not_exists(pk)",
         )
 

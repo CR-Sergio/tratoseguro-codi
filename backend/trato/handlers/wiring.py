@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from trato.adapters.accounts import AccountStore
 from trato.adapters.store import DealStore
 from trato.domain.model import Policy
 from trato.domain.money import parse_mxn
@@ -39,6 +40,11 @@ class Deps:
     now_ms: Callable[[], int] = field(default=lambda: int(time.time() * 1000))
     new_id: Callable[[], str] = field(default=lambda: uuid.uuid4().hex)
     new_token: Callable[[], str] = field(default=lambda: secrets.token_urlsafe(24))
+    web_origin: str = "http://localhost:8787"  # passkeys: the relying party ID is its host, the origin must match
+    accounts: AccountStore = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.accounts = AccountStore(self.store.table, self.store.db)
 
 
 _deps: Deps | None = None
@@ -67,5 +73,6 @@ def get() -> Deps:
             ),
             webhook_secret=pey_secret.webhook_secret,
             policy=default_policy(int(os.environ.get("DEMO_HOUR_MS", str(HOUR_MS)))),
+            web_origin=os.environ.get("WEB_ORIGIN", "").rstrip("/"),
         )
     return _deps

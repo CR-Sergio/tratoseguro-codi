@@ -125,12 +125,15 @@ class TratoSeguroStack(Stack):
             cors_preflight=apigw.CorsPreflightOptions(
                 allow_origins=["*"],
                 allow_methods=[apigw.CorsHttpMethod.GET, apigw.CorsHttpMethod.POST],
-                allow_headers=["authorization", "content-type"],
+                allow_headers=["authorization", "content-type", "x-trato-session"],
             ),
         )
         deals = integrations.HttpLambdaIntegration("DealsIntegration", api_fn)
         api.add_routes(path="/deals", methods=[apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/deals/{proxy+}", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
+        for route in ("/auth/{proxy+}", "/me/{proxy+}"):
+            api.add_routes(path=route, methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
+        api.add_routes(path="/me", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
         api.add_routes(
             path="/webhooks/pey",
             methods=[apigw.HttpMethod.POST],
@@ -153,6 +156,7 @@ class TratoSeguroStack(Stack):
                 viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             ),
         )
+        api_fn.add_environment("WEB_ORIGIN", f"https://{cdn.distribution_domain_name}")  # passkey relying party
         # index.html, app.js and sw.js must revalidate so installed phones get a new version (network-first worker).
         no_cache = [s3deploy.CacheControl.from_string("no-cache")]
         web_deploy = s3deploy.BucketDeployment(
