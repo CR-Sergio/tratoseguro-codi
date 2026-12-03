@@ -1,0 +1,27 @@
+{
+  "id": "F-14",
+  "sha": "36b2b3ac8f156c16a74635b3fd1f0f00921f5cfe",
+  "branch": "agent/F-14-c3-full-app",
+  "createdAt": "2026-12-03T15:51:31.164Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "76ecea0ceea596bc38cb3a935cfe7e3d6131378285c7ee6a1f909ffbbc5833a4",
+      "log": ".agents/runs/F-14/cmd-0.log"
+    },
+    {
+      "cmd": ".venv/bin/pytest backend/tests/test_app_shell.py",
+      "exitCode": 0,
+      "outputSha256": "ea37baca8936c80113ae620a601b80ee7b8a473e84242400046898f6b1fa2997",
+      "log": ".agents/runs/F-14/cmd-1.log"
+    },
+    {
+      "cmd": "python3 tools/design_system.py",
+      "exitCode": 0,
+      "outputSha256": "cc7b73f9e7a9cab97c7f286a80aa8d03a37c0518946b1de4012303617c49bf9f",
+      "log": ".agents/runs/F-14/cmd-2.log"
+    }
+  ],
+  "ok": true
+}
