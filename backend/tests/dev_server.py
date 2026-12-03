@@ -1,7 +1,7 @@
 """Local server for working on `web/` without AWS or pey: the real API handler on moto DynamoDB and
 FakePey, the outbox drained after every request, and `POST /dev/pay/<dealId>` to pay the CoDi QR the
-way a bank app would. Run: `.venv/bin/python backend/tests/dev_server.py`, then open
-http://127.0.0.1:8787. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS)."""
+way a bank app would. Run `pnpm dev`, then open http://127.0.0.1:8787. To open it from a phone on
+the same Wi-Fi, set HOST=0.0.0.0. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS)."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from trato.handlers.wiring import Deps, default_policy
 
 WEB = Path(__file__).resolve().parents[2] / "web"
 PORT = int(os.environ.get("PORT", "8787"))
+HOST = os.environ.get("HOST", "127.0.0.1")  # 0.0.0.0 opens it to the LAN, for a real phone
 SECRET = "whsec_" + base64.b64encode(b"dev-server-secret-dev-server-32b").decode()
 
 
@@ -125,8 +126,8 @@ def main() -> None:
     os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
     with mock_aws():
         Handler.dev = Dev()
-        sys.stderr.write(f"TratoSeguro dev server on http://127.0.0.1:{PORT}\n")
-        HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+        sys.stderr.write(f"TratoSeguro dev server on http://{HOST}:{PORT}\n")
+        HTTPServer((HOST, PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":

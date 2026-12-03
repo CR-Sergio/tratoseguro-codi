@@ -17,6 +17,7 @@
     "py:full": "node tools/py.ts tools/check_py.py --full",
     "py:test": "node tools/py.ts tools/check_py.py pytest",
     "py:setup": "node tools/setup-py.ts",
+    "dev": "node tools/py.ts backend/tests/dev_server.py",
     "synth": "cdk synth --quiet --no-notices",
     "env:check": "node tools/env-check.ts",
     "receipt": "node tools/receipt.ts",
