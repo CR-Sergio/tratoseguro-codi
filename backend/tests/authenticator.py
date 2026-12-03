@@ -54,8 +54,9 @@ class Authenticator:
     def id(self) -> str:
         return b64url_encode(self.credential_id)
 
-    def _client(self, kind: str, challenge: str, origin: str) -> bytes:
-        return json.dumps({"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": False}).encode()
+    def _client(self, kind: str, challenge: str, origin: str, extra: dict[str, Any] | None = None) -> bytes:
+        data = {"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": False}
+        return json.dumps({**data, **(extra or {})}).encode()
 
     def _sign(self, message: bytes) -> bytes:
         if self.alg == -7:
@@ -65,12 +66,15 @@ class Authenticator:
     def create(
         self, challenge: str, origin: str, rp_id: str, *, flags: int = UP | UV | AT, fmt: str = "none",
         rp_hash_of: str | None = None, challenge_in_client: str | None = None, origin_in_client: str | None = None,
+        client_extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         rp_hash = hashlib.sha256((rp_hash_of or rp_id).encode()).digest()
         auth = rp_hash + bytes([flags]) + struct.pack(">I", self.sign_count)
         auth += b"\x00" * 16 + struct.pack(">H", len(self.credential_id)) + self.credential_id + self.cose
         att = cbor({"fmt": fmt, "attStmt": {} if fmt == "none" else {"sig": b"x"}, "authData": auth})
-        client = self._client("webauthn.create", challenge_in_client or challenge, origin_in_client or origin)
+        client = self._client(
+            "webauthn.create", challenge_in_client or challenge, origin_in_client or origin, client_extra
+        )
         return {
             "id": self.id,
             "rawId": self.id,
@@ -81,12 +85,14 @@ class Authenticator:
     def get(
         self, challenge: str, origin: str, rp_id: str, *, flags: int = UP | UV, count: int | None = None,
         rp_hash_of: str | None = None, challenge_in_client: str | None = None, origin_in_client: str | None = None,
-        user_handle: bytes | None = None, tamper: bool = False,
+        user_handle: bytes | None = None, tamper: bool = False, client_extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:  # fmt: skip
         self.sign_count = self.sign_count + 1 if count is None else count
         rp_hash = hashlib.sha256((rp_hash_of or rp_id).encode()).digest()
         auth = rp_hash + bytes([flags]) + struct.pack(">I", self.sign_count)
-        client = self._client("webauthn.get", challenge_in_client or challenge, origin_in_client or origin)
+        client = self._client(
+            "webauthn.get", challenge_in_client or challenge, origin_in_client or origin, client_extra
+        )
         sig = self._sign(auth + hashlib.sha256(client).digest())
         if tamper:
             sig = sig[:-1] + bytes([sig[-1] ^ 1])

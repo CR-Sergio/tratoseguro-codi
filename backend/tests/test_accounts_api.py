@@ -4,10 +4,12 @@ claim, one-time challenges, logout, and the CoDi charge staying with the buyer."
 import json
 from typing import Any
 
+import pytest
 from authenticator import Authenticator
 from conftest import Env
 
-from trato.handlers import api
+from trato.adapters.webauthn import b64url_encode
+from trato.handlers import api, wiring
 
 ORIGIN, RP = "http://localhost:8787", "localhost"
 
@@ -251,3 +253,72 @@ def test_charge_is_still_only_the_buyers_when_the_seller_is_signed_in_and_joins_
     env.drain(deal_id)
     assert "charge" not in call(env, "GET", f"/deals/{deal_id}", session=session)
     assert "charge" in call(env, "GET", f"/deals/{deal_id}", token=own["buyerToken"], session=session)
+
+
+def _strip_account_maps(env: Env, deal_id: str) -> None:
+    """Make the deal look like one written before accounts existed."""
+    env.store.db.update_item(
+        TableName=env.store.table,
+        Key={"pk": {"S": f"DEAL#{deal_id}"}, "sk": {"S": "META"}},
+        UpdateExpression="REMOVE accounts, linked",
+    )
+
+
+def test_a_signed_in_join_on_a_deal_from_before_accounts_still_gets_the_buyer_token(env: Env) -> None:
+    buyer = sign_up(env, Authenticator(), "Comprador")["session"]
+    made = full_deal(env)
+    _strip_account_maps(env, made["dealId"])
+    joined = call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=buyer)
+    assert joined["http"] == 201 and joined["buyerToken"] and joined["linked"] is True
+    assert [d["dealId"] for d in call(env, "GET", "/me/deals", session=buyer)["deals"]] == [made["dealId"]]
+
+
+def test_a_join_returns_the_token_even_when_linking_blows_up(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    buyer = sign_up(env, Authenticator(), "Comprador")["session"]
+    made = full_deal(env)
+
+    def boom(*_a: object, **_k: object) -> None:
+        raise RuntimeError("dynamodb is down")
+
+    monkeypatch.setattr(wiring.get().accounts, "link", boom)
+    joined = call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=buyer)
+    assert joined["http"] == 201 and joined["buyerToken"] and joined["linked"] is False
+
+
+def test_claim_works_on_a_deal_from_before_accounts(env: Env) -> None:
+    made = full_deal(env)
+    _strip_account_maps(env, made["dealId"])
+    session = sign_up(env, Authenticator())["session"]
+    claimed = call(
+        env, "POST", "/me/deals/claim", {"dealId": made["dealId"], "token": made["sellerToken"]}, session=session
+    )
+    assert claimed["http"] == 200 and claimed["deal"]["you"] == "SELLER"
+
+
+@pytest.mark.parametrize("body", ["[]", "null", "1", '"x"', "[" * 200_000 + "]" * 200_000])
+def test_a_body_that_is_not_a_json_object_is_a_400(env: Env, body: str) -> None:
+    event = {"requestContext": {"http": {"method": "POST"}}, "rawPath": "/deals", "headers": {}, "body": body}
+    assert api.handler(event)["statusCode"] == 400
+
+
+def test_a_credential_id_must_be_the_attested_one(env: Env) -> None:
+    phone = Authenticator()
+    opts = call(env, "POST", "/auth/register/options", {"displayName": "Ana"})
+    cred = phone.create(opts["publicKey"]["challenge"], ORIGIN, RP)
+    cred["id"] = cred["rawId"] = b64url_encode(b"another-credential-id-than-attested")
+    out = call(env, "POST", "/auth/register/verify", {"challengeId": opts["challengeId"], "credential": cred})
+    assert out["http"] == 400 and out["error"] == "PASSKEY_REJECTED"
+
+
+def test_a_login_that_loses_the_sign_count_race_is_refused(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    phone = Authenticator()
+    sign_up(env, phone)
+    store = wiring.get().accounts
+    real = store.bump_sign_count
+
+    def raced(account: Any, cred: Any, new_count: int) -> bool:
+        real(account, cred, new_count + 10)  # another sign-in on the same passkey commits first
+        return real(account, cred, new_count)
+
+    monkeypatch.setattr(store, "bump_sign_count", raced)
+    assert sign_in(env, phone)["http"] == 401
