@@ -153,7 +153,7 @@ class TratoSeguroStack(Stack):
                 viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             ),
         )
-        s3deploy.BucketDeployment(
+        web_deploy = s3deploy.BucketDeployment(
             self,
             "WebDeploy",
             destination_bucket=site,
@@ -163,6 +163,29 @@ class TratoSeguroStack(Stack):
                 s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint}),
             ],
         )
+        # A new version must reach installed phones: the worker and the manifest are never cached.
+        pwa_headers = s3deploy.BucketDeployment(
+            self,
+            "WebDeployPwa",
+            destination_bucket=site,
+            distribution=cdn,
+            prune=False,
+            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
+            content_type="application/manifest+json",
+            sources=[s3deploy.Source.asset(str(ROOT / "web"), exclude=["*", "!manifest.webmanifest"])],
+        )
+        sw_headers = s3deploy.BucketDeployment(
+            self,
+            "WebDeploySw",
+            destination_bucket=site,
+            distribution=cdn,
+            prune=False,
+            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
+            content_type="text/javascript",
+            sources=[s3deploy.Source.asset(str(ROOT / "web"), exclude=["*", "!sw.js"])],
+        )
+        pwa_headers.node.add_dependency(web_deploy)
+        sw_headers.node.add_dependency(web_deploy)
 
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)
         CfnOutput(self, "PeyWebhookUrl", value=f"{api.api_endpoint}/webhooks/pey")

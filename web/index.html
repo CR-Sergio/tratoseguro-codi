@@ -3,7 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#F6F0E6">
+<meta name="theme-color" content="#F6F0E6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1B1A2E" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icono-192.png">
+<script>
+  // Before first paint: follow the phone's dark mode with the design system's noche theme.
+  (function () {
+    var q = matchMedia("(prefers-color-scheme: dark)");
+    function set() { document.documentElement.dataset.tema = q.matches ? "noche" : "papel"; }
+    set(); q.addEventListener("change", set);
+  })();
+</script>
 <title>TratoSeguro · Tu dinero, bien cuidado</title>
 <link rel="icon" href="assets/icono.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">

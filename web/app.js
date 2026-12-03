@@ -4,6 +4,7 @@ import { api, sessions, getConfig, ApiError, parseAmount, formatMxn } from "./ap
 
 const app = document.getElementById("app");
 const POLL_MS = 3000;
+let installPrompt = null; // the browser's deferred "install app" offer, if any
 const MAX_AMOUNT = "8000.00"; // mirrors Policy.max_amount; the API rejects above it either way
 
 // ---------- tiny DOM helper ----------
@@ -438,11 +439,14 @@ async function home() {
     }).catch(() => {});
     return row;
   });
+  const installButton = h("button", { class: "btn btn-ancho", "data-instalar": "", onClick: install }, "Instalar app");
+  installButton.hidden = !installPrompt;
   app.replaceChildren(h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "hero" },
       h("h1", {}, "Tu dinero, bien cuidado"),
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos."),
       h("a", { class: "btn", href: "#/nuevo", style: "align-self:flex-start;background:var(--papel);border-color:var(--papel);color:var(--tinta)" }, "Crear trato")),
+    installButton,
     rows.length
       ? h("div", { class: "pila" }, h("h2", {}, "Tus tratos"), list)
       : h("div", { class: "pila" },
@@ -536,3 +540,22 @@ async function route() {
 }
 window.addEventListener("hashchange", () => { route(); app.focus(); });
 route();
+
+// ---------- installable app ----------
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  document.querySelector("[data-instalar]")?.removeAttribute("hidden");
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  document.querySelector("[data-instalar]")?.setAttribute("hidden", "");
+});
+async function install() {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice;
+  installPrompt = null;
+  document.querySelector("[data-instalar]")?.setAttribute("hidden", "");
+}
