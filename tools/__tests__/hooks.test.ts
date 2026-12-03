@@ -1,10 +1,11 @@
 // G-7: a hook whose script is missing blocks nothing, so prove each hook really blocks.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { decideStop } from "../hooks/check-receipt.ts";
+import { linkDir, unlinkDir } from "../platform.ts";
 import { bugProven, countTests, type BugRun } from "../receipt.ts";
 import { taskIdFromChangedFiles } from "../task-context.ts";
 
@@ -84,7 +85,7 @@ describe("end to end in a scratch repo: bug receipt and the Stop hook", () => {
     execFileSync("git", ["clone", "-q", origin, repo]);
     sh("git", ["config", "user.email", "t@t"]);
     sh("git", ["config", "user.name", "t"]);
-    symlinkSync(join(ROOT, "node_modules"), join(repo, "node_modules"));
+    linkDir(join(ROOT, "node_modules"), join(repo, "node_modules"));
     mkdirSync(join(repo, "src"));
     mkdirSync(join(repo, ".agents/tasks"), { recursive: true });
     writeFileSync(join(repo, ".gitignore"), "node_modules\n");
@@ -109,7 +110,9 @@ describe("end to end in a scratch repo: bug receipt and the Stop hook", () => {
   }, 60_000);
 
   afterAll(() => {
-    if (repo !== "") spawnSync("rm", ["-rf", join(repo, "..")]);
+    if (repo === "") return;
+    unlinkDir(join(repo, "node_modules")); // the links point at the real dirs; drop them first
+    rmSync(join(repo, ".."), { recursive: true, force: true });
   });
 
   it("blocks the worker from stopping before a receipt exists", () => {

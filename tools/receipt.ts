@@ -3,10 +3,11 @@
 // fails on the base commit and passes on HEAD. A bug test is vitest (`*.test.ts`) or pytest (`test_*.py`).
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readBrief, TaskId, type TaskMeta } from "../.agents/schema/task-brief.ts";
+import { linkDir, shell, unlinkDir, withPathFirst } from "./platform.ts";
 
 export const MANDATORY_COMMAND = "pnpm check:fast";
 
@@ -64,7 +65,8 @@ export function commandsFor(meta: TaskMeta): string[] {
 const git = (args: string[], cwd?: string): string => execFileSync("git", args, { encoding: "utf8", cwd }).trim();
 
 function run(cmd: string, cwd: string, logPath: string): CommandResult {
-  const r = spawnSync("sh", ["-c", cmd], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const env = withPathFirst(join(cwd, ".venv", "bin")); // `python3` and `pytest` mean the venv's, on any OS
+  const r = spawnSync(shell(), ["-c", cmd], { cwd, env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const output = `$ ${cmd}\n${r.stdout}${r.stderr}`;
   mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(logPath, output);
@@ -76,25 +78,28 @@ function proveBug(meta: Extract<TaskMeta, { kind: "bug" }>, root: string, runDir
   const runTest = (cwd: string, name: "fail" | "pass"): BugRun => {
     const out = join(tmpdir(), `receipt-${meta.id}-${name}-${String(Date.now())}`);
     const log = join(runDir, `${name}.log`);
+    const outArg = out.replaceAll("\\", "/"); // sh would eat the backslashes of a Windows path
     if (meta.bugTest.endsWith(".py")) {
-      const result = run(`.venv/bin/pytest ${meta.bugTest} -p no:cacheprovider --junitxml=${out}.xml`, cwd, log);
+      const result = run(`.venv/bin/pytest ${meta.bugTest} -p no:cacheprovider --junitxml="${outArg}.xml"`, cwd, log);
       return { ...result, ...countJunit(existsSync(`${out}.xml`) ? readFileSync(`${out}.xml`, "utf8") : undefined) };
     }
-    const result = run(`pnpm exec vitest run ${meta.bugTest} --reporter=default --reporter=json --outputFile.json=${out}.json`, cwd, log);
+    const result = run(`pnpm exec vitest run ${meta.bugTest} --reporter=default --reporter=json --outputFile.json="${outArg}.json"`, cwd, log);
     const report = existsSync(`${out}.json`) ? (JSON.parse(readFileSync(`${out}.json`, "utf8")) as VitestJson) : undefined;
     return { ...result, ...countTests(report) };
   };
   const wt = mkdtempSync(join(tmpdir(), `receipt-${meta.id}-`));
   try {
     git(["worktree", "add", "--detach", wt, base]);
-    symlinkSync(join(root, "node_modules"), join(wt, "node_modules"));
-    if (existsSync(join(root, ".venv"))) symlinkSync(join(root, ".venv"), join(wt, ".venv"));
+    linkDir(join(root, "node_modules"), join(wt, "node_modules"));
+    if (existsSync(join(root, ".venv"))) linkDir(join(root, ".venv"), join(wt, ".venv"));
     mkdirSync(dirname(join(wt, meta.bugTest)), { recursive: true });
     copyFileSync(join(root, meta.bugTest), join(wt, meta.bugTest));
     const before = runTest(wt, "fail");
     const after = runTest(root, "pass");
     return { test: meta.bugTest, base, before, after };
   } finally {
+    unlinkDir(join(wt, "node_modules")); // drop the links first so no cleanup can reach the real dirs
+    unlinkDir(join(wt, ".venv"));
     spawnSync("git", ["worktree", "remove", "--force", wt]);
     rmSync(wt, { recursive: true, force: true });
   }

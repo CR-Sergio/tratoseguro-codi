@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { linkDir, unlinkDir } from "../platform.ts";
 import { bugProven, countJunit } from "../receipt.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -40,8 +41,8 @@ describe("receipt proves a pytest bug fix on base and HEAD", () => {
     execFileSync("git", ["clone", "-q", origin, repo]);
     sh("git", ["config", "user.email", "t@t"]);
     sh("git", ["config", "user.name", "t"]);
-    symlinkSync(join(ROOT, "node_modules"), join(repo, "node_modules"));
-    symlinkSync(join(ROOT, ".venv"), join(repo, ".venv"));
+    linkDir(join(ROOT, "node_modules"), join(repo, "node_modules"));
+    linkDir(join(ROOT, ".venv"), join(repo, ".venv"));
     mkdirSync(join(repo, "pkg"));
     mkdirSync(join(repo, ".agents/tasks"), { recursive: true });
     writeFileSync(join(repo, ".gitignore"), "node_modules\n.venv\n");
@@ -65,7 +66,10 @@ describe("receipt proves a pytest bug fix on base and HEAD", () => {
   }, 60_000);
 
   afterAll(() => {
-    if (repo !== "") spawnSync("rm", ["-rf", join(repo, "..")]);
+    if (repo === "") return;
+    unlinkDir(join(repo, "node_modules")); // the links point at the real dirs; drop them first
+    unlinkDir(join(repo, ".venv"));
+    rmSync(join(repo, ".."), { recursive: true, force: true });
   });
 
   it("writes an OK receipt: the new test failed on base and passes on HEAD", () => {

@@ -20,6 +20,7 @@ from repo_venv import ROOT, ensure_venv
 
 TAIL_LINES = 40
 BIN = ROOT / "node_modules" / ".bin"
+CMD = ".cmd" if os.name == "nt" else ""  # pnpm writes pyright.cmd and cdk.cmd on Windows
 NODE_FIX = "Run `pnpm install --frozen-lockfile` (node_modules has pyright and the CDK CLI)."
 
 
@@ -38,7 +39,7 @@ def steps(py: str) -> tuple[list[Step], list[Step]]:
         Step("ruff format", [py, "-m", "ruff", "format", "--check", "."], "Run `.venv/bin/ruff format .`."),
         Step(
             "pyright",
-            [str(BIN / "pyright")],
+            [str(BIN / f"pyright{CMD}")],
             "Fix the types above. reportMatchNotExhaustive means a new variant needs its own `case`. " + NODE_FIX,
         ),
         Step("domain purity", [py, "tools/domain_purity.py"], "Each line above names its fix."),
@@ -50,7 +51,7 @@ def steps(py: str) -> tuple[list[Step], list[Step]]:
         Step("pytest", [py, "-m", "pytest"], "Fix the code, not the test. Rerun one file: .venv/bin/pytest <path>."),
         Step(
             "cdk synth",
-            [str(BIN / "cdk"), "synth", "--quiet", "--no-notices"],
+            [str(BIN / f"cdk{CMD}"), "synth", "--quiet", "--no-notices"],
             "The CDK app is infra/app.py; it needs no AWS credentials. " + NODE_FIX,
         ),
         Step("bounty audit", [py, "tools/bounty_audit.py", "cdk.out"], "Each line above names its fix.", "cdk synth"),

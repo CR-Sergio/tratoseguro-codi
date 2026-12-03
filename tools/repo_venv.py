@@ -7,19 +7,24 @@ one setup command and exits, instead of failing later on a missing import.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VENV = ROOT / ".venv"
-SETUP = "Run `sh .claude/cloud/py.sh` from the repo root (it creates .venv from requirements-dev.txt)."
+SETUP = "Run `pnpm py:setup` from the repo root (it creates .venv from requirements-dev.txt)."
+WINDOWS = os.name == "nt"
 
 
 def ensure_venv() -> None:
-    python = VENV / "bin" / "python"
+    python = VENV / "Scripts" / "python.exe" if WINDOWS else VENV / "bin" / "python"
     if Path(sys.prefix).resolve() == VENV.resolve():
         return
     if not python.exists():
         print(f"{VENV} is missing. {SETUP}", file=sys.stderr)  # noqa: T201
         raise SystemExit(1)
+    if WINDOWS:  # os.execv on Windows returns to the shell at once with exit 0; wait for the child
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        raise SystemExit(subprocess.call([str(python), *sys.argv], env=env))  # noqa: S603 - same argv
     os.execv(str(python), [str(python), *sys.argv])  # noqa: S606 - the pinned interpreter, same argv

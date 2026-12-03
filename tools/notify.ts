@@ -3,7 +3,7 @@
 // environment (DISCORD_WEBHOOK_<ROLE>), never from the repo or the model.
 import { readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { readBrief, TaskId } from "../.agents/schema/task-brief.ts";
@@ -17,9 +17,12 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 export function attachable(path: string): boolean {
   const abs = resolve(path);
-  const inRuns = abs.startsWith(resolve(".agents/runs") + "/");
-  const inRepo = abs.startsWith(resolve(".") + "/");
-  const inTmp = abs.startsWith(resolve(tmpdir()) + "/") && !inRepo;
+  const under = (dir: string): boolean => {
+    const rel = relative(resolve(dir), abs);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  };
+  const inRuns = under(".agents/runs");
+  const inTmp = under(tmpdir()) && !under(".");
   return (inRuns || inTmp) && !/^\.env/.test(basename(abs));
 }
 

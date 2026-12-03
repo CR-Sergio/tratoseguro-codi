@@ -39,12 +39,12 @@ describe("session-start", () => {
   });
 
   it("tells the agent how to repair a missing venv", () => {
-    expect(sessionContext({ ...healthy, pyProblems: [".venv is missing. Run `sh .claude/cloud/py.sh`."] })[0]).toContain("py.sh");
+    expect(sessionContext({ ...healthy, pyProblems: [".venv is missing. Run `pnpm py:setup`."] })[0]).toContain("py:setup");
   });
 
   it("runs with no node_modules at all, which is when it matters most", () => {
     const dir = mkdtempSync(join(tmpdir(), "no-deps-"));
-    for (const p of ["tools/hooks/session-start.ts", "tools/task-context.ts", "tools/env-check.ts", ".agents/schema/task-brief.ts"]) {
+    for (const p of ["tools/hooks/session-start.ts", "tools/task-context.ts", "tools/env-check.ts", "tools/platform.ts", ".agents/schema/task-brief.ts"]) {
       cpSync(p, join(dir, p));
     }
     execFileSync("git", ["init", "-q", dir]);

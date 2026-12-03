@@ -14,6 +14,7 @@ from pathlib import Path
 
 TRANSITION = Path("backend/trato/domain/transition.py")
 STACK = Path("infra/stack.py")
+PY = f'"{Path(sys.executable).as_posix()}"'  # the venv interpreter; Windows has no python3
 
 
 @dataclass(frozen=True)
@@ -32,7 +33,7 @@ CONTROLS = (
         TRANSITION,
         "import hashlib\n",
         "import hashlib\nimport time\n",
-        "python3 tools/check_py.py purity",
+        f"{PY} tools/check_py.py purity",
         "imports 'time'",
     ),
     Control(
@@ -40,7 +41,7 @@ CONTROLS = (
         TRANSITION,
         "        case Settling():\n            return _settling(deal, s, inp, ctx)\n",
         "",
-        "python3 tools/check_py.py pyright",
+        f"{PY} tools/check_py.py pyright",
         'Argument of type "Settling" cannot be assigned to parameter "arg" of type "Never"',
     ),
     Control(
@@ -49,7 +50,7 @@ CONTROLS = (
         "        case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():\n"
         "            return _reject(s, inp)\n        case _:\n            assert_never(inp)",
         "        case _:\n            return _reject(s, inp)",
-        "python3 tools/check_py.py purity",
+        f"{PY} tools/check_py.py purity",
         "swallows variants",
     ),
     Control(
@@ -57,7 +58,7 @@ CONTROLS = (
         TRANSITION,
         "    shares: tuple[tuple[Party, Mxn], ...] = (",
         "    to_seller = to_seller + to_seller\n    shares: tuple[tuple[Party, Mxn], ...] = (",
-        "python3 tools/check_py.py pytest",
+        f"{PY} tools/check_py.py pytest",
         "FAILED",
     ),
     Control(
@@ -65,7 +66,7 @@ CONTROLS = (
         Path("backend/trato/domain/ledger.py"),
         "(Entry(debit, Mxn(total)), *legs)",
         "(Entry(debit, Mxn(total + 1)), *legs)",
-        "python3 tools/check_py.py pytest",
+        f"{PY} tools/check_py.py pytest",
         "sums to 1 centavos, not 0",
     ),
     Control(
@@ -73,7 +74,7 @@ CONTROLS = (
         Path("web/styles.css"),
         "html { background: var(--papel); }",
         "html { background: #00FF00; }",
-        "python3 tools/check_py.py design",
+        f"{PY} tools/check_py.py design",
         "raw color",
     ),
     Control(
@@ -82,7 +83,7 @@ CONTROLS = (
         "            encryption=s3.BucketEncryption.S3_MANAGED,\n",
         "            encryption=s3.BucketEncryption.S3_MANAGED,\n"
         "            auto_delete_objects=True,\n            removal_policy=RemovalPolicy.DESTROY,\n",
-        "python3 tools/check_py.py synth bounty",
+        f"{PY} tools/check_py.py synth bounty",
         "Lambda runtime 'nodejs",
     ),
 )
@@ -90,12 +91,12 @@ CONTROLS = (
 
 def run(c: Control) -> bool:
     original = c.path.read_bytes()
-    text = original.decode()
+    text = original.decode("utf-8")
     if text.count(c.old) != 1:
         print(f"FAIL {c.name}: anchor not found once in {c.path}; update the control.")  # noqa: T201
         return False
     try:
-        c.path.write_text(text.replace(c.old, c.new))
+        c.path.write_bytes(text.replace(c.old, c.new).encode())
         r = subprocess.run(c.command, shell=True, capture_output=True, text=True, check=False)  # noqa: S602
     finally:
         c.path.write_bytes(original)
@@ -110,7 +111,7 @@ def run(c: Control) -> bool:
 def main() -> int:
     results = [run(c) for c in CONTROLS]
     print(f"{sum(results)} of {len(results)} negative controls rejected")  # noqa: T201
-    subprocess.run("python3 tools/check_py.py synth >/dev/null", shell=True, check=False)  # noqa: S602, S607 - clean cdk.out
+    subprocess.run([sys.executable, "tools/check_py.py", "synth"], capture_output=True, check=False)  # clean cdk.out
     return 0 if all(results) else 1
 
 
