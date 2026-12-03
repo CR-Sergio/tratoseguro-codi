@@ -2,7 +2,9 @@
   "id": "F-13",
   "kind": "feature",
   "title": "Cuentas con passkeys",
-  "state": "IN_PROGRESS",
+  "state": "PR_READY",
   "threadId": "1577934514355838990",
-  "updatedAt": "2026-12-03T06:29:36.460Z"
+  "updatedAt": "2026-12-03T07:34:22.788Z",
+  "pr": "https://github.com/CR-Sergio/tratoseguro-codi/pull/24",
+  "verdict": "PASS"
 }
