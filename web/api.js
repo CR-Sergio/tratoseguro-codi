@@ -19,18 +19,26 @@ export class ApiError extends Error {
 
 async function call(method, path, { body, token } = {}) {
   const { apiUrl } = await config;
+  const session = account.session();
   let r;
   try {
     r = await fetch(apiUrl + path, {
       method,
       body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(session ? { "x-trato-session": session } : {}),
+      },
     });
   } catch {
     throw new ApiError(0, "NETWORK", "Sin conexión. Revisa tu señal e inténtalo de nuevo.");
   }
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail);
+  if (!r.ok) {
+    if (data.error === "SESSION_INVALID") account.clear(); // expired or revoked: the app falls back to Bienvenida
+    throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail);
+  }
   if (data.noop) return null; // a repeated action changed nothing; the caller re-reads the deal
   return data;
 }
@@ -64,6 +72,33 @@ export const sessions = {
   },
 };
 
+// ---- the account on this phone: the session token (sent as X-Trato-Session) and the "no account" choice ----
+const ACCOUNT_KEY = "tratoseguro:account";
+const readAccount = () => {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNT_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+};
+const writeAccount = (a) => {
+  try {
+    localStorage.setItem(ACCOUNT_KEY, JSON.stringify(a));
+  } catch {
+    /* private mode: the session lasts until the tab closes */
+  }
+};
+export const account = {
+  session: () => readAccount().session ?? "",
+  name: () => readAccount().name ?? "",
+  guest: () => readAccount().guest === true,
+  signedIn: () => Boolean(readAccount().session),
+  signIn: (session, name) => writeAccount({ session, name }),
+  setName: (name) => writeAccount({ ...readAccount(), name }),
+  continueAsGuest: () => writeAccount({ guest: true }),
+  clear: () => writeAccount({ guest: readAccount().guest === true }),
+};
+
 // ---- API ----
 export const api = {
   create: (title, amount) => call("POST", "/deals", { body: { title, amount } }),
@@ -73,7 +108,75 @@ export const api = {
   issuePass: (dealId, token) => call("POST", `/deals/${dealId}/handover-pass`, { token, body: {} }),
   confirmHandover: (dealId, token, pass) => call("POST", `/deals/${dealId}/handover`, { token, body: { pass } }),
   devPay: (dealId) => call("POST", `/dev/pay/${dealId}`),
+  me: () => call("GET", "/me"),
+  rename: (displayName) => call("POST", "/me", { body: { displayName } }),
+  myDeals: () => call("GET", "/me/deals"),
+  claim: (dealId, token) => call("POST", "/me/deals/claim", { body: { dealId, token } }),
+  logout: () => call("POST", "/auth/logout", { body: {} }),
+  registerOptions: (displayName) => call("POST", "/auth/register/options", { body: { displayName } }),
+  registerVerify: (challengeId, credential) => call("POST", "/auth/register/verify", { body: { challengeId, credential } }),
+  loginOptions: () => call("POST", "/auth/login/options", { body: {} }),
+  loginVerify: (challengeId, credential) => call("POST", "/auth/login/verify", { body: { challengeId, credential } }),
+  deviceOptions: () => call("POST", "/me/devices/options", { body: {} }),
+  deviceVerify: (challengeId, credential) => call("POST", "/me/devices/verify", { body: { challengeId, credential } }),
 };
+
+// ---- passkeys: the browser speaks ArrayBuffers, the API speaks base64url ----
+export const passkeysSupported = () => Boolean(window.PublicKeyCredential && navigator.credentials);
+const b64 = {
+  enc: (buf) => window.btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+  dec: (s) => Uint8Array.from(window.atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)),
+};
+const fromOptions = (pk) => ({
+  ...pk,
+  challenge: b64.dec(pk.challenge),
+  ...(pk.user ? { user: { ...pk.user, id: b64.dec(pk.user.id) } } : {}),
+  ...(pk.excludeCredentials ? { excludeCredentials: pk.excludeCredentials.map((c) => ({ ...c, id: b64.dec(c.id) })) } : {}),
+});
+function toWire(cred) {
+  const r = cred.response;
+  const response = { clientDataJSON: b64.enc(r.clientDataJSON) };
+  if (r.attestationObject) response.attestationObject = b64.enc(r.attestationObject);
+  if (r.authenticatorData) response.authenticatorData = b64.enc(r.authenticatorData);
+  if (r.signature) response.signature = b64.enc(r.signature);
+  if (r.userHandle) response.userHandle = b64.enc(r.userHandle);
+  return { id: cred.id, rawId: b64.enc(cred.rawId), type: cred.type, response };
+}
+async function ceremony(start, finish, browser) {
+  const { challengeId, publicKey } = await start();
+  const cred = await browser(fromOptions(publicKey));
+  if (!cred) throw new ApiError(0, "PASSKEY_CANCELLED", "No se completó la huella.");
+  return finish(challengeId, toWire(cred));
+}
+export const passkeys = {
+  async register(name) {
+    const r = await ceremony(() => api.registerOptions(name), api.registerVerify, (publicKey) => navigator.credentials.create({ publicKey }));
+    account.signIn(r.session, r.account.displayName);
+    return r.account;
+  },
+  async login() {
+    const r = await ceremony(api.loginOptions, api.loginVerify, (publicKey) => navigator.credentials.get({ publicKey }));
+    account.signIn(r.session, r.account.displayName);
+    return r.account;
+  },
+  async addDevice() {
+    const r = await ceremony(api.deviceOptions, api.deviceVerify, (publicKey) => navigator.credentials.create({ publicKey }));
+    return r.account;
+  },
+};
+
+// After signing in, tie each deal this browser holds a token for to the account, once.
+export async function claimLocalDeals() {
+  for (const s of sessions.all()) {
+    if (!s.token || s.claimed) continue;
+    try {
+      await api.claim(s.dealId, s.token);
+      sessions.save(s.dealId, { claimed: true });
+    } catch (e) {
+      if (e.status === 409 || e.status === 403) sessions.save(s.dealId, { claimed: true }); // someone else's, or gone: do not retry
+    }
+  }
+}
 
 // ---- money: the API speaks decimal strings ("1234.50"); never parse them as floats for math ----
 export function parseAmount(input) {
