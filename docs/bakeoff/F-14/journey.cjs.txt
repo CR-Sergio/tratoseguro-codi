@@ -29,7 +29,7 @@ const OUT = __dirname;
   await page.waitForSelector("text=Invita a quien compra");
   await shot("04-trato-invitacion");
   await page.goto("http://localhost:8787/#/");
-  await page.waitForSelector("text=En marcha");
+  await page.waitForSelector("text=Comparte el link");
   await shot("05-inicio-con-trato");
   await page.click('.tabs a[href="#/historial"]');
   await page.waitForSelector("text=Bici de montaña");

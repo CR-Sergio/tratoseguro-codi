@@ -145,7 +145,7 @@ function renderDeal() {
   const screen = role ? pick(view, role) : outsider;
   const el = screen({ ...live });
   const offer = role === "BUYER" && !account.signedIn() && !sessions.get(live.dealId)?.noOffer ? saveOffer(live.dealId) : null;
-  if (offer) el.prepend(offer);
+  if (offer) el.append(offer);
   app.replaceChildren(el);
 }
 
@@ -213,9 +213,9 @@ function contract({ view, role, dealId, token }) {
           signBtn));
 }
 
-function inviteCard(dealId, invite) {
-  const link = `${location.origin}${location.pathname}#deal=${dealId}&invite=${invite}`;
-  const share = h("button", { class: "btn btn-principal btn-ancho" }, navigator.share ? "Compartir invitación" : "Copiar invitación");
+const inviteLink = (dealId, invite) => `${location.origin}${location.pathname}#deal=${dealId}&invite=${invite}`;
+function shareButton(link, label) {
+  const share = h("button", { class: "btn btn-principal btn-ancho" }, label ?? (navigator.share ? "Compartir invitación" : "Copiar invitación"));
   share.addEventListener("click", async () => {
     try {
       if (navigator.share) await navigator.share({ title: "Trato seguro", text: "Te invito a un trato seguro:", url: link });
@@ -227,11 +227,15 @@ function inviteCard(dealId, invite) {
       /* the person closed the share sheet */
     }
   });
+  return share;
+}
+function inviteCard(dealId, invite) {
+  const link = inviteLink(dealId, invite);
   return h("div", { class: "tarjeta-tinta pila" },
     h("h2", {}, "Invita a quien compra"),
     h("p", { class: "chico" }, "Mándale este enlace. Sirve una sola vez: quien lo abra primero queda como comprador."),
     h("p", { class: "mono", style: "opacity:.85" }, link),
-    share);
+    shareButton(link));
 }
 
 function pay({ view, dealId }) {
@@ -426,23 +430,44 @@ function renderError(e) {
 }
 
 // ---------- pages without a live deal: one table, one tab bar (index.html #tabs) ----------
-// The hash picks the page: "#/" is Inicio, "#/historial" is Historial. A new page is one row here and one tab link.
-const PAGES = { "": inicio, bienvenida: welcome, historial, cuenta, nuevo: create };
+// The hash picks the page: "#/" is Inicio, "#/historial" is Historial. A page with a `tab` shows in the bar; a new page is one row.
+const ICON = {
+  casa: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
+  hoja: "M5 4h14v16H5zM8 9h8M8 13h8M8 17h5",
+  mas: "M12 5v14M5 12h14",
+  persona: "M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7M12 4a4 4 0 100 8 4 4 0 000-8z",
+};
+const PAGES = {
+  "": { render: inicio, tab: { label: "Inicio", icon: ICON.casa } },
+  historial: { render: historial, tab: { label: "Historial", icon: ICON.hoja } },
+  nuevo: { render: create, tab: { label: "Crear trato", icon: ICON.mas, cls: "tab-crear" } },
+  cuenta: { render: cuenta, tab: { label: "Cuenta", icon: ICON.persona } },
+  bienvenida: { render: welcome },
+};
+const TABS = Object.entries(PAGES).filter(([, p]) => p.tab);
+const SVG = "http://www.w3.org/2000/svg";
+function drawTabs(page) {
+  const nav = document.getElementById("tabs");
+  nav.hidden = page === null || !PAGES[page].tab;
+  document.body.classList.toggle("con-tabs", !nav.hidden);
+  nav.replaceChildren(...TABS.map(([key, { tab }]) => {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", tab.icon);
+    svg.append(path);
+    const a = h("a", { href: `#/${key}`, class: tab.cls ?? null }, tab.label);
+    a.prepend(svg);
+    if (key === page) a.setAttribute("aria-current", "page");
+    return a;
+  }));
+}
 let stamp = 0; // a slow page must not paint over the one the person moved to
 const show = (id, ...nodes) => { if (id === stamp) app.replaceChildren(...nodes); };
 const loading = (text) =>
   app.replaceChildren(h("p", { class: "cargando", role: "status" }, h("span", { class: "ojos", "aria-hidden": "true" }, h("i"), h("i")), text));
 const go = (hash) => (location.hash === hash ? route() : (location.hash = hash));
-
-function setTabs(page) {
-  const nav = document.getElementById("tabs");
-  nav.hidden = page === null;
-  document.body.classList.toggle("con-tabs", page !== null);
-  for (const a of nav.querySelectorAll("a")) {
-    if (page !== null && a.getAttribute("href") === `#/${page}`) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  }
-}
 
 const isClosed = (d) => d.state === "Closed" || d.state === "Expired";
 // What this person has to do next, by deal state and role. Anything not listed is waiting on someone else.
@@ -458,7 +483,9 @@ const WAITING = {
   FundedInPerson: "Esperando la entrega",
   Settling: "Liberando el dinero",
 };
-const toca = (d) => TOCA[d.state]?.[d.role] ?? null;
+const SHARE = "Comparte el link";
+const toca = (d) => TOCA[d.state]?.[d.role] ?? (d.role === "SELLER" && WAITING_BUYER.has(d.state) && sessions.get(d.dealId)?.invite ? SHARE : null);
+const WAITING_BUYER = new Set(["Draft", "Proposed"]);
 
 const dealRow = (d, note) =>
   h("a", { class: "trato-fila", href: `#/trato/${d.dealId}` },
@@ -491,6 +518,7 @@ function pageError(id, e) {
 }
 
 // ---- Bienvenida ----
+let returnTo = null; // the deal the person came from; set when they leave it to sign in
 const passkeyMessage = (e) =>
   e?.name === "NotAllowedError" ? "No se completó la huella. Inténtalo otra vez cuando quieras."
   : e?.name === "InvalidStateError" ? "Este teléfono ya tiene un acceso a tu cuenta. Toca “Ya tengo cuenta”."
@@ -499,7 +527,7 @@ const passkeyMessage = (e) =>
   : "No pudimos usar la huella en este teléfono. Puedes seguir sin cuenta.";
 
 function welcome(id) {
-  setTabs(null);
+  drawTabs(null);
   const can = passkeysSupported();
   const name = h("input", { id: "nombre", maxlength: "40", placeholder: "Ana", autocomplete: "name" });
   const err = h("p", { class: "error", role: "alert" });
@@ -509,7 +537,9 @@ function welcome(id) {
     try {
       await run();
       await claimLocalDeals();
-      go("#/");
+      const back = returnTo;
+      returnTo = null;
+      go(back ?? "#/");
     } catch (e) {
       err.textContent = passkeyMessage(e);
       button.disabled = false;
@@ -565,7 +595,9 @@ async function inicio(id) {
     h("div", { class: "pila" },
       h("h2", {}, "Te toca a ti"),
       mine.length
-        ? listOf(mine.map((d) => dealRow(d, toca(d))))
+        ? listOf(mine.map((d) => toca(d) === SHARE
+            ? h("div", { class: "pila" }, dealRow(d, SHARE), shareButton(inviteLink(d.dealId, sessions.get(d.dealId).invite), navigator.share ? "Compartir link" : "Copiar link"))
+            : dealRow(d, toca(d))))
         : h("p", { class: "aviso aviso-custodia" }, "Nada pendiente. Cuando te toque algo, aparece aquí.")),
     rest.length ? h("div", { class: "pila" }, h("h2", {}, "En marcha"), listOf(rest.map((d) => dealRow(d, WAITING[d.state])))) : null,
     deals.length ? null : steps(),
@@ -667,7 +699,6 @@ async function historial(id) {
 }
 
 // ---- Cuenta ----
-const ALG = { "-7": "ES256", "-257": "RS256" };
 async function cuenta(id) {
   if (!account.signedIn()) return show(id, gate("Tu cuenta", "Crea una cuenta con tu huella para ver tus tratos en cualquier teléfono."));
   loading("Abriendo tu cuenta");
@@ -726,7 +757,7 @@ async function cuenta(id) {
     h("div", { class: "tarjeta pila" },
       h("h2", {}, "Accesos con huella"),
       h("ul", { class: "movimientos" }, me.account.credentials.map((c, i) =>
-        h("li", {}, h("span", {}, `Acceso ${i + 1}`), h("span", { class: "mono suave" }, ALG[c.alg] ?? "passkey")))),
+        h("li", {}, h("span", {}, `Acceso ${i + 1}`), h("span", { class: "suave" }, "Huella o cara")))),
       passkeysSupported() ? addPhone : h("p", { class: "chico suave" }, "Este navegador no puede agregar accesos.")),
     h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Dinero simulado. "),
       "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie."),
@@ -742,7 +773,7 @@ function saveOffer(dealId) {
   const card = h("div", { class: "tarjeta pila" },
     h("h2", {}, "Guarda este trato en tu cuenta"),
     h("p", { class: "chico" }, "Así lo ves en cualquier teléfono, aunque pierdas este enlace."),
-    h("a", { class: "btn btn-principal btn-ancho", href: "#/bienvenida" }, "Guardar en mi cuenta"),
+    h("a", { class: "btn btn-principal btn-ancho", href: "#/bienvenida", onClick: () => { returnTo = `#/trato/${dealId}`; } }, "Guardar en mi cuenta"),
     h("button", { class: "enlace", onClick: () => { sessions.save(dealId, { noOffer: true }); card.remove(); } }, "Ahora no"));
   return card;
 }
@@ -816,7 +847,7 @@ async function route() {
   stopLive();
   document.getElementById("toast").hidden = true;
   stamp++;
-  setTabs(null); // the deal flow and the invite have no tab bar
+  drawTabs(null); // the deal flow and the invite have no tab bar
   const hash = location.hash.slice(1);
   const params = new URLSearchParams(hash);
   if (params.get("deal") && params.get("invite")) return join(params.get("deal"), params.get("invite"));
@@ -828,8 +859,8 @@ async function route() {
   if (m) return openDeal(m[1]);
   const key = hash.replace(/^\//, "");
   const page = Object.hasOwn(PAGES, key) ? key : "";
-  setTabs(page);
-  return PAGES[page](stamp);
+  drawTabs(page);
+  return PAGES[page].render(stamp);
 }
 window.addEventListener("hashchange", () => { route(); app.focus(); });
 route();

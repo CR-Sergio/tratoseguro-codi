@@ -12,9 +12,19 @@ sw = (WEB / "sw.js").read_text()
 
 
 def page_keys() -> set[str]:
-    table = re.search(r"const PAGES = \{(.*?)\};", app, re.S)
+    return {k.strip('"') for k in re.findall(r'^  ("[^"]*"|\w+): \{ render:', pages_table(), re.M)}
+
+
+def pages_table() -> str:
+    table = re.search(r"const PAGES = \{(.*?)\n\};", app, re.S)
     assert table, "web/app.js must declare const PAGES"
-    return {m.strip().strip('"') for m in re.findall(r'(?:^|,)\s*("[^"]*"|\w+)\s*(?=:|,|$)', table.group(1))}
+    return table.group(1)
+
+
+def function_body(name: str) -> str:
+    m = re.search(rf"^(?:async )?function {name}\(.*?^\}}", app, re.S | re.M)
+    assert m, f"web/app.js must define {name}"
+    return m.group(0)
 
 
 def shell() -> list[str]:
@@ -27,12 +37,20 @@ def test_the_four_screens_and_create_are_in_the_page_table() -> None:
     assert {"", "bienvenida", "historial", "cuenta", "nuevo"} <= page_keys()
 
 
-def test_every_tab_link_resolves_to_a_screen() -> None:
+def test_tab_bar_is_drawn_from_the_page_table() -> None:
     nav = re.search(r'<nav id="tabs".*?</nav>', html, re.S)
     assert nav, "index.html must have the #tabs bar"
-    links = re.findall(r'href="#/([a-z]*)"', nav.group(0))
-    assert {"", "historial", "cuenta", "nuevo"} <= set(links)
-    assert set(links) <= page_keys(), set(links) - page_keys()
+    assert "<a " not in nav.group(0), "tab links come from PAGES, not from index.html"
+    tabs = {k.strip('"') for k in re.findall(r'^  ("[^"]*"|\w+): \{ render: \w+, tab:', pages_table(), re.M)}
+    assert {"", "historial", "cuenta", "nuevo"} <= tabs <= page_keys()
+    assert "const TABS" in app and "function drawTabs" in app
+
+
+def test_historial_shows_the_deal_title() -> None:
+    row = re.search(r"const dealRow = .*?;\n", app, re.S)
+    assert row and re.search(r'class: "titulo" \}, d\.title', row.group(0)), "dealRow must show d.title"
+    assert "dealRow(d" in function_body("historyCard"), "historyCard must draw each deal with dealRow"
+    assert "historyCard(d)" in function_body("historial")
 
 
 def test_every_file_the_page_loads_is_precached() -> None:

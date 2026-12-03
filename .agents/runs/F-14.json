@@ -1,19 +1,19 @@
 {
   "id": "F-14",
-  "sha": "2f37075461ffcf5f4935e0dea84b59a575b2ac23",
-  "branch": "HEAD",
-  "createdAt": "2026-12-03T15:56:49.295Z",
+  "sha": "501eff51e9991606db63ef85bfc9830ad2d03f10",
+  "branch": "agent/F-14-c2-full-app",
+  "createdAt": "2026-12-03T16:24:19.158Z",
   "commands": [
     {
       "cmd": "pnpm check:fast",
       "exitCode": 0,
-      "outputSha256": "9dcad79c30b9000f534db2f4948fa754c6eff2af2ac8e81aa7103acf1ae6f681",
+      "outputSha256": "093447c88e2050675e8a01a168bc4440d91f8f6f873988e4057ceae75a4b9d68",
       "log": ".agents/runs/F-14/cmd-0.log"
     },
     {
       "cmd": ".venv/bin/pytest backend/tests/test_app_shell.py",
       "exitCode": 0,
-      "outputSha256": "2de085746d4e83d1a6669cdf8e5fdd7411bc42e5be16b30ac71bfa4a2c428e12",
+      "outputSha256": "ea37baca8936c80113ae620a601b80ee7b8a473e84242400046898f6b1fa2997",
       "log": ".agents/runs/F-14/cmd-1.log"
     },
     {
