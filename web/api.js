@@ -24,7 +24,11 @@ async function call(method, path, { body, token } = {}) {
     r = await fetch(apiUrl + path, {
       method,
       body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(account.session() ? { "x-trato-session": account.session() } : {}),
+      },
     });
   } catch {
     throw new ApiError(0, "NETWORK", "Sin conexión. Revisa tu señal e inténtalo de nuevo.");
@@ -64,6 +68,33 @@ export const sessions = {
   },
 };
 
+// ---- the account: the passkey session lives apart from the per-deal tokens ----
+const ACCOUNT_KEY = "tratoseguro:account";
+function readAccount() {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNT_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+function patchAccount(patch) {
+  try {
+    localStorage.setItem(ACCOUNT_KEY, JSON.stringify({ ...readAccount(), ...patch }));
+  } catch {
+    /* private mode: the person signs in again next visit */
+  }
+}
+export const account = {
+  session: () => readAccount().session ?? null,
+  guest: () => readAccount().guest === true,
+  start: (session, name) => patchAccount({ session, name, guest: false, claimed: {} }),
+  end: () => patchAccount({ session: null, name: null }),
+  continueAsGuest: () => patchAccount({ guest: true }),
+  name: () => readAccount().name ?? "",
+  isClaimed: (dealId) => Boolean(readAccount().claimed?.[dealId]),
+  markClaimed: (dealId) => patchAccount({ claimed: { ...readAccount().claimed, [dealId]: true } }),
+};
+
 // ---- API ----
 export const api = {
   create: (title, amount) => call("POST", "/deals", { body: { title, amount } }),
@@ -72,6 +103,17 @@ export const api = {
   sign: (dealId, token, termsHash) => call("POST", `/deals/${dealId}/sign`, { token, body: { termsHash } }),
   issuePass: (dealId, token) => call("POST", `/deals/${dealId}/handover-pass`, { token, body: {} }),
   confirmHandover: (dealId, token, pass) => call("POST", `/deals/${dealId}/handover`, { token, body: { pass } }),
+  registerOptions: (displayName) => call("POST", "/auth/register/options", { body: { displayName } }),
+  registerVerify: (challengeId, credential) => call("POST", "/auth/register/verify", { body: { challengeId, credential } }),
+  loginOptions: () => call("POST", "/auth/login/options", { body: {} }),
+  loginVerify: (challengeId, credential) => call("POST", "/auth/login/verify", { body: { challengeId, credential } }),
+  logout: () => call("POST", "/auth/logout", { body: {} }),
+  me: () => call("GET", "/me"),
+  rename: (displayName) => call("POST", "/me", { body: { displayName } }),
+  myDeals: () => call("GET", "/me/deals"),
+  claim: (dealId, token) => call("POST", "/me/deals/claim", { body: { dealId, token } }),
+  deviceOptions: () => call("POST", "/me/devices/options", { body: {} }),
+  deviceVerify: (challengeId, credential) => call("POST", "/me/devices/verify", { body: { challengeId, credential } }),
   devPay: (dealId) => call("POST", `/dev/pay/${dealId}`),
 };
 

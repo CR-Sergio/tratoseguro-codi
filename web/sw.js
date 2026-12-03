@@ -1,8 +1,8 @@
 /* global self, caches, URL */
 // Service worker: keeps the app shell available offline. Bump VERSION when the shell list changes.
 // Network first, so an online phone always gets the newest files; the cache answers only when offline.
-// The deal API (/deals, /dev) and config.json are never cached: money state must come from the server.
-const VERSION = "v1";
+// The deal and account API (/deals, /dev, /auth, /me) and config.json are never cached: money state must come from the server.
+const VERSION = "v2";
 const CACHE = `tratoseguro-shell-${VERSION}`;
 const SHELL = [
   "./",
@@ -11,6 +11,7 @@ const SHELL = [
   "tokens.css",
   "app.js",
   "api.js",
+  "passkey.js",
   "vendor/qrcode.js",
   "manifest.webmanifest",
   "assets/icono.svg",
@@ -26,7 +27,7 @@ const SHELL = [
   "assets/liberado.svg",
   "assets/reembolsado.svg",
 ];
-const LIVE = /\/(deals|dev)(\/|$)|\/config\.json$/;
+const LIVE = /\/(deals|dev|auth|me)(\/|$)|\/config\.json$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
