@@ -1,0 +1,55 @@
+// Sign up with a virtual passkey, create a deal, sign out, sign in, see it in Historial. Needs `pnpm dev`.
+const { chromium } = require("playwright");
+const OUT = __dirname;
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: "es-MX" });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png` });
+  const t0 = Date.now();
+  await page.goto("http://localhost:8787/");
+  await page.waitForSelector("text=Crear cuenta con tu huella");
+  await shot("01-bienvenida");
+  await page.fill("#nombre", "Ana");
+  await page.click("text=Crear cuenta con tu huella");
+  await page.waitForSelector("text=Hola, Ana");
+  console.log("sign-up seconds:", (Date.now() - t0) / 1000);
+  await shot("02-inicio-vacio");
+  await page.click(".tab-crear");
+  await page.fill("#titulo", "Bici de montaña rodada 29");
+  await page.fill("#monto", "4300");
+  await shot("03-crear");
+  await page.click("button[type=submit]");
+  await page.waitForSelector("text=Invita a quien compra");
+  await shot("04-trato-invitacion");
+  await page.goto("http://localhost:8787/#/");
+  await page.waitForSelector("text=Comparte el link");
+  await shot("05-inicio-con-trato");
+  await page.click('.tabs a[href="#/historial"]');
+  await page.waitForSelector(".lista-tratos >> text=Bici de montaña");
+  await shot("06-historial");
+  await page.click('.tabs a[href="#/cuenta"]');
+  await page.waitForSelector("text=Cerrar sesión");
+  await shot("07-cuenta");
+  await page.click("text=Cerrar sesión");
+  await page.waitForSelector("text=Ya tengo cuenta");
+  await page.click("text=Ya tengo cuenta");
+  await page.waitForSelector("text=Hola, Ana");
+  await page.click('.tabs a[href="#/historial"]');
+  await page.waitForSelector(".lista-tratos >> text=Bici de montaña");
+  await shot("08-historial-tras-entrar");
+  const guest = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const g = await guest.newPage();
+  await g.addInitScript(() => Object.defineProperty(window, "PublicKeyCredential", { value: undefined }));
+  await g.goto("http://localhost:8787/");
+  await g.waitForSelector("text=no puede usar huella");
+  await g.screenshot({ path: `${OUT}/09-sin-passkeys.png` });
+  await browser.close();
+  console.log("OK");
+})().catch((e) => { console.error("FAIL", e.message); process.exit(1); });
