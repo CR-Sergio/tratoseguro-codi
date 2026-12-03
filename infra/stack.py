@@ -153,16 +153,31 @@ class TratoSeguroStack(Stack):
                 viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             ),
         )
+        # sw.js and the manifest must revalidate on every open, or an installed phone never sees a new version.
+        # Three deployments share the bucket, so none of them prunes: each would delete the others' files.
+        revalidate = ["sw.js", "manifest.webmanifest"]
         s3deploy.BucketDeployment(
             self,
             "WebDeploy",
             destination_bucket=site,
             distribution=cdn,
+            prune=False,
             sources=[
-                s3deploy.Source.asset(str(ROOT / "web")),
+                s3deploy.Source.asset(str(ROOT / "web"), exclude=revalidate),
                 s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint}),
             ],
         )
+        for name, content_type in (("sw.js", "text/javascript"), ("manifest.webmanifest", "application/manifest+json")):
+            s3deploy.BucketDeployment(
+                self,
+                f"Web{name.split('.')[0].title()}Deploy",
+                destination_bucket=site,
+                distribution=cdn,
+                prune=False,
+                sources=[s3deploy.Source.asset(str(ROOT / "web"), exclude=["*", f"!{name}"])],
+                cache_control=[s3deploy.CacheControl.no_cache()],
+                content_type=content_type,
+            )
 
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)
         CfnOutput(self, "PeyWebhookUrl", value=f"{api.api_endpoint}/webhooks/pey")

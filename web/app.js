@@ -443,6 +443,7 @@ async function home() {
       h("h1", {}, "Tu dinero, bien cuidado"),
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos."),
       h("a", { class: "btn", href: "#/nuevo", style: "align-self:flex-start;background:var(--papel);border-color:var(--papel);color:var(--tinta)" }, "Crear trato")),
+    installButton(),
     rows.length
       ? h("div", { class: "pila" }, h("h2", {}, "Tus tratos"), list)
       : h("div", { class: "pila" },
@@ -517,6 +518,27 @@ async function openDeal(dealId) {
   await refresh(true);
   live.timer = setInterval(() => document.visibilityState === "visible" && refresh(), POLL_MS);
 }
+
+// ---------- installable app ----------
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {}); // the app works online without it
+
+let installPrompt = null; // the browser's install offer, kept until the person taps "Instalar app"
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  document.getElementById("instalar")?.removeAttribute("hidden");
+});
+window.addEventListener("appinstalled", () => {
+  installPrompt = null;
+  document.getElementById("instalar")?.setAttribute("hidden", "");
+});
+const installButton = () =>
+  h("button", { class: "btn btn-ancho", id: "instalar", hidden: !installPrompt, onClick: async () => {
+    const offer = installPrompt;
+    installPrompt = null;
+    document.getElementById("instalar")?.setAttribute("hidden", "");
+    await offer?.prompt();
+  } }, "Instalar app");
 
 // ---------- router ----------
 async function route() {

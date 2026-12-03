@@ -113,3 +113,22 @@ a { color: var(--azul); }
   .fiesta .salta { animation: salta .4s ease-out; }
   @keyframes salta { from { transform: translateY(40px); } to { transform: none; } }
 }
+
+/* ---- phone: safe areas, 48px targets, no sideways scroll, noche, reduced motion ---- */
+html { -webkit-text-size-adjust: 100%; overflow-x: hidden; }
+body { overflow-x: hidden; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.barra { padding-top: calc(var(--esp-4) + env(safe-area-inset-top)); }
+.aviso-legal { margin-bottom: calc(var(--esp-6) + env(safe-area-inset-bottom)); }
+.toast { bottom: calc(var(--esp-6) + env(safe-area-inset-bottom)); }
+.enlace, .logo, summary { min-height: 48px; display: inline-flex; align-items: center; }
+.btn[hidden] { display: none; }
+.check { min-height: 48px; }
+.trato-fila { min-height: 64px; }
+.qr { max-width: 100%; }
+.mono, .titulo, h1, h2 { overflow-wrap: anywhere; }
+.cartel { font-size: clamp(48px, 17vw, 64px); }
+img, svg, video { max-width: 100%; }
+@media (max-width: 380px) { main { padding-left: var(--esp-3); padding-right: var(--esp-3); } .monto { font-size: 38px; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
