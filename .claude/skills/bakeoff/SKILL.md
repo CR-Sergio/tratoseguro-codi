@@ -14,7 +14,7 @@ arena skill's Phases D and E; this skill replaces only Frame and Fan out.
 
 1. Write one TaskBrief `.agents/tasks/<id>.md` as usual. Its acceptance must include `pnpm check:fast`
    and an evidence command that renders the result, for UI:
-   `.venv/bin/python backend/tests/dev_server.py` plus a Playwright screenshot of each screen into
+   `pnpm dev` plus a Playwright screenshot of each screen into
    `docs/bakeoff/<id>/` (committed on the candidate branch). Name the judging rubric in the brief
    (3 to 6 criteria; for UI always include `design/README.md` §11 checklist and the 15% "experience
    and design" criterion from `docs/hackathon/ARCHITECTURE.md`).
