@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from trato.adapters.webhooks import sign
 from trato.domain.model import TimerKind
 from trato.domain.money import Mxn, to_decimal_string
-from trato.ports import CreatedQr, PeyTransaction
+from trato.ports import CreatedQr, Mail, PeyTransaction
 
 
 @dataclass
@@ -64,3 +64,19 @@ class FakeScheduler:
         if at_ms <= self.now_ms():
             raise ValueError(f"ValidationException: at({at_ms}) for {name} is in the past")
         self.scheduled.setdefault(name, (at_ms, deal_id, timer))
+
+
+@dataclass
+class FakeMailer:
+    """Keeps every message. Tests and the dev server read the code from here; nothing leaves the process."""
+
+    sent: list[Mail] = field(default_factory=list[Mail])
+    on_send: Callable[[Mail], None] | None = None
+
+    def send(self, mail: Mail) -> None:
+        self.sent.append(mail)
+        if self.on_send is not None:
+            self.on_send(mail)
+
+    def last_code(self, to: str) -> str:
+        return next(m.code for m in reversed(self.sent) if m.to == to)

@@ -86,6 +86,19 @@ class TratoSeguroStack(Stack):
             return f
 
         api_fn = fn("ApiFn", "trato.handlers.api.handler")
+        # Email codes go out through SES from one verified sender. Set it with `cdk synth -c mailFrom=...`; the
+        # placeholder keeps `pnpm synth` offline. Verifying it in SES (and leaving the sandbox) is a human step.
+        mail_from = str(self.node.try_get_context("mailFrom") or "no-reply@example.invalid")
+        api_fn.add_environment("MAIL_FROM", mail_from)
+        api_fn.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["ses:SendEmail"],
+                resources=[
+                    f"arn:aws:ses:{self.region}:{self.account}:identity/{mail_from}",
+                    f"arn:aws:ses:{self.region}:{self.account}:identity/{mail_from.partition('@')[2]}",
+                ],
+            )
+        )
         webhook_fn = fn("PeyWebhookFn", "trato.handlers.pey_webhook.handler")
         outbox_fn = fn("OutboxFn", "trato.handlers.outbox.handler", timeout_s=30)
         timers_fn = fn("TimersFn", "trato.handlers.timers.handler")

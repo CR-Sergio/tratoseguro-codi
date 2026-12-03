@@ -6,11 +6,22 @@ from __future__ import annotations
 
 import json
 import secrets
+import sys
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
 from trato.adapters.accounts import Account, AccountConflict, ChallengeKind, Credential
+from trato.adapters.email_accounts import CodeKind
+from trato.adapters.passwords import (
+    DUMMY_HASH,
+    hash_password,
+    mask_email,
+    new_code,
+    normalize_email,
+    password_problem,
+    verify_password,
+)
 from trato.adapters.webauthn import (
     ALGS,
     StoredKey,
@@ -25,6 +36,7 @@ from trato.domain.ledger import balances, hold
 from trato.domain.model import Closed, Expired
 from trato.domain.money import ZERO, Mxn, to_decimal_string
 from trato.handlers import wiring
+from trato.ports import Mail
 
 Body = dict[str, Any]
 Response = dict[str, Any]
@@ -48,7 +60,8 @@ def session_account(headers: dict[str, str]) -> str | None:
 
 def _account_json(a: Account) -> Body:
     creds = [{"id": c.id, "alg": c.alg, "signCount": c.sign_count} for c in a.credentials]
-    return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds}
+    email = None if a.email is None else mask_email(a.email)
+    return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds, "email": email}
 
 
 def _display_name(body: Body) -> str | None:
@@ -229,6 +242,164 @@ def _login_verify(body: Body) -> Response:
     return _start_session(deps.accounts.get(account.id) or account)
 
 
+# ---- email and password (docs/design/email-accounts-and-hiding.md, section 1) ----
+LOGIN_WINDOW_S, MAIL_WINDOW_S = 15 * 60, 3600
+LOGIN_PER_EMAIL, LOGIN_PER_IP, MAILS_PER_EMAIL = 5, 20, 3
+_SENT = resp(202, {"sent": True})
+_TOO_MANY = resp(429, {"error": "RATE_LIMITED", "detail": "Demasiados intentos. Espera un rato e inténtalo de nuevo."})
+_BAD_LOGIN = resp(401, {"error": "LOGIN_FAILED", "detail": "Correo o contraseña incorrectos."})
+_BAD_CODE = resp(400, {"error": "CODE_INVALID", "detail": "Ese código no sirve. Revisa los números o pide uno nuevo."})
+_NOT_VERIFIED = resp(
+    403, {"error": "EMAIL_NOT_VERIFIED", "detail": "Falta confirmar tu correo con el código que te enviamos."}
+)
+_BAD_EMAIL = resp(400, {"error": "EMAIL_INVALID", "detail": "Escribe un correo válido, por ejemplo ana@correo.com."})
+
+
+def _send_code(email: str, kind: CodeKind) -> None:
+    """Make a code and mail it. A failed send is logged without the code and never changes the answer, so
+    the response cannot tell a real address from an invented one."""
+    deps = wiring.get()
+    code = new_code()
+    deps.email.put_code(email, kind, code, deps.now_ms() // 1000)
+    what = "confirmar tu correo" if kind == "VERIFY" else "cambiar tu contraseña"
+    mail = Mail(
+        email,
+        f"Tu código de TratoSeguro: {code}",
+        f"Usa este código para {what}: {code}\n\nVale 10 minutos y sirve una sola vez. "
+        "Si tú no lo pediste, ignora este mensaje.",
+        code,
+    )
+    try:
+        deps.mailer.send(mail)
+    except Exception as e:
+        sys.stderr.write(f"mail not sent: {type(e).__name__}\n")
+
+
+def _may_mail(email: str) -> bool:
+    deps = wiring.get()
+    return deps.email.take("mail", email, MAILS_PER_EMAIL, MAIL_WINDOW_S, deps.now_ms() // 1000)
+
+
+def _credentials(body: Body) -> tuple[str, str] | Response:
+    email = normalize_email(body.get("email"))
+    if email is None:
+        return _BAD_EMAIL
+    problem = password_problem(body.get("password"), email)
+    if problem is not None:
+        return resp(400, {"error": "PASSWORD_INVALID", "detail": problem})
+    return email, str(body["password"])
+
+
+def _email_register(body: Body) -> Response:
+    deps = wiring.get()
+    name = _display_name(body)
+    if name is None:
+        return resp(400, {"error": "displayName must be 1 to 40 characters"})
+    got = _credentials(body)
+    if isinstance(got, dict):
+        return got
+    email, password = got
+    hashed = hash_password(password)  # always paid, so a taken email costs the same as a new one
+    if not _may_mail(email):
+        return _TOO_MANY
+    try:
+        deps.email.create_with_account(email, secrets.token_urlsafe(16), name, hashed, deps.now_ms())
+    except AccountConflict:
+        return _SENT  # taken: say nothing, change nothing
+    _send_code(email, "VERIFY")
+    return _SENT
+
+
+def _email_verify(body: Body) -> Response:
+    deps = wiring.get()
+    email = normalize_email(body.get("email"))
+    if email is None or not deps.email.take_code(email, "VERIFY", body.get("code"), deps.now_ms() // 1000):
+        return _BAD_CODE
+    row = deps.email.get(email)
+    account = None if row is None else deps.accounts.get(row.account_id)
+    if row is None or account is None:
+        return _BAD_CODE
+    deps.email.verify(email, row.account_id, deps.now_ms())
+    return _start_session(deps.accounts.get(row.account_id) or account)
+
+
+def _email_resend(body: Body, kind: CodeKind) -> Response:
+    """Resend (VERIFY, only while unverified) and forgot-password (RESET): the same 202 whatever exists."""
+    deps = wiring.get()
+    email = normalize_email(body.get("email"))
+    if email is None:
+        return _BAD_EMAIL
+    if not _may_mail(email):
+        return _TOO_MANY
+    row = deps.email.get(email)
+    if row is not None and (kind == "RESET" or not row.verified):
+        _send_code(email, kind)
+    return _SENT
+
+
+def _email_login(body: Body, ip: str) -> Response:
+    deps = wiring.get()
+    email, password = normalize_email(body.get("email")), body.get("password")
+    if email is None or not isinstance(password, str) or len(password) > 1024:
+        return _BAD_LOGIN
+    now_s, who = deps.now_ms() // 1000, ip or "unknown"
+    by_email = deps.email.take("login-email", email, LOGIN_PER_EMAIL, LOGIN_WINDOW_S, now_s)
+    by_ip = deps.email.take("login-ip", who, LOGIN_PER_IP, LOGIN_WINDOW_S, now_s)
+    if not (by_email and by_ip):
+        return _TOO_MANY
+    row = deps.email.get(email)
+    right = verify_password(password, DUMMY_HASH if row is None else row.password_hash)
+    if row is None or not right:
+        return _BAD_LOGIN
+    deps.email.refund("login-email", email, LOGIN_WINDOW_S, now_s)  # a right password is not a failed try
+    deps.email.refund("login-ip", who, LOGIN_WINDOW_S, now_s)
+    if not row.verified:
+        return _NOT_VERIFIED
+    account = deps.accounts.get(row.account_id)
+    return _BAD_LOGIN if account is None else _start_session(account)
+
+
+def _password_reset(body: Body) -> Response:
+    deps = wiring.get()
+    email = normalize_email(body.get("email"))
+    if email is None:
+        return _BAD_CODE
+    problem = password_problem(body.get("password"), email)
+    if problem is not None:
+        return resp(400, {"error": "PASSWORD_INVALID", "detail": problem})
+    hashed = hash_password(str(body["password"]))
+    if not deps.email.take_code(email, "RESET", body.get("code"), deps.now_ms() // 1000):
+        return _BAD_CODE
+    row = deps.email.get(email)
+    account = None if row is None else deps.accounts.get(row.account_id)
+    if row is None or account is None:
+        return _BAD_CODE
+    deps.email.set_password(email, hashed)
+    deps.email.verify(email, row.account_id, deps.now_ms())  # the code reached this inbox
+    deps.accounts.end_all_sessions(row.account_id)
+    return _start_session(deps.accounts.get(row.account_id) or account)
+
+
+def _me_email(account: Account, body: Body) -> Response:
+    """Add email and password to a signed-in passkey account. It takes effect after /auth/email/verify."""
+    deps = wiring.get()
+    if account.email is not None:
+        return resp(409, {"error": "EMAIL_EXISTS", "detail": "Tu cuenta ya tiene un correo."})
+    got = _credentials(body)
+    if isinstance(got, dict):
+        return got
+    email, password = got
+    hashed = hash_password(password)
+    if not _may_mail(email):
+        return _TOO_MANY
+    try:
+        deps.email.create_for_account(email, account.id, hashed, deps.now_ms())
+    except AccountConflict:
+        return _SENT
+    _send_code(email, "VERIFY")
+    return _SENT
+
+
 def _logout(headers: dict[str, str]) -> Response:
     token = header(headers, "x-trato-session")
     if token:
@@ -274,7 +445,7 @@ def _me(account: Account) -> Response:
     return resp(200, {"account": _account_json(account), "stats": stats})
 
 
-def handle(method: str, path: str, body: Body, headers: dict[str, str]) -> Response | None:
+def handle(method: str, path: str, body: Body, headers: dict[str, str], ip: str = "") -> Response | None:
     """None when the path is not an account route."""
     deps = wiring.get()
     if method == "POST" and path == "/auth/register/options":
@@ -285,6 +456,18 @@ def handle(method: str, path: str, body: Body, headers: dict[str, str]) -> Respo
         return _login_options()
     if method == "POST" and path == "/auth/login/verify":
         return _login_verify(body)
+    if method == "POST" and path == "/auth/email/register":
+        return _email_register(body)
+    if method == "POST" and path == "/auth/email/verify":
+        return _email_verify(body)
+    if method == "POST" and path == "/auth/email/resend":
+        return _email_resend(body, "VERIFY")
+    if method == "POST" and path == "/auth/email/login":
+        return _email_login(body, ip)
+    if method == "POST" and path == "/auth/password/forgot":
+        return _email_resend(body, "RESET")
+    if method == "POST" and path == "/auth/password/reset":
+        return _password_reset(body)
     if method == "POST" and path == "/auth/logout":
         return _logout(headers)
     if not (path == "/me" or path.startswith("/me/")):
@@ -303,6 +486,8 @@ def handle(method: str, path: str, body: Body, headers: dict[str, str]) -> Respo
         return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
     if method == "GET" and path == "/me/deals":
         return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in _my_deals(account.id)]})
+    if method == "POST" and path == "/me/email":
+        return _me_email(account, body)
     if method == "POST" and path == "/me/devices/options":
         return _creation_options("device", account.id, account.display_name, list(account.credentials))
     if method == "POST" and path == "/me/devices/verify":

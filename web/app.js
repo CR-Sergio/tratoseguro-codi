@@ -517,59 +517,233 @@ function pageError(id, e) {
     h("button", { class: "btn btn-principal btn-ancho", onClick: route }, "Reintentar")));
 }
 
-// ---- Bienvenida ----
+// ---- Bienvenida, Entrar, Crear cuenta, Revisa tu correo ----
 let returnTo = null; // the deal the person came from; set when they leave it to sign in
-const passkeyMessage = (e) =>
-  e?.name === "NotAllowedError" ? "No se completó la huella. Inténtalo otra vez cuando quieras."
-  : e?.name === "InvalidStateError" ? "Este teléfono ya tiene un acceso a tu cuenta. Toca “Ya tengo cuenta”."
-  : e instanceof ApiError && e.status === 401 ? "No encontramos ese acceso. Si es tu primera vez, toca “Crear cuenta con tu huella”."
-  : e instanceof ApiError ? explain(e)
-  : "No pudimos usar la huella en este teléfono. Puedes seguir sin cuenta.";
+const onIpAddress = () => /^[\d.]+$|^\[/.test(location.hostname);
+function passkeyMessage(e) {
+  if (!passkeysSupported()) return "Este navegador no puede usar huella ni cara. Entra con tu correo y contraseña.";
+  if (e?.name === "SecurityError" || e?.name === "NotSupportedError")
+    return onIpAddress()
+      ? "La huella no funciona desde una dirección IP. Abre la app en http://localhost:8787, no en 127.0.0.1."
+      : "La huella no funciona desde esta dirección del sitio. Abre la app desde su dirección oficial.";
+  if (e?.name === "NotAllowedError" || e?.code === "PASSKEY_CANCELLED")
+    return "Se canceló o se acabó el tiempo. Inténtalo otra vez cuando quieras.";
+  if (e?.name === "InvalidStateError") return "Este teléfono ya tiene un acceso a tu cuenta. Toca “Ya tengo cuenta”.";
+  if (e instanceof ApiError && e.code === "PASSKEY_REJECTED")
+    return "No hay una huella de TratoSeguro guardada en este teléfono para este sitio. Si es tu primera vez, crea tu cuenta.";
+  if (e instanceof ApiError) return explain(e);
+  return "No pudimos usar la huella en este teléfono.";
+}
+// Only an error nobody planned for shows its name, in small type, so a bug report carries it.
+const passkeyNote = (e) => {
+  const known = !e || e instanceof ApiError || ["SecurityError", "NotSupportedError", "NotAllowedError", "InvalidStateError"].includes(e.name);
+  return known ? null : h("small", { class: "suave" }, ` (${e.name ?? "error"})`);
+};
+const authMessage = (e) => (e instanceof ApiError ? explain(e) : "Algo falló. Revisa tu conexión e inténtalo de nuevo.");
+
+// What every way of signing in does next: tie this phone's deals to the account, then go where the person was.
+async function finishSignIn() {
+  await claimLocalDeals();
+  const back = returnTo;
+  returnTo = null;
+  go(back ?? "#/");
+}
+const field = (id, label, props) => h("div", { class: "campo" }, h("label", { for: id }, label), h("input", { id, ...props }));
+const backLink = (id, text = "Volver") => h("button", { class: "enlace", type: "button", onClick: () => welcome(id) }, text);
 
 function welcome(id) {
   drawTabs(null);
-  const can = passkeysSupported();
-  const name = h("input", { id: "nombre", maxlength: "40", placeholder: "Ana", autocomplete: "name" });
-  const err = h("p", { class: "error", role: "alert" });
-  const enter = async (button, run) => {
-    err.textContent = "";
-    button.disabled = true;
-    try {
-      await run();
-      await claimLocalDeals();
-      const back = returnTo;
-      returnTo = null;
-      go(back ?? "#/");
-    } catch (e) {
-      err.textContent = passkeyMessage(e);
-      button.disabled = false;
-    }
-  };
-  const create = h("button", { class: "btn btn-principal btn-ancho" }, "Crear cuenta con tu huella");
-  create.addEventListener("click", () => {
-    const n = name.value.trim();
-    if (!n) return (err.textContent = "Escribe cómo te llamas, por ejemplo “Ana”."), name.focus();
-    enter(create, () => passkeys.register(n));
-  });
-  const login = h("button", { class: "btn btn-ancho" }, "Ya tengo cuenta");
-  login.addEventListener("click", () => enter(login, () => passkeys.login()));
-  const guest = h("button", { class: can ? "enlace" : "btn btn-principal btn-ancho" }, "Seguir sin cuenta");
+  const guest = h("button", { class: "enlace" }, "Seguir sin cuenta");
   guest.addEventListener("click", () => { account.continueAsGuest(); go("#/"); });
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "hero" },
       h("h1", {}, "Tu dinero, bien cuidado"),
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos.")),
-    can
-      ? h("div", { class: "pila" },
-          h("div", { class: "campo" }, h("label", { for: "nombre" }, "¿Cómo te llamas?"), name),
-          err, create, login,
-          h("p", { class: "ayuda" }, "Entras con tu huella o tu cara, sin contraseña. Si te llegó una invitación, no necesitas cuenta."))
-      : h("div", { class: "pila" },
-          h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Este navegador no puede usar huella ni cara. "),
-            "Por eso no podemos crear una cuenta aquí. Puedes seguir sin cuenta: tus tratos se quedan solo en este teléfono."),
-          err),
+    h("div", { class: "pila" },
+      h("button", { class: "btn btn-principal btn-ancho", onClick: () => crearCuenta(id) }, "Crear cuenta"),
+      h("button", { class: "btn btn-ancho", onClick: () => entrar(id) }, "Ya tengo cuenta"),
+      h("p", { class: "ayuda" }, "Si te llegó una invitación, no necesitas cuenta.")),
     h("div", { class: "centro pila" }, guest)));
-  if (can) name.focus();
+}
+
+function passkeyButton(label, run, err) {
+  if (!passkeysSupported()) return null;
+  const b = h("button", { class: "btn btn-ancho", type: "button" }, label);
+  b.addEventListener("click", async () => {
+    err.replaceChildren();
+    b.disabled = true;
+    try {
+      await run();
+      await finishSignIn();
+    } catch (e) {
+      err.replaceChildren(passkeyMessage(e), passkeyNote(e));
+      b.disabled = false;
+    }
+  });
+  return b;
+}
+
+function entrar(id, email = "") {
+  drawTabs(null);
+  const mail = field("correo", "Correo", { type: "email", autocomplete: "email", inputmode: "email", value: email });
+  const pass = field("clave", "Contraseña", { type: "password", autocomplete: "current-password" });
+  const err = h("p", { class: "error", role: "alert" });
+  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Entrar");
+  const form = h("form", { class: "pila", novalidate: true }, mail, pass, err, submit);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    const addr = mail.querySelector("input").value.trim();
+    if (!addr || !pass.querySelector("input").value) return (err.textContent = "Escribe tu correo y tu contraseña.");
+    submit.disabled = true;
+    try {
+      const r = await api.emailLogin(addr, pass.querySelector("input").value);
+      account.signIn(r.session, r.account.displayName);
+      await finishSignIn();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "EMAIL_NOT_VERIFIED") return revisaCorreo(id, { email: addr, mode: "verify", resend: true });
+      err.textContent = authMessage(e);
+      submit.disabled = false;
+    }
+  });
+  const key = passkeyButton("Entrar con huella o cara", () => passkeys.login(), err);
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Entrar"), form,
+    h("button", { class: "enlace", type: "button", onClick: () => olvide(id, mail.querySelector("input").value.trim()) }, "¿Olvidaste tu contraseña?"),
+    key, h("div", { class: "centro" }, backLink(id))));
+  mail.querySelector("input").focus();
+}
+
+function crearCuenta(id) {
+  drawTabs(null);
+  const name = field("nombre", "¿Cómo te llamas?", { maxlength: "40", placeholder: "Ana", autocomplete: "name" });
+  const mail = field("correo", "Correo", { type: "email", autocomplete: "email", inputmode: "email" });
+  const pass = field("clave", "Contraseña", { type: "password", autocomplete: "new-password" });
+  const err = h("p", { class: "error", role: "alert" });
+  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Crear cuenta");
+  const val = (f) => f.querySelector("input").value.trim();
+  const form = h("form", { class: "pila", novalidate: true }, name, mail, pass,
+    h("p", { class: "ayuda" }, "Mínimo 10 caracteres. Te mandamos un código al correo para confirmarlo."), err, submit);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    if (!val(name)) return (err.textContent = "Escribe cómo te llamas, por ejemplo “Ana”.");
+    submit.disabled = true;
+    try {
+      await api.emailRegister(val(mail), pass.querySelector("input").value, val(name));
+      revisaCorreo(id, { email: val(mail), mode: "verify" });
+    } catch (e) {
+      err.textContent = authMessage(e);
+      submit.disabled = false;
+    }
+  });
+  const key = passkeyButton("Crear con huella o cara", () => {
+    if (!val(name)) throw new ApiError(0, "NAME", "Escribe cómo te llamas, por ejemplo “Ana”.");
+    return passkeys.register(val(name));
+  }, err);
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Crear cuenta"), form, key, h("div", { class: "centro" }, backLink(id))));
+  name.querySelector("input").focus();
+}
+
+function olvide(id, email = "") {
+  drawTabs(null);
+  const mail = field("correo", "Correo de tu cuenta", { type: "email", autocomplete: "email", inputmode: "email", value: email });
+  const err = h("p", { class: "error", role: "alert" });
+  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Mandar código");
+  const form = h("form", { class: "pila", novalidate: true }, mail, err, submit);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    const addr = mail.querySelector("input").value.trim();
+    submit.disabled = true;
+    try {
+      await api.passwordForgot(addr);
+      revisaCorreo(id, { email: addr, mode: "reset" });
+    } catch (e) {
+      err.textContent = authMessage(e);
+      submit.disabled = false;
+    }
+  });
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Nueva contraseña"),
+    h("p", { class: "chico" }, "Escribe el correo de tu cuenta. Si existe, te mandamos un código para elegir otra contraseña."),
+    form, h("div", { class: "centro" }, h("button", { class: "enlace", type: "button", onClick: () => entrar(id, mail.querySelector("input").value.trim()) }, "Volver a Entrar"))));
+  mail.querySelector("input").focus();
+}
+
+// Six boxes, one digit each; typing moves on, backspace goes back, pasting a code fills them all.
+function codeBoxes() {
+  const boxes = Array.from({ length: 6 }, (_, i) =>
+    h("input", { inputmode: "numeric", maxlength: "1", autocomplete: i === 0 ? "one-time-code" : "off", "aria-label": `Dígito ${i + 1}` }));
+  const fill = (digits) => digits.split("").forEach((d, i) => { if (boxes[i]) boxes[i].value = d; });
+  boxes.forEach((b, i) => {
+    b.addEventListener("input", () => {
+      const digits = b.value.replace(/\D/g, "");
+      b.value = digits.slice(0, 1);
+      if (digits.length > 1) fill(digits.slice(0, 6));
+      boxes[Math.min(i + Math.max(digits.length, 1), 5)].focus();
+    });
+    b.addEventListener("keydown", (ev) => { if (ev.key === "Backspace" && !b.value && i > 0) boxes[i - 1].focus(); });
+    b.addEventListener("paste", (ev) => {
+      ev.preventDefault();
+      fill((ev.clipboardData?.getData("text") ?? "").replace(/\D/g, "").slice(0, 6));
+      boxes[5].focus();
+    });
+  });
+  return { el: h("div", { class: "codigo" }, boxes), value: () => boxes.map((b) => b.value).join(""), focus: () => boxes[0].focus() };
+}
+
+function revisaCorreo(id, { email, mode, resend = false }) {
+  drawTabs(null);
+  const reset = mode === "reset";
+  const boxes = codeBoxes();
+  const pass = field("clave", "Contraseña nueva", { type: "password", autocomplete: "new-password" });
+  const err = h("p", { class: "error", role: "alert" });
+  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, reset ? "Cambiar contraseña" : "Confirmar correo");
+  const again = h("button", { class: "enlace", type: "button", disabled: true }, "Reenviar");
+  let wait = 60;
+  const tick = () => {
+    again.disabled = wait > 0;
+    again.textContent = wait > 0 ? `Reenviar en ${wait} s` : "Reenviar";
+    if (wait-- > 0 && again.isConnected) setTimeout(tick, 1000);
+  };
+  again.addEventListener("click", async () => {
+    again.disabled = true;
+    try {
+      await (reset ? api.passwordForgot(email) : api.emailResend(email));
+      toast("Listo, te mandamos otro código.");
+      wait = 60;
+      tick();
+    } catch (e) {
+      err.textContent = authMessage(e);
+    }
+  });
+  const form = h("form", { class: "pila", novalidate: true }, boxes.el, reset ? pass : null, err, submit);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    const code = boxes.value();
+    if (code.length !== 6) return (err.textContent = "Escribe los 6 números del código.");
+    submit.disabled = true;
+    try {
+      const r = reset
+        ? await api.passwordReset(email, code, pass.querySelector("input").value)
+        : await api.emailVerify(email, code);
+      account.signIn(r.session, r.account.displayName);
+      await finishSignIn();
+    } catch (e) {
+      err.textContent = authMessage(e);
+      submit.disabled = false;
+    }
+  });
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Revisa tu correo"),
+    h("p", { class: "chico" }, `Mandamos un código de 6 números a ${email}. Vale 10 minutos y sirve una sola vez. Si no lo ves, mira en spam.`),
+    resend ? h("p", { class: "aviso aviso-alerta" }, "Tu correo aún no está confirmado. Pide un código nuevo con “Reenviar”.") : null,
+    form, h("div", { class: "centro pila" }, again, backLink(id, "Empezar de nuevo"))));
+  tick();
+  boxes.focus();
 }
 
 // ---- Inicio ----
@@ -699,8 +873,48 @@ async function historial(id) {
 }
 
 // ---- Cuenta ----
+// A passkey account adds an email and a password: send the code, then confirm it with the same boxes as sign-up.
+function addEmailCard() {
+  const mail = field("correo", "Correo", { type: "email", autocomplete: "email", inputmode: "email" });
+  const pass = field("clave", "Contraseña", { type: "password", autocomplete: "new-password" });
+  const err = h("p", { class: "error", role: "alert" });
+  const boxes = codeBoxes();
+  const send = h("button", { class: "btn btn-ancho", type: "submit" }, "Agregar correo");
+  const confirm = h("button", { class: "btn btn-principal btn-ancho", type: "button" }, "Confirmar correo");
+  const sent = h("div", { class: "pila", hidden: true }, h("p", { class: "chico" }, "Te mandamos un código de 6 números. Escríbelo aquí."), boxes.el, confirm);
+  const addr = () => mail.querySelector("input").value.trim();
+  const form = h("form", { class: "pila", novalidate: true }, mail, pass,
+    h("p", { class: "ayuda" }, "Para entrar sin huella. Mínimo 10 caracteres."), err, send);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    send.disabled = true;
+    try {
+      await api.addEmail(addr(), pass.querySelector("input").value);
+      sent.hidden = false;
+      boxes.focus();
+    } catch (e) {
+      err.textContent = authMessage(e);
+    }
+    send.disabled = false;
+  });
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = true;
+    try {
+      const r = await api.emailVerify(addr(), boxes.value());
+      account.signIn(r.session, r.account.displayName);
+      toast("Listo. Ya puedes entrar con tu correo.");
+      route();
+    } catch (e) {
+      err.textContent = authMessage(e);
+      confirm.disabled = false;
+    }
+  });
+  return h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"), form, sent);
+}
+
 async function cuenta(id) {
-  if (!account.signedIn()) return show(id, gate("Tu cuenta", "Crea una cuenta con tu huella para ver tus tratos en cualquier teléfono."));
+  if (!account.signedIn()) return show(id, gate("Tu cuenta", "Crea una cuenta para ver tus tratos en cualquier teléfono."));
   loading("Abriendo tu cuenta");
   let me, deals;
   try {
@@ -734,10 +948,14 @@ async function cuenta(id) {
       route();
       toast("Listo. Este teléfono ya puede entrar a tu cuenta.");
     } catch (e) {
-      toast(passkeyMessage(e));
+      toast(passkeyMessage(e) + (passkeyNote(e)?.textContent ?? ""));
       addPhone.disabled = false;
     }
   });
+  const mailCard = me.account.email
+    ? h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"),
+        h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, "Confirmado"))))
+    : addEmailCard();
   const out = h("button", { class: "btn btn-ancho" }, "Cerrar sesión");
   out.addEventListener("click", async () => {
     out.disabled = true;
@@ -754,6 +972,7 @@ async function cuenta(id) {
       h("span", { class: "etiqueta suave" }, "Tu reputación"),
       h("div", { class: "monto", id: "reputacion" }, String(done)),
       h("p", { class: "chico" }, done === 1 ? "trato cerrado sin disputa" : "tratos cerrados sin disputa")),
+    mailCard,
     h("div", { class: "tarjeta pila" },
       h("h2", {}, "Accesos con huella"),
       h("ul", { class: "movimientos" }, me.account.credentials.map((c, i) =>

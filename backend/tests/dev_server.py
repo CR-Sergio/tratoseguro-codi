@@ -21,11 +21,12 @@ from boto3.dynamodb.types import TypeSerializer
 from moto import mock_aws
 
 from trato.adapters.aws import SimulatedPayout
-from trato.adapters.fakes import FakePey, FakeScheduler
+from trato.adapters.fakes import FakeMailer, FakePey, FakeScheduler
 from trato.adapters.store import DealStore
 from trato.domain.model import AwaitingFunds
 from trato.handlers import api, outbox, pey_webhook, wiring
 from trato.handlers.wiring import Deps, default_policy
+from trato.ports import Mail
 
 WEB = Path(__file__).resolve().parents[2] / "web"
 PORT = int(os.environ.get("PORT", "8787"))
@@ -47,6 +48,7 @@ class Dev:
         )
         self.store = DealStore("dev", db)
         self.pey = FakePey(SECRET)
+        self.mailer = FakeMailer(on_send=self.show_mail)
         now = lambda: int(time.time() * 1000)  # noqa: E731
         hour_ms = int(os.environ.get("DEMO_HOUR_MS", "60000"))
         policy = default_policy(hour_ms)
@@ -60,9 +62,14 @@ class Dev:
                 policy,
                 now,
                 web_origin=f"http://localhost:{PORT}",
+                mailer=self.mailer,
             )
         )
         self.seen: set[tuple[str, str]] = set()  # outbox sk repeats across deals; pk makes it unique
+
+    @staticmethod
+    def show_mail(mail: Mail) -> None:
+        sys.stderr.write(f"MAIL to {mail.to}: code {mail.code}\n")
 
     def drain(self, deal_id: str) -> None:
         """Stands in for DynamoDB Streams: feed unseen OUTBOX# items to the outbox Lambda."""
@@ -82,6 +89,10 @@ class Dev:
         return r["statusCode"], json.loads(r["body"])
 
 
+def vars_of(mail: Mail) -> dict[str, str]:
+    return {"to": mail.to, "subject": mail.subject, "code": mail.code}
+
+
 class Handler(BaseHTTPRequestHandler):
     dev: Dev
 
@@ -98,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
     def _api(self, method: str) -> None:
         length = int(self.headers.get("content-length") or 0)
         event = {
-            "requestContext": {"http": {"method": method}},
+            "requestContext": {"http": {"method": method, "sourceIp": self.client_address[0]}},
             "rawPath": self.path,
             "headers": {k.lower(): v for k, v in self.headers.items()},
             "body": self.rfile.read(length).decode() if length else "",
@@ -113,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path.startswith(("/deals/", "/me")):
             return self._api("GET")
+        if self.path == "/dev/mail":
+            return self._json(200, {"mail": [vars_of(m) for m in self.dev.mailer.sent[-10:]]})
         if self.path == "/config.json":
             return self._json(200, {"apiUrl": "", "dev": True})
         rel = self.path.split("?")[0].split("#")[0].lstrip("/") or "index.html"
