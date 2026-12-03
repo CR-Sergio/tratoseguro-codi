@@ -69,6 +69,14 @@ CONTROLS = (
         "sums to 1 centavos, not 0",
     ),
     Control(
+        "the web app uses a color outside the design system",
+        Path("web/styles.css"),
+        "html { background: var(--papel); }",
+        "html { background: #00FF00; }",
+        "python3 tools/check_py.py design",
+        "raw color",
+    ),
+    Control(
         "a Node custom resource enters the stack",
         STACK,
         "            encryption=s3.BucketEncryption.S3_MANAGED,\n",

@@ -1,18 +1,5 @@
-/* Tokens from the TratoSeguro design manual (papel theme). Color always means something:
+/* Uses only tokens from web/tokens.css (generated from design/tokens.json). Color always means something:
    rosa = buyer, azul = seller, trato = money in custody, amarillo = released, naranja = something is off. */
-:root {
-  --papel: #F6F0E6; --papel-hundido: #ECE3D3; --papel-elevado: #FFFBF4;
-  --tinta: #1E2350; --tinta-suave: #4E5280; --sobre-tinta: #F6F0E6;
-  --linea: #D9CFBE; --rosa: #FF48B0; --rosa-texto: #B0186F; --rosa-velo: #FFD6EC;
-  --azul: #3255A4; --azul-velo: #DCE4F7; --trato: #5A2A7A; --trato-velo: #E9DDF1;
-  --amarillo: #FFD400; --amarillo-velo: #FFF1A8; --naranja: #FF6C2F; --naranja-texto: #B3400F; --naranja-velo: #FFE0D1;
-  --foco: #3255A4;
-  --esp-1: 4px; --esp-2: 8px; --esp-3: 12px; --esp-4: 16px; --esp-6: 24px; --esp-8: 32px; --esp-12: 48px;
-  --radio-chico: 8px; --radio-medio: 16px; --radio-grande: 28px; --radio-pildora: 999px;
-  --sombra-registro: 4px 4px 0 #1E2350;
-  --display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
-  --mono: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
 * { box-sizing: border-box; }
 html { background: var(--papel); }
 body { margin: 0 auto; max-width: 460px; min-height: 100dvh; display: flex; flex-direction: column;
@@ -44,7 +31,7 @@ a { color: var(--azul); }
   display: inline-flex; align-items: center; justify-content: center; gap: var(--esp-2); text-decoration: none; }
 .btn[disabled] { opacity: .5; cursor: progress; }
 .btn-principal { background: var(--tinta); color: var(--sobre-tinta); }
-.btn-fiesta { background: var(--amarillo); color: #1E2350; border-color: #1E2350; box-shadow: var(--sombra-registro); }
+.btn-fiesta { background: var(--amarillo); color: var(--sobre-color); border-color: var(--sobre-color); box-shadow: var(--sombra-registro); }
 .btn-ancho { width: 100%; }
 .enlace { background: none; border: 0; padding: var(--esp-2); font: 600 14px/20px var(--display); color: var(--azul); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
@@ -60,7 +47,7 @@ a { color: var(--azul); }
 .insignia i { width: 8px; height: 8px; border-radius: 50%; }
 .e-esperando { background: var(--papel-hundido); color: var(--tinta-suave); } .e-esperando i { background: var(--tinta-suave); }
 .e-custodia { background: var(--trato-velo); color: var(--trato); } .e-custodia i { background: var(--trato); }
-.e-liberado { background: var(--amarillo-velo); color: var(--tinta); } .e-liberado i { background: var(--amarillo); box-shadow: 0 0 0 1px #1E2350; }
+.e-liberado { background: var(--amarillo-velo); color: var(--tinta); } .e-liberado i { background: var(--amarillo); box-shadow: 0 0 0 1px var(--sobre-color); }
 .e-reembolso { background: var(--rosa-velo); color: var(--rosa-texto); } .e-reembolso i { background: var(--rosa); }
 
 .chip { padding: 4px 10px; border-radius: var(--radio-pildora); font-size: 14px; line-height: 20px; }
@@ -100,7 +87,7 @@ a { color: var(--azul); }
 .pasos li::before { content: counter(p); flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--tinta); color: var(--sobre-tinta);
   display: grid; place-items: center; font-weight: 700; font-size: 13px; }
 
-.fiesta { position: relative; overflow: hidden; background: var(--amarillo); color: #1E2350; border-radius: var(--radio-grande);
+.fiesta { position: relative; overflow: hidden; background: var(--amarillo); color: var(--sobre-color); border-radius: var(--radio-grande);
   padding: var(--esp-6); min-height: 520px; display: flex; flex-direction: column; }
 .fiesta .arco { position: absolute; border-style: solid; border-bottom: none; }
 .fiesta .grano { position: absolute; inset: 0; background: url(assets/grano.svg) 0 0 / 120px; mix-blend-mode: multiply; opacity: .3; pointer-events: none; }
