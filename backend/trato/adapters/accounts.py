@@ -2,7 +2,7 @@
 
 pk                  sk                  what
 ACCOUNT#<id>        META                displayName, createdAt, credentials [{id, alg, publicKey, signCount}]
-ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt
+ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?, hiddenAtVersion?
 CRED#<credentialId> META                accountId
 CHALLENGE#<id>      META                kind, challenge, accountId, displayName, ttl (one use)
 SESSION#<sha256>    META                accountId, ttl
@@ -61,6 +61,8 @@ class Linked:
     title: str
     amount: str
     linked_at: int
+    hidden_at: int | None = None
+    hidden_version: int | None = None
 
 
 class AccountConflict(Exception):
@@ -254,10 +256,37 @@ class AccountStore:
                 str(i["title"]),
                 str(i["amount"]),
                 int(i["linkedAt"]),
+                int(i["hiddenAt"]) if "hiddenAt" in i else None,
+                int(i["hiddenAtVersion"]) if "hiddenAtVersion" in i else None,
             )
             for i in map(_plain, r["Items"])
         ]
         return sorted(out, key=lambda x: x.linked_at, reverse=True)
+
+    def hide(self, account_id: str, deal_id: str, version: int, now_ms: int) -> bool:
+        """Mark one linked deal hidden for this account at the deal's `version`. Only this account's row changes.
+        False when the account is not linked to the deal."""
+        return self._set_hidden(
+            account_id, deal_id, "SET hiddenAt = :t, hiddenAtVersion = :v", {":t": now_ms, ":v": version}
+        )
+
+    def unhide(self, account_id: str, deal_id: str) -> bool:
+        return self._set_hidden(account_id, deal_id, "REMOVE hiddenAt, hiddenAtVersion", {})
+
+    def _set_hidden(self, account_id: str, deal_id: str, expression: str, values: dict[str, Any]) -> bool:
+        try:
+            self.db.update_item(
+                TableName=self.table,
+                Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": f"DEAL#{deal_id}"}),
+                UpdateExpression=expression,
+                ConditionExpression="attribute_exists(pk)",
+                **({"ExpressionAttributeValues": _item(values)} if values else {}),
+            )
+        except ClientError as e:
+            if _code(e) != "ConditionalCheckFailedException":
+                raise
+            return False
+        return True
 
     # ---- plumbing ----
     def _put(self, row: dict[str, Any]) -> dict[str, Any]:

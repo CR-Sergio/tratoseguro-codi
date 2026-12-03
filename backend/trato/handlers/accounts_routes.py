@@ -5,6 +5,7 @@ cryptography lives in `trato.adapters.webauthn`. Every failed ceremony burns its
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from dataclasses import dataclass
 from typing import Any
@@ -20,7 +21,7 @@ from trato.adapters.webauthn import (
     verify_assertion,
     verify_registration,
 )
-from trato.domain.edges import public_status
+from trato.domain.edges import can_hold_money, public_status
 from trato.domain.ledger import balances, hold
 from trato.domain.model import Closed, Expired
 from trato.domain.money import ZERO, Mxn, to_decimal_string
@@ -236,7 +237,9 @@ def _logout(headers: dict[str, str]) -> Response:
     return resp(200, {})
 
 
-def _my_deals(account_id: str) -> list[Body]:
+def _my_deals(account_id: str, hidden: bool = False) -> list[Body]:
+    """The account's deals. Hidden ones are left out, or are the only ones with `hidden`. A hidden deal whose
+    version moved since it was hidden counts as visible again."""
     deps = wiring.get()
     out: list[Body] = []
     for link in deps.accounts.linked_deals(account_id):
@@ -244,6 +247,8 @@ def _my_deals(account_id: str) -> list[Body]:
         if loaded is None:
             continue
         deal = loaded[0]
+        if (link.hidden_at is not None and deal.version <= (link.hidden_version or 0)) != hidden:
+            continue
         txs = deps.store.ledger(link.deal_id)
         moves = [
             {"reason": tx.reason, "amount": to_decimal_string(Mxn(sum(max(e.amount.centavos, 0) for e in tx.entries)))}
@@ -266,6 +271,33 @@ def _my_deals(account_id: str) -> list[Body]:
     return out
 
 
+_DEAL_PATH = re.compile(r"^/me/deals/([0-9a-f]{32})/(hide|unhide)$")
+
+
+def _hide(account_id: str, deal_id: str, hide: bool) -> Response:
+    """Hide or unhide one deal for this account only. The deal, its ledger and the other party are untouched.
+    If money arrives right after the check, the version moves and the deal shows again by itself."""
+    deps = wiring.get()
+    loaded = deps.store.load(deal_id)
+    if loaded is None or not any(link.deal_id == deal_id for link in deps.accounts.linked_deals(account_id)):
+        return resp(404, {"error": "DEAL_NOT_FOUND", "detail": "this deal is not in your account"})
+    deal = loaded[0]
+    if hide and can_hold_money(deal.state):
+        return resp(409, {"error": "MONEY_HELD", "detail": "No puedes ocultar un trato mientras hay dinero en juego"})
+    if hide:
+        deps.accounts.hide(account_id, deal_id, deal.version, deps.now_ms())
+    else:
+        deps.accounts.unhide(account_id, deal_id)
+    return resp(200, {"dealId": deal_id, "hidden": hide})
+
+
+def resurface(deal_id: str) -> None:
+    """A change that does not move the deal's version (the buyer joining) still shows it again to every account."""
+    deps = wiring.get()
+    for account_id in deps.store.load_accounts(deal_id):
+        deps.accounts.unhide(account_id, deal_id)
+
+
 def _me(account: Account) -> Response:
     deals = _my_deals(account.id)
     done = [d for d in deals if d["state"] in (Closed.__name__, Expired.__name__)]
@@ -274,7 +306,9 @@ def _me(account: Account) -> Response:
     return resp(200, {"account": _account_json(account), "stats": stats})
 
 
-def handle(method: str, path: str, body: Body, headers: dict[str, str]) -> Response | None:
+def handle(
+    method: str, path: str, body: Body, headers: dict[str, str], query: dict[str, str] | None = None
+) -> Response | None:
     """None when the path is not an account route."""
     deps = wiring.get()
     if method == "POST" and path == "/auth/register/options":
@@ -302,7 +336,11 @@ def handle(method: str, path: str, body: Body, headers: dict[str, str]) -> Respo
         deps.accounts.rename(account.id, name)
         return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
     if method == "GET" and path == "/me/deals":
-        return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in _my_deals(account.id)]})
+        shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1")
+        return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in shown]})
+    hiding = _DEAL_PATH.match(path)
+    if method == "POST" and hiding:
+        return _hide(account.id, hiding.group(1), hiding.group(2) == "hide")
     if method == "POST" and path == "/me/devices/options":
         return _creation_options("device", account.id, account.display_name, list(account.credentials))
     if method == "POST" and path == "/me/devices/verify":
