@@ -2,98 +2,24 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TratoSeguro CoDi</title>
-<style>
-  body { font: 16px/1.45 system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1rem; color: #14213d; }
-  h1 { font-size: 1.4rem; } .card { border: 1px solid #d8dee9; border-radius: .75rem; padding: 1rem; margin: 1rem 0; }
-  .status { font-weight: 700; font-size: 1.2rem; } .muted { color: #5c677d; font-size: .85rem; }
-  button { font: inherit; padding: .6rem 1rem; border-radius: .5rem; border: 0; background: #1d4ed8; color: #fff; }
-  input { font: inherit; padding: .5rem; width: 100%; box-sizing: border-box; margin: .25rem 0 .75rem; }
-  .disclaimer { background: #fff7e6; border: 1px solid #f5c26b; border-radius: .5rem; padding: .6rem; font-size: .8rem; }
-  img.qr { width: 16rem; image-rendering: pixelated; } code { word-break: break-all; }
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F0E6">
+<title>TratoSeguro · Tu dinero, bien cuidado</title>
+<link rel="icon" href="assets/icono.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=DM+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script src="vendor/qrcode.js" defer></script>
+<script src="app.js" type="module"></script>
 </head>
 <body>
-<h1>TratoSeguro CoDi</h1>
-<p class="disclaimer" id="disclaimer">Prototipo académico. No capta ni custodia recursos del público; las pruebas usan
-montos simbólicos en cuentas propias del equipo; una operación real requeriría un socio autorizado conforme a la Ley Fintech.</p>
-
-<section class="card" id="create">
-  <label>¿Qué vendes?<input id="title" placeholder="Bicicleta rodada 29"></label>
-  <label>Monto (MXN)<input id="amount" value="0.01" inputmode="decimal"></label>
-  <button id="go">Crear trato</button>
-</section>
-
-<section class="card" id="deal" hidden>
-  <div class="status" id="status"></div>
-  <div id="summary"></div>
-  <div id="actions"></div>
-  <p class="muted" id="ledger"></p>
-</section>
-
-<script type="module">
-const cfg = await fetch("config.json").then((r) => r.json()).catch(() => ({ apiUrl: "" }));
-const $ = (id) => document.getElementById(id);
-const params = new URLSearchParams(location.hash.slice(1));
-let dealId = params.get("deal"), token = params.get("t");
-const invite = params.get("invite");
-
-async function api(method, path, body) {
-  const r = await fetch(cfg.apiUrl + path, {
-    method, body: body ? JSON.stringify(body) : undefined,
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-  });
-  return r.json();
-}
-
-function button(label, onclick) { const b = document.createElement("button"); b.textContent = label; b.onclick = onclick; return b; }
-
-async function render() {
-  const d = await api("GET", `/deals/${dealId}`);
-  $("create").hidden = true; $("deal").hidden = false;
-  $("status").textContent = `${d.status} · ${d.title} · $${d.amount} MXN`;
-  $("ledger").textContent = `Eventos: ${d.events.join(" → ")}`;
-  const actions = $("actions"); actions.replaceChildren();
-  if (d.status === "PROPOSED") actions.append(button("Firmar contrato", async () => { await api("POST", `/deals/${dealId}/sign`, { termsHash: d.termsHash }); render(); }));
-  if (d.charge) {
-    const img = document.createElement("img"); img.className = "qr";
-    if (d.charge.qrImage) img.src = `data:image/png;base64,${d.charge.qrImage}`;
-    const p = document.createElement("p"); p.innerHTML = `Paga con CoDi desde tu banco. Concepto y monto exactos; el estado cambia solo.<br><code>${d.charge.qrString}</code>`;
-    actions.append(img, p);
-  } else if (d.status === "SIGNED") {
-    actions.append(Object.assign(document.createElement("p"), { textContent: "El QR de pago solo aparece a quien abrió la invitación del comprador. Si no la abriste tú, no pagues." }));
-  }
-  if (d.status === "FUNDED") {
-    actions.append(button("Comprador: mostrar pase de entrega", async () => {
-      const r = await api("POST", `/deals/${dealId}/handover-pass`);
-      actions.append(Object.assign(document.createElement("p"), { innerHTML: `Pase: <code>${r.pass ?? r.error}</code>` }));
-    }));
-    const pass = Object.assign(document.createElement("input"), { placeholder: "Vendedor: pega o escanea el pase" });
-    actions.append(pass, button("Confirmar entrega", async () => { await api("POST", `/deals/${dealId}/handover`, { pass: pass.value }); render(); }));
-  }
-  if (d.release) actions.append(Object.assign(document.createElement("p"), { textContent: `Liberación: ${d.release}` }));
-}
-
-$("go").onclick = async () => {
-  const r = await api("POST", "/deals", { title: $("title").value, amount: $("amount").value });
-  if (!r.dealId) { alert(r.error); return; }
-  dealId = r.dealId; token = r.sellerToken;
-  location.hash = `deal=${dealId}&t=${token}`;
-  const link = `${location.origin}${location.pathname}#deal=${dealId}&invite=${r.invite}`;
-  $("summary").innerHTML = `Comparte con el comprador (sirve una sola vez): <code>${link}</code>`;
-  render();
-};
-async function join() {
-  const r = await api("POST", `/deals/${dealId}/join`, { invite });
-  if (!r.buyerToken) {
-    $("summary").textContent = "Esta invitación ya se usó. No pagues: pide al vendedor un trato nuevo.";
-    return;
-  }
-  token = r.buyerToken;
-  location.hash = `deal=${dealId}&t=${token}`;  // the invite is spent; keep only the buyer's token
-}
-if (dealId) { if (invite && !token) await join(); render(); setInterval(render, 3000); }
-</script>
+<header class="barra">
+  <a href="#/" class="logo" aria-label="TratoSeguro, inicio"><img src="assets/candado.svg" alt=""><span>tratoseguro</span></a>
+</header>
+<main id="app" tabindex="-1"><p class="cargando" role="status"><span class="ojos" aria-hidden="true"><i></i><i></i></span>Cargando</p></main>
+<p class="aviso-legal" id="disclaimer">Prototipo académico. No capta ni custodia recursos del público; las pruebas usan montos
+simbólicos en cuentas propias del equipo; una operación real requeriría un socio autorizado conforme a la Ley Fintech.</p>
+<div id="toast" class="toast" role="alert" hidden></div>
 </body>
 </html>
