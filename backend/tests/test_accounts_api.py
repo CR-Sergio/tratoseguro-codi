@@ -285,6 +285,19 @@ def test_a_join_returns_the_token_even_when_linking_blows_up(env: Env, monkeypat
     assert joined["http"] == 201 and joined["buyerToken"] and joined["linked"] is False
 
 
+def test_a_create_returns_the_seller_token_even_when_linking_blows_up(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seller = sign_up(env, Authenticator(), "Vendedor")["session"]
+
+    def boom(*_a: object, **_k: object) -> None:
+        raise RuntimeError("dynamodb is down")
+
+    monkeypatch.setattr(wiring.get().accounts, "link", boom)
+    made = call(env, "POST", "/deals", {"title": "Bici", "amount": "50.00"}, session=seller)
+    assert made["http"] == 201 and made["sellerToken"] and made["invite"] and made["linked"] is False
+
+
 def test_claim_works_on_a_deal_from_before_accounts(env: Env) -> None:
     made = full_deal(env)
     _strip_account_maps(env, made["dealId"])

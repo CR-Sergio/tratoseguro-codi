@@ -68,12 +68,17 @@ def viewer(deal_parties: dict[str, Party], deal_accounts: dict[str, Party], head
 
 
 def _link(account_id: str, deal: Deal, role: Party) -> bool:
+    """Best effort: callers run it after the deal or the invite is committed, so a failure here must never
+    cost the party its token. The token still works; the deal can be claimed later."""
     deps = wiring.get()
     try:
         deps.accounts.link(
             account_id, deal.id, role, deal.terms.title, to_decimal_string(deal.terms.amount), deps.now_ms()
         )
     except AccountConflict:
+        return False
+    except Exception:
+        logger.exception("linking %s to deal %s failed", role, deal.id)
         return False
     return True
 
@@ -159,10 +164,7 @@ def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str]) -> dict[str
         return _resp(409, {"error": "INVITE_USED", "detail": detail})
     linked = False
     if account_id is not None and account_id not in deps.store.load_accounts(deal.id):
-        try:  # the invite is spent: whatever goes wrong linking, the buyer must still get the token
-            linked = _link(account_id, deal, "BUYER")  # a seller joining their own deal keeps just the token
-        except Exception:
-            logger.exception("linking the buyer to the deal failed")
+        linked = _link(account_id, deal, "BUYER")  # a seller joining their own deal keeps just the token
     return _resp(201, {"buyerToken": buyer, "linked": linked, **view(deal, "BUYER")})
 
 
