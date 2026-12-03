@@ -153,15 +153,30 @@ class TratoSeguroStack(Stack):
                 viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             ),
         )
+        # no-cache on everything: the app is small, and an installed phone must see a new sw.js, index.html
+        # and config.json on its next open (the browser revalidates; unchanged files answer 304).
+        no_cache = [s3deploy.CacheControl.no_cache()]
         s3deploy.BucketDeployment(
             self,
             "WebDeploy",
             destination_bucket=site,
             distribution=cdn,
+            cache_control=no_cache,
+            exclude=["manifest.webmanifest"],  # uploaded below with an explicit content type
             sources=[
                 s3deploy.Source.asset(str(ROOT / "web")),
                 s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint}),
             ],
+        )
+        s3deploy.BucketDeployment(
+            self,
+            "ManifestDeploy",
+            destination_bucket=site,
+            distribution=cdn,
+            cache_control=no_cache,
+            content_type="application/manifest+json",
+            prune=False,
+            sources=[s3deploy.Source.asset(str(ROOT / "web"), exclude=["*", "!manifest.webmanifest"])],
         )
 
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)

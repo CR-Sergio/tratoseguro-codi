@@ -443,6 +443,7 @@ async function home() {
       h("h1", {}, "Tu dinero, bien cuidado"),
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos."),
       h("a", { class: "btn", href: "#/nuevo", style: "align-self:flex-start;background:var(--papel);border-color:var(--papel);color:var(--tinta)" }, "Crear trato")),
+    h("div", { id: "instalar-slot" }),
     rows.length
       ? h("div", { class: "pila" }, h("h2", {}, "Tus tratos"), list)
       : h("div", { class: "pila" },
@@ -452,6 +453,7 @@ async function home() {
             h("li", {}, "Los dos firman y quien compra paga con CoDi. El dinero queda guardado."),
             h("li", {}, "Se ven, quien compra revisa el artículo y muestra su QR."),
             h("li", {}, "Quien vende lo escanea y recibe su dinero.")))));
+  showInstall();
 }
 
 function create() {
@@ -535,4 +537,25 @@ async function route() {
   return home();
 }
 window.addEventListener("hashchange", () => { route(); app.focus(); });
-route();
+
+// ---------- installable app: service worker + the browser's install offer ----------
+let installOffer = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installOffer = e;
+  showInstall();
+});
+window.addEventListener("appinstalled", () => { installOffer = null; document.getElementById("instalar")?.remove(); });
+function showInstall() {
+  const slot = document.getElementById("instalar-slot");
+  if (!installOffer || !slot || slot.firstChild) return;
+  slot.append(h("button", { id: "instalar", class: "btn btn-ancho", onClick: async () => {
+    const offer = installOffer;
+    installOffer = null;
+    document.getElementById("instalar")?.remove();
+    await offer.prompt();
+  } }, "Instalar app"));
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {}); // the app works without it
+
+route(); // last: home() reads installOffer, declared above

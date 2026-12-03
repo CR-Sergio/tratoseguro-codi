@@ -6,9 +6,27 @@
 <meta name="theme-color" content="#F6F0E6">
 <title>TratoSeguro · Tu dinero, bien cuidado</title>
 <link rel="icon" href="assets/icono.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<meta name="color-scheme" content="light dark">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=DM+Mono:wght@400;500&display=swap">
+<script>
+  // Night theme before first paint, so a phone in dark mode never flashes paper.
+  (function () {
+    var q = matchMedia("(prefers-color-scheme: dark)");
+    function set() {
+      document.documentElement.dataset.tema = q.matches ? "noche" : "papel";
+      var m = document.querySelector('meta[name="theme-color"]');
+      if (m) m.content = q.matches ? "#1B1A2E" : "#F6F0E6";
+    }
+    set();
+    q.addEventListener("change", set);
+  })();
+</script>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="styles.css">
 <script src="vendor/qrcode.js" defer></script>

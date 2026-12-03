@@ -113,3 +113,27 @@ a { color: var(--azul); }
   .fiesta .salta { animation: salta .4s ease-out; }
   @keyframes salta { from { transform: translateY(40px); } to { transform: none; } }
 }
+
+/* ---- phone: safe areas (notch, home bar), 48px tap targets, no sideways scroll ---- */
+html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overflow-x: hidden; }
+body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); overflow-x: hidden; }
+.barra { padding-top: calc(var(--esp-4) + env(safe-area-inset-top)); }
+.logo { min-height: 48px; }
+main { padding-bottom: calc(var(--esp-6) + env(safe-area-inset-bottom)); min-width: 0; }
+main > * { min-width: 0; max-width: 100%; }
+.aviso-legal { margin-bottom: calc(var(--esp-6) + env(safe-area-inset-bottom)); }
+.toast { bottom: calc(var(--esp-6) + env(safe-area-inset-bottom)); }
+.enlace, summary { min-height: 48px; display: inline-flex; align-items: center; }
+.btn, .check, .trato-fila, .campo input { min-height: 48px; }
+.qr { max-width: 100%; }
+img, svg, video { max-width: 100%; }
+.mono, h1, h2, .titulo { overflow-wrap: anywhere; }
+@media (max-width: 380px) {
+  .cartel { font-size: 52px; }
+  .monto { font-size: 38px; }
+  .tarjeta, .tarjeta-tinta { padding: var(--esp-4); }
+  .candado-grande { width: 120px; height: 120px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
