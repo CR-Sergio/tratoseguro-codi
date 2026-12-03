@@ -1,0 +1,27 @@
+{
+  "id": "F-16",
+  "sha": "89e9d002401c3ff0ecebdc9c9ba184010471207e",
+  "branch": "agent/F-16-hide-deals",
+  "createdAt": "2026-12-03T17:41:56.209Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "5b06c3732d45d49f27cc2b37c6ed6959b15d06b50cd6908e9b767e585f7056dc",
+      "log": ".agents/runs/F-16/cmd-0.log"
+    },
+    {
+      "cmd": ".venv/bin/pytest backend/tests/test_hide_deals.py",
+      "exitCode": 0,
+      "outputSha256": "ae67f04a044a2fe1c75cfb65eba82b367e97a48b0644b500881f17bd2d9d5747",
+      "log": ".agents/runs/F-16/cmd-1.log"
+    },
+    {
+      "cmd": "python3 tools/design_system.py",
+      "exitCode": 0,
+      "outputSha256": "cc7b73f9e7a9cab97c7f286a80aa8d03a37c0518946b1de4012303617c49bf9f",
+      "log": ".agents/runs/F-16/cmd-2.log"
+    }
+  ],
+  "ok": true
+}
