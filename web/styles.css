@@ -113,3 +113,26 @@ a { color: var(--azul); }
   .fiesta .salta { animation: salta .4s ease-out; }
   @keyframes salta { from { transform: translateY(40px); } to { transform: none; } }
 }
+
+/* ---- phone polish ---- */
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; overflow-x: hidden; }
+body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); overflow-wrap: break-word; }
+.barra { padding-top: calc(var(--esp-4) + env(safe-area-inset-top)); }
+.aviso-legal { margin-bottom: calc(var(--esp-6) + env(safe-area-inset-bottom)); }
+.toast { bottom: calc(var(--esp-6) + env(safe-area-inset-bottom)); }
+.logo, .enlace, summary, .trato-fila { min-height: 48px; }
+.logo, .enlace { display: inline-flex; align-items: center; }
+summary { display: flex; align-items: center; }
+button, a, summary, label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.qr, .candado-grande { max-width: 100%; }
+.hero h1, .cartel, .monto, h1 { overflow-wrap: anywhere; }
+@media (max-width: 380px) {
+  .cartel { font-size: 52px; }
+  .monto { font-size: 38px; }
+  .tarjeta, .tarjeta-tinta, .hero, .fiesta { padding: var(--esp-4); }
+  .qr { width: min(232px, 100%); height: auto; aspect-ratio: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
