@@ -1,13 +1,13 @@
 {
   "id": "F-14",
-  "sha": "f24ec02ce286bcb390c0aed53751b95828810530",
-  "branch": "agent/F-14-c2-full-app",
-  "createdAt": "2026-12-03T15:55:12.853Z",
+  "sha": "2f37075461ffcf5f4935e0dea84b59a575b2ac23",
+  "branch": "HEAD",
+  "createdAt": "2026-12-03T15:56:49.295Z",
   "commands": [
     {
       "cmd": "pnpm check:fast",
       "exitCode": 0,
-      "outputSha256": "7f66f40ddec15be77a01dc411d18183b61619cb880063c3569447952eb8f0860",
+      "outputSha256": "9dcad79c30b9000f534db2f4948fa754c6eff2af2ac8e81aa7103acf1ae6f681",
       "log": ".agents/runs/F-14/cmd-0.log"
     },
     {
