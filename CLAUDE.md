@@ -2,7 +2,8 @@
 
 P2P escrow demo over CoDi (pey) for the pey hackathon. Product: Python 3.13 Lambdas + API Gateway
 HTTP API + one DynamoDB table + S3/CloudFront, all deployed by AWS CDK (Python) in `infra/stack.py`.
-The harness (`tools/`, `.agents/`) stays TypeScript on Node 22. Read `docs/hackathon/ARCHITECTURE.md`.
+The harness (`tools/`, `.agents/`) stays TypeScript on Node 22. Read `docs/hackathon/ARCHITECTURE.md`;
+event rules that shape the work: `docs/hackathon/RULES.md`. Several versions of one task: skill `bakeoff`.
 
 @.claude/pstack-models.md
 
@@ -28,6 +29,8 @@ The harness (`tools/`, `.agents/`) stays TypeScript on Node 22. Read `docs/hacka
 - `backend/trato/handlers/` — one module per Lambda: api, pey_webhook, outbox, timers.
 - `backend/tests/` — pytest; `backend/tests/conftest.py` gives the moto + FakePey slice harness.
 - `connectors/` — bounty plugins (WooCommerce, Shopify). Separate from the escrow core.
+- `web/` — the mobile-first PWA (no build step). Look and voice: `design/README.md` (the manual).
+- `design/` — the design system, read-only: manual, `tokens.json`, component READMEs and previews.
 
 ## How work runs
 
@@ -52,6 +55,7 @@ Prefer adding an enforcer over adding prose.
 | Every Lambda is Python; API Gateway + DynamoDB only (pey bounty) | `tools/bounty_audit.py` |
 | Every API route proxies to a Python Lambda; no secret value in the template | `infra/tests/test_stack.py` |
 | No test opens a network connection (AWS, pey) | `tools/no_network.py` (pytest plugin) |
+| `web/` uses only design tokens: no raw colors, gradients, other fonts or blurred shadows | `tools/design_system.py` |
 | Context files stay short and reference only real commands and paths | `tools/check-context-budget.ts` |
 | Workers never edit the judge or `.env*` | `tools/hooks/guard-judge.ts` |
 | A worker cannot stop without an OK receipt for its committed work | `tools/hooks/check-receipt.ts` |
@@ -64,5 +68,6 @@ Prefer adding an enforcer over adding prose.
 ## Always stop for a human
 
 Deploys (`cdk deploy`), anything with the real pey API key or real money, the pey account and
-CLABE, force-push, messages to real users, deleting data or the table. No test calls AWS or pey:
+CLABE, force-push, messages to real users, deleting data or the table, other people's real data in
+demos, videos or the repo. No test calls AWS or pey:
 use `backend/trato/adapters/fakes.py` and moto. Everything else that is reversible: do it, then report.

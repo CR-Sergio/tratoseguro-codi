@@ -42,6 +42,11 @@ def steps(py: str) -> tuple[list[Step], list[Step]]:
             "Fix the types above. reportMatchNotExhaustive means a new variant needs its own `case`. " + NODE_FIX,
         ),
         Step("domain purity", [py, "tools/domain_purity.py"], "Each line above names its fix."),
+        Step(
+            "design system",
+            [py, "tools/design_system.py"],
+            "Each line above names its fix; the manual is design/README.md.",
+        ),
         Step("pytest", [py, "-m", "pytest"], "Fix the code, not the test. Rerun one file: .venv/bin/pytest <path>."),
         Step(
             "cdk synth",

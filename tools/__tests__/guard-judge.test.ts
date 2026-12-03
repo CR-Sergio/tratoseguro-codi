@@ -10,6 +10,7 @@ describe("guard-judge", () => {
       ".github/workflows/ci.yml", ".claude/settings.json", "tools/check-context-budget.ts", "CLAUDE.md",
       ".agents/runs/B-1.json", ".agents/tasks/B-1.md", "package.json", "eslint.config.js", "vitest.config.ts", "tsconfig.json",
       "pyproject.toml", "requirements-dev.txt", "cdk.json", "tools/domain_purity.py",
+      "design/tokens.json", "design/README.md", "web/tokens.css",
     ]) {
       expect(guard({ ...worker, filePath }).allow).toBe(false);
     }
