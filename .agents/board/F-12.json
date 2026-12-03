@@ -2,6 +2,8 @@
   "id": "F-12",
   "kind": "feature",
   "title": "App instalable y recorrido presencial (bakeoff)",
-  "state": "IN_PROGRESS",
-  "updatedAt": "2026-12-03T03:34:34.729Z"
+  "state": "PR_READY",
+  "updatedAt": "2026-12-03T04:55:14.823Z",
+  "pr": "https://github.com/CR-Sergio/tratoseguro-codi/pull/20",
+  "verdict": "PASS"
 }
