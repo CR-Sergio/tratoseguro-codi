@@ -1,6 +1,9 @@
 // TratoSeguro web app. One screen per (deal state, your role), picked from the SCREENS table, so a new
 // state is one new row, not another branch scattered across the file. No build step: plain ES modules.
-import { api, sessions, getConfig, ApiError, parseAmount, formatMxn } from "./api.js";
+import {
+  api, sessions, account, getConfig, ApiError, parseAmount, formatMxn,
+  passkeysSupported, createPasskey, usePasskey, claimLocalDeals,
+} from "./api.js";
 
 const app = document.getElementById("app");
 const POLL_MS = 3000;
@@ -192,6 +195,7 @@ function contract({ view, role, dealId, token }) {
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "tarjeta pila" }, head(view, role)),
     shareCard,
+    account.session() ? null : saveCard("Guardar en mi cuenta", "Tu huella guarda este trato y los que vengan, en cualquier teléfono."),
     h("div", { class: "tarjeta pila" },
       h("span", { class: "etiqueta suave" }, "Contrato de confianza"),
       h("ul", { class: "clausulas" },
@@ -423,40 +427,282 @@ function renderError(e) {
 }
 
 // ---------- pages without a live deal ----------
-async function home() {
-  const mine = sessions.all();
-  const list = h("ul", { class: "lista-tratos", "aria-live": "polite" });
-  const rows = mine.slice(0, 12).map((s) => {
-    const row = h("a", { class: "trato-fila", href: `#/trato/${s.dealId}` },
-      face("PROPOSED"),
-      h("div", { class: "crece" }, h("div", { class: "titulo" }, s.title ?? "Trato"),
-        h("div", { class: "mono suave" }, s.role === "BUYER" ? "TÚ COMPRAS" : "TÚ VENDES")),
-      h("div", { style: "text-align:right" }, h("div", { style: "font-weight:800;font-size:18px" }, s.amount ? formatMxn(s.amount) : "")));
-    list.append(h("li", {}, row));
-    api.get(s.dealId, s.token).then((v) => {
-      row.querySelector("img").replaceWith(face(v.status));
-      row.lastChild.append(badge(v.status));
-    }).catch(() => {});
-    return row;
-  });
+// What each deal asks of you, by "state:role". Anything not listed needs nothing from you right now.
+const TURN = {
+  "AwaitingFunds:BUYER": "Te toca pagar",
+  "FundedInPerson:SELLER": "Te toca entregar",
+  "FundedInPerson:BUYER": "Te toca revisar y mostrar tu QR",
+};
+const turnOf = (d) => TURN[`${d.state}:${d.role}`] ?? null;
+const CLOSED = ["Closed", "Expired"];
+const isClosed = (d) => CLOSED.includes(d.state);
+
+// Where the money is, in plain words, by status and role.
+const WHERE = {
+  CREATED: () => "Todavía no hay dinero. Falta que los dos firmen.",
+  PROPOSED: () => "Todavía no hay dinero. Falta que los dos firmen.",
+  SIGNED: (d) => (d.role === "BUYER" ? "Aún no pagas. Tu dinero sigue contigo." : "Quien compra aún no paga. No hay dinero guardado."),
+  FUNDED: (d) => `${formatMxn(d.amount)} guardados. Se liberan cuando quien compra revise y muestre su QR.`,
+  RELEASING: (d) => (d.role === "SELLER" ? `Te estamos mandando ${formatMxn(d.amount)}.` : `Quien vende está recibiendo ${formatMxn(d.amount)}.`),
+  RELEASED: (d) => (d.role === "SELLER" ? `Recibiste ${formatMxn(d.amount)}.` : `Quien vende recibió ${formatMxn(d.amount)}.`),
+  REFUNDING: (d) => (d.role === "BUYER" ? `Te estamos regresando ${formatMxn(d.amount)}.` : "El trato se canceló. El dinero regresa a quien compra."),
+  REFUNDED: (d) => (d.role === "BUYER" ? `Te regresamos ${formatMxn(d.amount)}.` : "El trato se canceló. El dinero regresó a quien compra."),
+  EXPIRED: () => "Venció sin pago. Nadie perdió dinero.",
+};
+const where = (d) => (WHERE[d.status] ?? WHERE.PROPOSED)(d);
+const MOVE = { FUNDING: "Pagado y guardado", PAYOUT: "Entregado", LATE_FUNDS: "Pago tardío, se devuelve" };
+const toCents = (decimal) => Math.round(Number(decimal) * 100);
+const protectedNow = (deals) => formatMxn((deals.filter((d) => d.status === "FUNDED").reduce((n, d) => n + toCents(d.amount), 0) / 100).toFixed(2));
+
+// One list for every page: the account's deals from the server, plus any this browser still holds a token for.
+async function loadDeals() {
+  const known = new Map();
+  if (account.session()) {
+    try {
+      for (const d of (await api.myDeals()).deals) known.set(d.dealId, d);
+    } catch {
+      /* offline or session expired: fall back to the tokens below */
+    }
+  }
+  const local = sessions.all().filter((s) => s.token && !known.has(s.dealId));
+  const views = await Promise.all(local.map((s) =>
+    api.get(s.dealId, s.token).then((v) => ({
+      dealId: s.dealId, role: s.role ?? v.you, title: v.title, amount: v.amount, state: v.state, status: v.status, linkedAt: s.at, movements: [],
+    })).catch(() => null)));
+  return [...known.values(), ...views.filter(Boolean)].sort((a, b) => b.linkedAt - a.linkedAt);
+}
+
+const dealRow = (d, note) =>
+  h("a", { class: "trato-fila", href: `#/trato/${d.dealId}` },
+    face(d.status),
+    h("div", { class: "crece" },
+      h("div", { class: "titulo" }, d.title),
+      h("div", { class: "fila", style: "gap:6px;margin-top:2px" }, roleChip(d.role), badge(d.status)),
+      note ? h("div", { class: "chico suave", style: "margin-top:4px" }, note) : null),
+    h("div", { class: "monto-fila" }, formatMxn(d.amount)));
+
+const loading = (text) => h("p", { class: "cargando", role: "status" }, h("span", { class: "ojos", "aria-hidden": "true" }, h("i"), h("i")), text);
+
+const greeting = () => {
+  const name = account.who()?.displayName;
+  return name ? `Hola, ${name}` : "Tu dinero, bien cuidado";
+};
+
+async function inicio() {
+  app.replaceChildren(loading("Buscando tus tratos"));
+  const deals = await loadDeals();
+  const mine = deals.filter((d) => turnOf(d));
+  const rest = deals.filter((d) => !turnOf(d) && !isClosed(d));
   const installButton = h("button", { class: "btn btn-ancho", "data-instalar": "", onClick: install }, "Instalar app");
   installButton.hidden = !installPrompt;
+  const held = protectedNow(deals);
+  app.replaceChildren(h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("div", { class: "hero" },
+      h("h1", {}, greeting()),
+      deals.some((d) => d.status === "FUNDED")
+        ? h("p", { class: "chico" }, "Dinero guardado ahora mismo: ", h("b", {}, held))
+        : h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos.")),
+    mine.length
+      ? h("div", { class: "pila" }, h("h2", {}, "Te toca a ti"), h("ul", { class: "lista-tratos" }, mine.map((d) => h("li", {}, dealRow(d, turnOf(d))))))
+      : null,
+    rest.length
+      ? h("div", { class: "pila" }, h("h2", {}, "En curso"), h("ul", { class: "lista-tratos" }, rest.map((d) => h("li", {}, dealRow(d, where(d))))))
+      : null,
+    !mine.length && !rest.length
+      ? h("div", { class: "pila" },
+          h("h2", {}, deals.length ? "Nada te espera" : "Así funciona"),
+          deals.length
+            ? h("p", { class: "suave" }, "Tus tratos cerrados están en Historial.")
+            : h("ol", { class: "pasos" },
+                h("li", {}, "Quien vende crea el trato y le manda la invitación a quien compra."),
+                h("li", {}, "Los dos firman y quien compra paga con CoDi. El dinero queda guardado."),
+                h("li", {}, "Se ven, quien compra revisa el artículo y muestra su QR."),
+                h("li", {}, "Quien vende lo escanea y recibe su dinero.")),
+          h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear trato"))
+      : null,
+    account.session() ? null : saveCard("Guarda tus tratos en tu cuenta", "Con tu huella los ves en cualquier teléfono."),
+    installButton));
+}
+
+async function historial() {
+  app.replaceChildren(loading("Buscando tus tratos"));
+  const deals = await loadDeals();
+  const ui = { filter: "active", q: "" };
+  const list = h("ul", { class: "lista-tratos", "aria-live": "polite" });
+  const search = h("input", { type: "search", id: "buscar", placeholder: "Buscar por nombre del trato", autocomplete: "off" });
+  const tabs = ["active", "closed"].map((f) =>
+    h("button", { class: "filtro", role: "tab", "data-f": f, onClick: () => { ui.filter = f; draw(); } }, f === "active" ? "Activos" : "Cerrados"));
+  function draw() {
+    const q = ui.q.trim().toLowerCase();
+    const shown = deals.filter((d) => (ui.filter === "closed") === isClosed(d) && d.title.toLowerCase().includes(q));
+    tabs.forEach((t) => t.setAttribute("aria-selected", String(t.dataset.f === ui.filter)));
+    list.replaceChildren(...(shown.length
+      ? shown.map((d) => h("li", {}, historyCard(d)))
+      : [h("li", { class: "suave" }, deals.length ? "No hay tratos con ese filtro." : "Aún no tienes tratos. Cuando crees uno, aquí verás dónde está tu dinero.")]));
+  }
+  search.addEventListener("input", () => { ui.q = search.value; draw(); });
+  draw();
+  app.replaceChildren(h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Historial"),
+    h("div", { class: "campo" }, h("label", { for: "buscar" }, "Buscar"), search),
+    h("div", { class: "filtros", role: "tablist" }, tabs),
+    list,
+    account.session() ? null : saveCard("Ve tu historial en cualquier teléfono", "Sin cuenta, solo lo ves en este navegador.")));
+}
+
+const historyCard = (d) =>
+  h("div", { class: "tarjeta pila", style: "gap:var(--esp-3);padding:var(--esp-4)" },
+    dealRow(d, null),
+    h("p", { class: "aviso aviso-custodia chico" }, where(d)),
+    d.movements.length
+      ? h("ul", { class: "movimientos" }, d.movements.map((m) =>
+          h("li", {}, h("span", {}, d.status === "REFUNDED" && m.reason === "PAYOUT" ? "Devuelto a quien compra" : (MOVE[m.reason] ?? m.reason)),
+            h("b", { class: "mono" }, formatMxn(m.amount)))))
+      : null);
+
+// ---------- account: passkeys ----------
+const NAME_RULE = "Escribe cómo te llamas (hasta 40 letras).";
+async function enter({ session, account: who }) {
+  account.save(session, who);
+  await claimLocalDeals();
+}
+function passkeyError(e) {
+  if (e instanceof ApiError) return explain(e);
+  if (e?.name === "NotAllowedError" || e?.name === "AbortError") return "No se completó. Inténtalo de nuevo cuando quieras.";
+  if (e?.name === "InvalidStateError") return "Este teléfono ya está en tu cuenta.";
+  return "No pudimos usar tu huella. Inténtalo de nuevo.";
+}
+async function signUp(name) {
+  const o = await api.registerOptions(name);
+  await enter(await api.registerVerify(o.challengeId, await createPasskey(o.publicKey)));
+}
+async function signIn() {
+  const o = await api.loginOptions();
+  await enter(await api.loginVerify(o.challengeId, await usePasskey(o.publicKey)));
+}
+const noPasskeys = () =>
+  h("p", { class: "aviso aviso-alerta", role: "status" }, h("b", {}, "Este navegador no permite huella. "),
+    "Puedes usar TratoSeguro sin cuenta: tus tratos se quedan en este teléfono.");
+
+// A name field plus the one button that creates the account; used by Bienvenida and by the "save" offers.
+function signUpForm(label, onDone) {
+  const name = h("input", { id: "nombre", maxlength: "40", autocomplete: "given-name", placeholder: "Tu nombre" });
+  const err = h("p", { class: "error", role: "alert" });
+  const go = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, label);
+  const form = h("form", { class: "pila", novalidate: true },
+    h("div", { class: "campo" }, h("label", { for: "nombre" }, "¿Cómo te llamas?"), name), err, go);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    const n = name.value.trim();
+    if (!n || n.length > 40) return (err.textContent = NAME_RULE), name.focus();
+    go.disabled = true;
+    try {
+      await signUp(n);
+      onDone();
+    } catch (ex) {
+      err.textContent = passkeyError(ex);
+      go.disabled = false;
+    }
+  });
+  return form;
+}
+
+function saveCard(title, text) {
+  if (!passkeysSupported()) return null;
+  return h("div", { class: "tarjeta pila" }, h("h2", {}, title), h("p", { class: "chico suave" }, text),
+    signUpForm("Guardar en mi cuenta", () => { toast("Listo, tus tratos están en tu cuenta."); route(); }));
+}
+
+function bienvenida() {
+  const supported = passkeysSupported();
+  const err = h("p", { class: "error", role: "alert" });
+  const login = h("button", { class: "btn btn-ancho" }, "Ya tengo cuenta");
+  login.addEventListener("click", async () => {
+    err.textContent = "";
+    login.disabled = true;
+    try {
+      await signIn();
+      location.hash = "#/";
+      route();
+    } catch (ex) {
+      err.textContent = passkeyError(ex);
+      login.disabled = false;
+    }
+  });
   app.replaceChildren(h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "hero" },
       h("h1", {}, "Tu dinero, bien cuidado"),
-      h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos."),
-      h("a", { class: "btn", href: "#/nuevo", style: "align-self:flex-start;background:var(--papel);border-color:var(--papel);color:var(--tinta)" }, "Crear trato")),
-    installButton,
-    rows.length
-      ? h("div", { class: "pila" }, h("h2", {}, "Tus tratos"), list)
-      : h("div", { class: "pila" },
-          h("h2", {}, "Así funciona"),
-          h("ol", { class: "pasos" },
-            h("li", {}, "Quien vende crea el trato y le manda la invitación a quien compra."),
-            h("li", {}, "Los dos firman y quien compra paga con CoDi. El dinero queda guardado."),
-            h("li", {}, "Se ven, quien compra revisa el artículo y muestra su QR."),
-            h("li", {}, "Quien vende lo escanea y recibe su dinero.")))));
+      h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos.")),
+    supported
+      ? h("div", { class: "pila" },
+          signUpForm("Crear cuenta con tu huella", () => { location.hash = "#/"; route(); }),
+          h("p", { class: "ayuda" }, "Sin contraseñas ni mensajes: tu huella o tu rostro abre tu cuenta."),
+          login, err)
+      : noPasskeys(),
+    h("button", { class: "enlace", onClick: () => { account.skip(); location.hash = "#/"; route(); } }, "Seguir sin cuenta")));
 }
+
+async function cuenta() {
+  if (!account.session()) {
+    app.replaceChildren(h("section", { class: "pila", style: "gap:var(--esp-6)" },
+      h("h1", {}, "Cuenta"),
+      passkeysSupported() ? saveCard("Crea tu cuenta", "Ve tus tratos en cualquier teléfono con tu huella.") : noPasskeys(),
+      custodyNotice()));
+    return;
+  }
+  app.replaceChildren(loading("Abriendo tu cuenta"));
+  let me;
+  try {
+    me = await api.me();
+  } catch {
+    if (!account.session()) return bienvenida();
+    return renderError(new ApiError(0, "NETWORK", "Sin conexión. Revisa tu señal e inténtalo de nuevo."));
+  }
+  account.save(account.session(), me.account);
+  const err = h("p", { class: "error", role: "alert" });
+  const add = h("button", { class: "btn btn-ancho" }, "Agregar este teléfono");
+  add.addEventListener("click", async () => {
+    err.textContent = "";
+    add.disabled = true;
+    try {
+      const o = await api.deviceOptions();
+      account.save(account.session(), (await api.deviceVerify(o.challengeId, await createPasskey(o.publicKey))).account);
+      toast("Listo, este teléfono ya abre tu cuenta.");
+      route();
+    } catch (ex) {
+      err.textContent = passkeyError(ex);
+      add.disabled = false;
+    }
+  });
+  const logout = h("button", { class: "btn btn-ancho" }, "Cerrar sesión");
+  logout.addEventListener("click", async () => {
+    logout.disabled = true;
+    await api.logout().catch(() => {});
+    account.clear();
+    location.hash = "#/bienvenida";
+    route();
+  });
+  const n = me.account.credentials.length;
+  app.replaceChildren(h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Cuenta"),
+    h("div", { class: "tarjeta pila" },
+      h("span", { class: "etiqueta suave" }, "Nombre"), h("h2", {}, me.account.displayName),
+      h("p", { class: "chico suave" }, `${me.stats.closed} ${me.stats.closed === 1 ? "trato cerrado" : "tratos cerrados"} sin disputa.`),
+      h("p", { class: "chico suave" }, `Guardado ahora mismo: ${formatMxn(me.stats.protectedAmount)}`)),
+    h("div", { class: "tarjeta pila" },
+      h("h2", {}, "Tus huellas"),
+      h("p", { class: "chico suave" }, n === 1 ? "Una huella abre tu cuenta." : `${n} huellas abren tu cuenta.`),
+      add, err),
+    custodyNotice(),
+    h("div", { class: "pila" }, h("h2", {}, "Ayuda"),
+      h("p", { class: "chico" }, "¿Algo no cuadra con un trato? No pagues nada fuera de la app y revisa su estado en Historial.")),
+    logout));
+}
+
+const custodyNotice = () =>
+  h("p", { class: "aviso aviso-alerta chico" }, h("b", {}, "Prototipo con dinero simulado. "),
+    "Aquí el dinero guardado es una simulación (modelo C): no se mueve dinero real.");
 
 function create() {
   const title = h("input", { id: "titulo", maxlength: "80", placeholder: "Bici de montaña rodada 29", autocomplete: "off", required: true });
@@ -484,7 +730,7 @@ function create() {
     go.disabled = true;
     try {
       const r = await api.create(t, a);
-      sessions.save(r.dealId, { role: "SELLER", token: r.sellerToken, invite: r.invite, title: r.title, amount: r.amount });
+      sessions.save(r.dealId, { role: "SELLER", token: r.sellerToken, invite: r.invite, title: r.title, amount: r.amount, claimed: r.linked === true });
       location.hash = `#/trato/${r.dealId}`;
     } catch (ex) {
       err.textContent = ex instanceof ApiError ? explain(ex) : "No pudimos crear el trato. Inténtalo de nuevo.";
@@ -500,7 +746,7 @@ async function join(dealId, invite) {
   if (existing?.role === "BUYER") return (location.hash = `#/trato/${dealId}`);
   try {
     const r = await api.join(dealId, invite);
-    sessions.save(dealId, { role: "BUYER", token: r.buyerToken, title: r.title, amount: r.amount });
+    sessions.save(dealId, { role: "BUYER", token: r.buyerToken, title: r.title, amount: r.amount, claimed: r.linked === true });
     location.replace(`#/trato/${dealId}`); // the invite is spent; keep only the buyer's token
   } catch (e) {
     if (e.code !== "INVITE_USED") return renderError(e);
@@ -523,20 +769,42 @@ async function openDeal(dealId) {
 }
 
 // ---------- router ----------
+// Pages without a live deal: path -> { screen, tabs } (tabs: show the bottom bar). The deal flow has no bar.
+const PAGES = {
+  "/": { screen: inicio, tabs: true },
+  "/historial": { screen: historial, tabs: true },
+  "/cuenta": { screen: cuenta, tabs: true },
+  "/bienvenida": { screen: bienvenida, tabs: false },
+  "/nuevo": { screen: create, tabs: false },
+};
+// First visit with no account and no deals goes to Bienvenida; everyone else to Inicio.
+const firstVisit = () => !account.session() && !account.skipped() && sessions.all().length === 0;
+
+function showTabs(path) {
+  const tabs = document.getElementById("tabs");
+  tabs.hidden = !PAGES[path]?.tabs;
+  for (const a of tabs.querySelectorAll("a")) {
+    if (a.getAttribute("href") === `#${path}`) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+}
+
 async function route() {
   stopLive();
   document.getElementById("toast").hidden = true;
   const hash = location.hash.slice(1);
   const params = new URLSearchParams(hash);
-  if (params.get("deal") && params.get("invite")) return join(params.get("deal"), params.get("invite"));
+  if (params.get("deal") && params.get("invite")) return showTabs(""), join(params.get("deal"), params.get("invite"));
   if (params.get("deal") && params.get("t")) {
     sessions.save(params.get("deal"), { token: params.get("t") }); // links from the first prototype
     return location.replace(`#/trato/${params.get("deal")}`);
   }
   const m = hash.match(/^\/trato\/([0-9a-f]{32})$/);
-  if (m) return openDeal(m[1]);
-  if (hash === "/nuevo") return create();
-  return home();
+  if (m) return showTabs(""), openDeal(m[1]);
+  let path = PAGES[hash] ? hash : "/";
+  if (path === "/" && firstVisit()) path = "/bienvenida";
+  showTabs(path);
+  return PAGES[path].screen();
 }
 window.addEventListener("hashchange", () => { route(); app.focus(); });
 route();

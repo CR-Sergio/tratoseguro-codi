@@ -136,3 +136,23 @@ button, a, summary, label { touch-action: manipulation; -webkit-tap-highlight-co
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---- the app around the deal: tab bar, history, filters ---- */
+.tabs { position: sticky; bottom: 0; z-index: 5; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end;
+  background: var(--papel-elevado); border-top: 1px solid var(--linea); padding: var(--esp-2) var(--esp-2) calc(var(--esp-2) + env(safe-area-inset-bottom)); }
+.tabs a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 48px;
+  font-size: 12px; line-height: 16px; font-weight: 600; text-decoration: none; color: var(--tinta-suave); border-radius: var(--radio-medio); }
+.tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tabs a[aria-current="page"] { color: var(--tinta); background: var(--papel-hundido); }
+.tabs .tab-crear { color: var(--sobre-tinta); background: var(--tinta); margin-top: calc(var(--esp-4) * -1); border-radius: var(--radio-pildora); box-shadow: var(--sombra-registro); }
+.tabs .tab-crear[aria-current="page"] { color: var(--sobre-tinta); background: var(--tinta); }
+.monto-fila { font-weight: 800; font-size: 18px; text-align: right; white-space: nowrap; }
+.trato-fila .fila { flex-wrap: wrap; }
+.filtros { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--esp-1); padding: var(--esp-1); border-radius: var(--radio-pildora); background: var(--papel-hundido); }
+.filtro { font: 600 14px/20px var(--display); min-height: 44px; border: 0; border-radius: var(--radio-pildora); background: transparent; color: var(--tinta-suave); cursor: pointer; }
+.filtro[aria-selected="true"] { background: var(--tinta); color: var(--sobre-tinta); }
+.movimientos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--esp-2); font-size: 14px; line-height: 20px; }
+.movimientos li { display: flex; justify-content: space-between; gap: var(--esp-3); border-top: 1px solid var(--linea); padding-top: var(--esp-2); }
+.campo input[type="search"] { font: 400 16px/24px var(--display); }
+@media (min-width: 461px) { .tabs { max-width: 460px; width: 100%; margin: 0 auto; } }
+.tarjeta .trato-fila { border: 0; padding: 0; background: none; }

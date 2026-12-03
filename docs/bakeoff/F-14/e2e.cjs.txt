@@ -1,0 +1,47 @@
+// Drives `pnpm dev` (http://localhost:8787) in Chromium at 390x844 with a CDP virtual authenticator:
+// sign up, create a deal, sign out, sign in again, see it in Historial. Writes one screenshot per screen here.
+const { chromium } = require("playwright");
+const OUT = __dirname + "/";
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, serviceWorkers: "block" });
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+  page.on("console", (m) => m.type() === "error" && console.log("CONSOLE", m.text()));
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const shot = (n) => page.screenshot({ path: OUT + n + ".png" });
+  await page.goto("http://localhost:8787/");
+  await page.waitForSelector("text=Crear cuenta con tu huella");
+  await shot("01-bienvenida");
+  await page.fill("#nombre", "Ana");
+  await page.click('button:has-text("Crear cuenta con tu huella")');
+  await page.waitForSelector("text=Hola, Ana");
+  await shot("02-inicio-vacio");
+  await page.click(".tab-crear");
+  await page.fill("#titulo", "Guitarra Yamaha");
+  await page.fill("#monto", "1500");
+  await shot("03-nuevo");
+  await page.click("button[type=submit]");
+  await page.waitForSelector("text=Invita a quien compra");
+  await shot("04-trato");
+  await page.click(".logo"); // the deal flow has no tab bar; the logo goes home
+  await page.waitForSelector(".trato-fila");
+  await shot("05-inicio-con-trato");
+  await page.click('.tabs a[href="#/cuenta"]');
+  await page.waitForSelector("text=Tus huellas");
+  await shot("06-cuenta");
+  await page.click("text=Cerrar sesión");
+  await page.waitForSelector("text=Ya tengo cuenta");
+  await page.evaluate(() => localStorage.removeItem("tratoseguro:v1")); // Historial must now come from the account
+  await page.click("text=Ya tengo cuenta");
+  await page.waitForSelector("text=Hola, Ana");
+  await page.click('.tabs a[href="#/historial"]');
+  await page.waitForSelector("text=Guitarra Yamaha");
+  await shot("07-historial");
+  console.log("OK history shows the deal after signing in again");
+  await b.close();
+})().catch((e) => { console.log("FAIL", e.message); process.exit(1); });
