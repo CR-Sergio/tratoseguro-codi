@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from typing import Any
 
@@ -38,6 +39,8 @@ from trato.domain.transition import pass_hash
 from trato.handlers import accounts_routes, wiring
 from trato.handlers.accounts_routes import header, resp, session_account
 from trato.service import Applied, NotFound, apply
+
+logger = logging.getLogger(__name__)
 
 DISCLAIMER = (
     "Prototipo académico. No capta ni custodia recursos del público; las pruebas usan montos simbólicos "
@@ -156,7 +159,10 @@ def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str]) -> dict[str
         return _resp(409, {"error": "INVITE_USED", "detail": detail})
     linked = False
     if account_id is not None and account_id not in deps.store.load_accounts(deal.id):
-        linked = _link(account_id, deal, "BUYER")  # a seller joining their own deal keeps just the token
+        try:  # the invite is spent: whatever goes wrong linking, the buyer must still get the token
+            linked = _link(account_id, deal, "BUYER")  # a seller joining their own deal keeps just the token
+        except Exception:
+            logger.exception("linking the buyer to the deal failed")
     return _resp(201, {"buyerToken": buyer, "linked": linked, **view(deal, "BUYER")})
 
 
@@ -199,9 +205,12 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
     deps = wiring.get()
     method, path = event["requestContext"]["http"]["method"], event["rawPath"]
     try:
-        body: dict[str, Any] = json.loads(event.get("body") or "{}")
-    except json.JSONDecodeError:
+        parsed = json.loads(event.get("body") or "{}")
+    except (json.JSONDecodeError, RecursionError):
         return _resp(400, {"error": "body is not JSON"})
+    if not isinstance(parsed, dict):
+        return _resp(400, {"error": "body must be a JSON object"})
+    body: dict[str, Any] = parsed
     headers: dict[str, str] = event.get("headers") or {}
     if method == "POST" and path == "/me/deals/claim":
         return _claim(body, headers)

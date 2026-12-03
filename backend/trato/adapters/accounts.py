@@ -207,7 +207,20 @@ class AccountStore:
 
     # ---- deals of an account ----
     def link(self, account_id: str, deal_id: str, role: Party, title: str, amount: str, now_ms: int) -> None:
-        """Tie a deal's party to an account, once. AccountConflict if the party or the account is already linked."""
+        """Tie a deal's party to an account, once. AccountConflict if the party or the account is already linked.
+        Deals written before accounts existed have no `accounts`/`linked` maps; they are created first."""
+        try:
+            self.db.update_item(
+                TableName=self.table,
+                Key=_item({"pk": f"DEAL#{deal_id}", "sk": "META"}),
+                UpdateExpression="SET accounts = if_not_exists(accounts, :e), linked = if_not_exists(linked, :e)",
+                ConditionExpression="attribute_exists(pk)",
+                ExpressionAttributeValues=_item({":e": {}}),
+            )
+        except ClientError as e:
+            if _code(e) != "ConditionalCheckFailedException":
+                raise
+            raise AccountConflict("deal does not exist") from e
         ops = [
             {
                 "Update": {
