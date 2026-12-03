@@ -1,10 +1,13 @@
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
-import tsRules from "./tools/eslint-plugin-ts-rules/index.ts";
-import { DOMAIN_GLOB, domainPurityRules } from "./tools/eslint-domain-purity.ts";
 
+// Browser globals the web app may read; anything else is a typo that no-undef catches.
+const BROWSER = ["window", "document", "location", "navigator", "localStorage", "fetch", "setTimeout",
+  "clearTimeout", "setInterval", "clearInterval", "URLSearchParams"];
+
+// TypeScript here is only the harness (tools/, .agents/schema/). Product code is Python: ruff + pyright.
 export default tseslint.config(
-  { ignores: ["node_modules/", "coverage/", "dist/", "eslint.config.js"] },
+  { ignores: ["node_modules/", "coverage/", "dist/", "cdk.out/", ".venv/", "eslint.config.js", "web/vendor/"] },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   {
@@ -13,17 +16,9 @@ export default tseslint.config(
     },
   },
   {
-    files: ["server/**/*.ts", "bank-connector/**/*.ts", "packages/http-contract/**/*.ts"],
-    plugins: { "ts-rules": tsRules },
-    rules: {
-      "ts-rules/no-number-money": "error",
-      // Rule 19: a new variant must break every switch that forgot it; `default` does not count.
-      "@typescript-eslint/switch-exhaustiveness-check": ["error", { considerDefaultExhaustiveForUnions: false, requireDefaultForNonUnion: false }],
-    },
-  },
-  { files: [DOMAIN_GLOB], rules: domainPurityRules },
-  {
-    files: ["server/src/kernel/money.ts"],
-    rules: { "ts-rules/no-number-money": "off" },
+    // web/ is plain browser JavaScript with no build step, so it is linted without the TypeScript program.
+    files: ["web/**/*.js"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: { sourceType: "module", globals: Object.fromEntries(BROWSER.map((g) => [g, "readonly"])) },
   },
 );

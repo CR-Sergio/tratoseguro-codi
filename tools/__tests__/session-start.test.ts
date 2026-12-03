@@ -6,7 +6,7 @@ import { cpSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { findPstack, sessionContext, type SessionHealth } from "../hooks/session-start.ts";
 
-const healthy: SessionHealth = { depsOk: true, depsInstalledNow: false, pstack: true, dbOk: true, taskId: undefined };
+const healthy: SessionHealth = { depsOk: true, depsInstalledNow: false, pstack: true, pyProblems: [], taskId: undefined };
 
 describe("session-start", () => {
   it("finds pstack wherever the plugin cache puts it", () => {
@@ -38,13 +38,17 @@ describe("session-start", () => {
     expect(sessionContext({ ...healthy, depsInstalledNow: true })[0]).toContain("fix the setup script");
   });
 
+  it("tells the agent how to repair a missing venv", () => {
+    expect(sessionContext({ ...healthy, pyProblems: [".venv is missing. Run `sh .claude/cloud/py.sh`."] })[0]).toContain("py.sh");
+  });
+
   it("runs with no node_modules at all, which is when it matters most", () => {
     const dir = mkdtempSync(join(tmpdir(), "no-deps-"));
-    for (const p of ["tools/hooks/session-start.ts", "tools/task-context.ts", "server/src/sim/database-url.ts", ".agents/schema/task-brief.ts"]) {
+    for (const p of ["tools/hooks/session-start.ts", "tools/task-context.ts", "tools/env-check.ts", ".agents/schema/task-brief.ts"]) {
       cpSync(p, join(dir, p));
     }
     execFileSync("git", ["init", "-q", dir]);
-    const r = spawnSync("node", ["-e", "import('./tools/hooks/session-start.ts').then((m) => console.log(m.sessionContext({ depsOk: false, depsInstalledNow: false, pstack: true, dbOk: true, taskId: undefined })[0]))"], { cwd: dir, encoding: "utf8" });
+    const r = spawnSync("node", ["-e", "import('./tools/hooks/session-start.ts').then((m) => console.log(m.sessionContext({ depsOk: false, depsInstalledNow: false, pstack: true, pyProblems: [], taskId: undefined })[0]))"], { cwd: dir, encoding: "utf8" });
     expect(r.stderr).toBe("");
     expect(r.stdout).toContain("BLOCKED: setup failed");
   });

@@ -17,7 +17,8 @@ const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 
 const JUDGE_PREFIXES = [
   ".github/", ".claude/", "tools/", ".agents/", "CLAUDE.md", "AGENTS.md", "package.json", "pnpm-lock.yaml",
-  "pnpm-workspace.yaml", "tsconfig.json", "eslint.config.js", "vitest.config.ts", ".gitignore", ".nvmrc",
+  "tsconfig.json", "eslint.config.js", "vitest.config.ts", ".gitignore", ".nvmrc",
+  "pyproject.toml", "requirements-dev.txt", "cdk.json", "design/", "web/tokens.css",
 ];
 
 export function guard(input: GuardInput): GuardVerdict {
@@ -36,7 +37,7 @@ export function guard(input: GuardInput): GuardVerdict {
       reason: `${path} is part of the judge (CI, hooks, lint, agent rules). Workers cannot edit it. Stop and report BLOCKED with the change you need; a human makes it in the red zone.`,
     };
   }
-  if (path.endsWith(".test.ts") && input.existsOnMain) {
+  if ((path.endsWith(".test.ts") || /(^|\/)test_\w+\.py$/.test(path) || path.endsWith("/conftest.py")) && input.existsOnMain) {
     return {
       allow: false,
       reason: `${path} is an existing test on main. Do not change it to make your code pass. Add a new test file next to it, or report BLOCKED if the existing test is wrong.`,

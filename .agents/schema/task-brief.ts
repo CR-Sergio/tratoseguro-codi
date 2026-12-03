@@ -23,7 +23,9 @@ export const TaskMeta = z.discriminatedUnion("kind", [
   Common.extend({ kind: z.literal("feature") }),
   Common.extend({
     kind: z.literal("bug"),
-    bugTest: z.string().regex(/\.test\.ts$/, "bugTest is the path of the new failing test file"),
+    bugTest: z
+      .string()
+      .regex(/(\.test\.ts|(^|\/)test_\w+\.py)$/, "bugTest is the path of the new failing test file: *.test.ts or test_*.py"),
   }),
 ]);
 export type TaskMeta = z.infer<typeof TaskMeta>;

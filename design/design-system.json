@@ -1,0 +1,203 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-03T01:10:00Z"
+  },
+  "title": "TratoSeguro — Manual de diseño",
+  "namespace": "TratoSeguro",
+  "libraries": [],
+  "sections": {},
+  "groups": [
+    "Logos",
+    "Estados",
+    "Patrones",
+    "Texturas"
+  ],
+  "assetGroups": {
+    "Logos": {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "candado-icono.svg",
+        "candado.svg",
+        "candado-noche.svg",
+        "candado-tinta.svg"
+      ],
+      "files": {
+        "candado-icono.svg": {
+          "name": "candado-icono.svg",
+          "blob": "f0448acc258121a1c0318e9465e7d9bf",
+          "size": 570,
+          "type": "image/svg+xml"
+        },
+        "candado.svg": {
+          "name": "candado.svg",
+          "blob": "5a4244aea9b2aec6000afb62977a6dee",
+          "size": 509,
+          "type": "image/svg+xml"
+        },
+        "candado-noche.svg": {
+          "name": "candado-noche.svg",
+          "blob": "ff7d8d5bbe555e5e9a1e03dce93af03c",
+          "size": 574,
+          "type": "image/svg+xml"
+        },
+        "candado-tinta.svg": {
+          "name": "candado-tinta.svg",
+          "blob": "21545d89de6fa88727d354976b45a859",
+          "size": 509,
+          "type": "image/svg+xml"
+        }
+      }
+    },
+    "Estados": {
+      "name": "Estados",
+      "tile": "m",
+      "order": [
+        "1-esperando.svg",
+        "2-custodia.svg",
+        "3-liberado.svg",
+        "4-disputa.svg",
+        "5-reembolsado.svg"
+      ],
+      "files": {
+        "1-esperando.svg": {
+          "name": "1-esperando.svg",
+          "blob": "e968bdb2ad006fc44754f21b847655dd",
+          "size": 568,
+          "type": "image/svg+xml"
+        },
+        "2-custodia.svg": {
+          "name": "2-custodia.svg",
+          "blob": "514a2ada4460da28e506dd73da0f9340",
+          "size": 571,
+          "type": "image/svg+xml"
+        },
+        "3-liberado.svg": {
+          "name": "3-liberado.svg",
+          "blob": "5c8876888a2877cfa1aa6a1974efb0c1",
+          "size": 555,
+          "type": "image/svg+xml"
+        },
+        "4-disputa.svg": {
+          "name": "4-disputa.svg",
+          "blob": "34ccb9c2a20c944450aec9886b734d78",
+          "size": 678,
+          "type": "image/svg+xml"
+        },
+        "5-reembolsado.svg": {
+          "name": "5-reembolsado.svg",
+          "blob": "2c6c97a7b53ea08f74943de07a50bfd2",
+          "size": 589,
+          "type": "image/svg+xml"
+        }
+      }
+    },
+    "Texturas": {
+      "name": "Texturas",
+      "tile": "m",
+      "order": [
+        "grano.svg"
+      ],
+      "files": {
+        "grano.svg": {
+          "name": "grano.svg",
+          "blob": "87e22a2e61a6c91a3872784b7ce0368e",
+          "size": 429,
+          "type": "image/svg+xml"
+        }
+      }
+    },
+    "Patrones": {
+      "name": "Patrones",
+      "tile": "m",
+      "order": [
+        "patron-casilleros.svg",
+        "patron-mosaico-arcos.svg",
+        "patron-confeti.svg",
+        "patron-arcos-anidados.svg",
+        "patron-cadena.svg",
+        "patron-abre-y-cierra.svg",
+        "patron-monograma.svg",
+        "patron-ojitos.svg",
+        "marco-arco.svg",
+        "cerradura.svg"
+      ],
+      "files": {
+        "patron-casilleros.svg": {
+          "name": "patron-casilleros.svg",
+          "blob": "ec91f37232598e4459875dd627238f78",
+          "size": 1262,
+          "type": "image/svg+xml"
+        },
+        "patron-mosaico-arcos.svg": {
+          "name": "patron-mosaico-arcos.svg",
+          "blob": "6b186cf6400e973a705f81c201be4f3c",
+          "size": 557,
+          "type": "image/svg+xml"
+        },
+        "patron-confeti.svg": {
+          "name": "patron-confeti.svg",
+          "blob": "4bba80444e78401319c27798ad208218",
+          "size": 1246,
+          "type": "image/svg+xml"
+        },
+        "patron-arcos-anidados.svg": {
+          "name": "patron-arcos-anidados.svg",
+          "blob": "6afc5bca3362698da0a67f57a19d18b2",
+          "size": 765,
+          "type": "image/svg+xml"
+        },
+        "patron-cadena.svg": {
+          "name": "patron-cadena.svg",
+          "blob": "90f069e5c475aecf839ef0613905bc5c",
+          "size": 512,
+          "type": "image/svg+xml"
+        },
+        "patron-abre-y-cierra.svg": {
+          "name": "patron-abre-y-cierra.svg",
+          "blob": "90e55c8d2c1f78db5c60f2e722dcef0f",
+          "size": 940,
+          "type": "image/svg+xml"
+        },
+        "patron-monograma.svg": {
+          "name": "patron-monograma.svg",
+          "blob": "c560339bad3557dda92f0703a0b7b1d8",
+          "size": 718,
+          "type": "image/svg+xml"
+        },
+        "patron-ojitos.svg": {
+          "name": "patron-ojitos.svg",
+          "blob": "d55dafcb250c904adb45f477468713bc",
+          "size": 532,
+          "type": "image/svg+xml"
+        },
+        "marco-arco.svg": {
+          "name": "marco-arco.svg",
+          "blob": "ec50225f32cb4d4b7838b49f97f6acf0",
+          "size": 556,
+          "type": "image/svg+xml"
+        },
+        "cerradura.svg": {
+          "name": "cerradura.svg",
+          "blob": "72135a793d33b6253f0b63547691a59c",
+          "size": 204,
+          "type": "image/svg+xml"
+        }
+      }
+    }
+  },
+  "blobs": {},
+  "docs": {
+    "readme": "project/README.md",
+    "sections": []
+  },
+  "lastChange": {
+    "by": "MrM",
+    "at": "2026-12-03T01:40:00Z",
+    "via": "Claude chat",
+    "note": "Nuevos patrones: casilleros, mosaico de arcos, confeti y cinco de apoyo"
+  }
+}

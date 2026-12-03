@@ -1,0 +1,71 @@
+"""Composition root. Lambdas build real adapters from env; tests call use() with fakes."""
+
+from __future__ import annotations
+
+import os
+import secrets
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from trato.adapters.store import DealStore
+from trato.domain.model import Policy
+from trato.domain.money import parse_mxn
+from trato.ports import PayoutPort, PeyPort, SchedulerPort
+
+HOUR_MS = 3_600_000
+
+
+def default_policy(hour_ms: int = HOUR_MS) -> Policy:
+    """DEMO_HOUR_MS shrinks hours to minutes for the live demo; the policy is frozen per deal."""
+    return Policy(
+        max_amount=parse_mxn("8000.00"),  # Banxico CoDi guidance; under the MTU default
+        proposal_ttl_ms=48 * hour_ms,
+        funding_ttl_ms=24 * hour_ms,
+        meetup_ttl_ms=72 * hour_ms,
+        qr_expiration_s=max(360, 24 * hour_ms // 1000),
+    )
+
+
+@dataclass
+class Deps:
+    store: DealStore
+    pey: PeyPort
+    payout: PayoutPort
+    scheduler: SchedulerPort
+    webhook_secret: str
+    policy: Policy
+    now_ms: Callable[[], int] = field(default=lambda: int(time.time() * 1000))
+    new_id: Callable[[], str] = field(default=lambda: uuid.uuid4().hex)
+    new_token: Callable[[], str] = field(default=lambda: secrets.token_urlsafe(24))
+
+
+_deps: Deps | None = None
+
+
+def use(deps: Deps | None) -> None:
+    global _deps
+    _deps = deps
+
+
+def get() -> Deps:
+    global _deps
+    if _deps is None:
+        from trato.adapters.aws import EventBridgeScheduler, SimulatedPayout, load_pey_secret
+        from trato.adapters.pey_http import PeyHttp
+
+        pey_secret = load_pey_secret(os.environ["PEY_SECRET_NAME"])  # fails loudly with the fix if missing
+        _deps = Deps(
+            store=DealStore(os.environ["TABLE_NAME"]),
+            pey=PeyHttp(pey_secret.api_key),
+            payout=SimulatedPayout(),
+            scheduler=EventBridgeScheduler(  # only the outbox Lambda schedules, so only it gets the ARNs
+                os.environ["SCHEDULE_GROUP"],
+                os.environ.get("TIMERS_FUNCTION_ARN", ""),
+                os.environ.get("SCHEDULER_ROLE_ARN", ""),
+            ),
+            webhook_secret=pey_secret.webhook_secret,
+            policy=default_policy(int(os.environ.get("DEMO_HOUR_MS", str(HOUR_MS)))),
+        )
+    return _deps

@@ -1,0 +1,133 @@
+"""Local server for working on `web/` without AWS or pey: the real API handler on moto DynamoDB and
+FakePey, the outbox drained after every request, and `POST /dev/pay/<dealId>` to pay the CoDi QR the
+way a bank app would. Run: `.venv/bin/python backend/tests/dev_server.py`, then open
+http://127.0.0.1:8787. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import mimetypes
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import Any
+
+import boto3
+from boto3.dynamodb.types import TypeSerializer
+from moto import mock_aws
+
+from trato.adapters.aws import SimulatedPayout
+from trato.adapters.fakes import FakePey, FakeScheduler
+from trato.adapters.store import DealStore
+from trato.domain.model import AwaitingFunds
+from trato.handlers import api, outbox, pey_webhook, wiring
+from trato.handlers.wiring import Deps, default_policy
+
+WEB = Path(__file__).resolve().parents[2] / "web"
+PORT = int(os.environ.get("PORT", "8787"))
+SECRET = "whsec_" + base64.b64encode(b"dev-server-secret-dev-server-32b").decode()
+
+
+class Dev:
+    def __init__(self) -> None:
+        db = boto3.client("dynamodb", region_name="us-east-1")
+        db.create_table(
+            TableName="dev",
+            KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+            AttributeDefinitions=[
+                {"AttributeName": "pk", "AttributeType": "S"},
+                {"AttributeName": "sk", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        self.store = DealStore("dev", db)
+        self.pey = FakePey(SECRET)
+        now = lambda: int(time.time() * 1000)  # noqa: E731
+        hour_ms = int(os.environ.get("DEMO_HOUR_MS", "60000"))
+        policy = default_policy(hour_ms)
+        wiring.use(Deps(self.store, self.pey, SimulatedPayout(), FakeScheduler(now), SECRET, policy, now))
+        self.seen: set[tuple[str, str]] = set()  # outbox sk repeats across deals; pk makes it unique
+
+    def drain(self, deal_id: str) -> None:
+        """Stands in for DynamoDB Streams: feed unseen OUTBOX# items to the outbox Lambda."""
+        while fresh := [i for i in self.store.outbox_items(deal_id) if (i["pk"], i["sk"]) not in self.seen]:
+            for item in fresh:
+                self.seen.add((item["pk"], item["sk"]))
+                image = {k: TypeSerializer().serialize(v) for k, v in item.items()}
+                outbox.handler({"Records": [{"dynamodb": {"NewImage": image, "SequenceNumber": "1"}}]})
+
+    def pay(self, deal_id: str) -> tuple[int, dict[str, Any]]:
+        loaded = self.store.load(deal_id)
+        if loaded is None or not isinstance(loaded[0].state, AwaitingFunds) or loaded[0].state.charge is None:
+            return 409, {"error": "no CoDi charge to pay on this deal"}
+        headers, body = self.pey.pay(loaded[0].state.charge.qr_id, int(time.time()))
+        r = pey_webhook.handler({"headers": headers, "body": body.decode(), "isBase64Encoded": False})
+        self.drain(deal_id)
+        return r["statusCode"], json.loads(r["body"])
+
+
+class Handler(BaseHTTPRequestHandler):
+    dev: Dev
+
+    def _send(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("content-type", content_type)
+        self.send_header("cache-control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, status: int, body: dict[str, Any]) -> None:
+        self._send(status, json.dumps(body).encode(), "application/json")
+
+    def _api(self, method: str) -> None:
+        length = int(self.headers.get("content-length") or 0)
+        event = {
+            "requestContext": {"http": {"method": method}},
+            "rawPath": self.path,
+            "headers": {k.lower(): v for k, v in self.headers.items()},
+            "body": self.rfile.read(length).decode() if length else "",
+        }
+        r = api.handler(event)
+        deal_id = self.path.split("/")[2] if self.path.count("/") >= 2 else ""
+        body = json.loads(r["body"])
+        deal_id = str(body.get("dealId", deal_id))
+        if deal_id:
+            self.dev.drain(deal_id)
+        self._send(r["statusCode"], r["body"].encode(), "application/json")
+
+    def do_GET(self) -> None:
+        if self.path.startswith("/deals/"):
+            return self._api("GET")
+        if self.path == "/config.json":
+            return self._json(200, {"apiUrl": "", "dev": True})
+        rel = self.path.split("?")[0].split("#")[0].lstrip("/") or "index.html"
+        target = (WEB / rel).resolve()
+        if WEB not in target.parents or not target.is_file():
+            return self._json(404, {"error": "not found"})
+        self._send(200, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+
+    def do_POST(self) -> None:
+        if self.path.startswith("/dev/pay/"):
+            status, body = self.dev.pay(self.path.removeprefix("/dev/pay/"))
+            return self._json(status, body)
+        if self.path.startswith("/deals"):
+            return self._api("POST")
+        return self._json(404, {"error": "no such route"})
+
+    def log_message(self, format: str, *args: Any) -> None:
+        sys.stderr.write(f"{self.command} {self.path} -> {args[1] if len(args) > 1 else ''}\n")
+
+
+def main() -> None:
+    os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        Handler.dev = Dev()
+        sys.stderr.write(f"TratoSeguro dev server on http://127.0.0.1:{PORT}\n")
+        HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

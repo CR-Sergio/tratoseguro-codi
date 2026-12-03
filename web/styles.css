@@ -1,0 +1,115 @@
+/* Uses only tokens from web/tokens.css (generated from design/tokens.json). Color always means something:
+   rosa = buyer, azul = seller, trato = money in custody, amarillo = released, naranja = something is off. */
+* { box-sizing: border-box; }
+html { background: var(--papel); }
+body { margin: 0 auto; max-width: 460px; min-height: 100dvh; display: flex; flex-direction: column;
+  font: 400 16px/24px var(--display); color: var(--tinta); background: var(--papel); -webkit-font-smoothing: antialiased; }
+main { flex: 1; padding: 0 var(--esp-4) var(--esp-6); display: flex; flex-direction: column; gap: var(--esp-6); outline: none; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 28px; line-height: 32px; font-weight: 700; letter-spacing: -.02em; }
+h2 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.01em; }
+a { color: var(--azul); }
+:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+
+.barra { display: flex; align-items: center; justify-content: space-between; padding: var(--esp-4); }
+.logo { display: flex; align-items: center; gap: var(--esp-2); text-decoration: none; color: var(--tinta);
+  font-weight: 800; font-size: 22px; letter-spacing: -.05em; }
+.logo img { height: 26px; }
+
+.mono { font-family: var(--mono); font-size: 12px; line-height: 16px; letter-spacing: .04em; font-weight: 500; overflow-wrap: anywhere; }
+.etiqueta { font-family: var(--mono); font-size: 11px; line-height: 14px; letter-spacing: .08em; font-weight: 500; text-transform: uppercase; }
+.suave { color: var(--tinta-suave); }
+.chico { font-size: 14px; line-height: 20px; }
+.monto { font-size: 44px; line-height: 1; font-weight: 800; letter-spacing: -.04em; }
+.cartel { font-size: 64px; line-height: .92; font-weight: 800; letter-spacing: -.04em; }
+.pila { display: flex; flex-direction: column; gap: var(--esp-3); }
+.fila { display: flex; align-items: center; gap: var(--esp-3); flex-wrap: wrap; }
+.centro { align-items: center; text-align: center; }
+
+.btn { font: 600 15px/20px var(--display); min-height: 48px; padding: 0 var(--esp-6); border-radius: var(--radio-pildora);
+  border: 2px solid var(--tinta); background: transparent; color: var(--tinta); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--esp-2); text-decoration: none; }
+.btn[disabled] { opacity: .5; cursor: progress; }
+.btn-principal { background: var(--tinta); color: var(--sobre-tinta); }
+.btn-fiesta { background: var(--amarillo); color: var(--sobre-color); border-color: var(--sobre-color); box-shadow: var(--sombra-registro); }
+.btn-ancho { width: 100%; }
+.enlace { background: none; border: 0; padding: var(--esp-2); font: 600 14px/20px var(--display); color: var(--azul); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+
+.tarjeta { background: var(--papel-elevado); border: 1px solid var(--linea); border-radius: var(--radio-grande); padding: var(--esp-6); }
+.tarjeta-tinta { background: var(--tinta); color: var(--sobre-tinta); border-radius: var(--radio-grande); padding: var(--esp-6); }
+.aviso { border-radius: var(--radio-medio); padding: var(--esp-3) var(--esp-4); font-size: 15px; line-height: 22px; }
+.aviso-custodia { background: var(--trato-velo); }
+.aviso-alerta { background: var(--naranja-velo); }
+.aviso-vendedor { background: var(--azul-velo); }
+
+.insignia { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; font-weight: 600;
+  padding: 5px 12px; border-radius: var(--radio-pildora); white-space: nowrap; }
+.insignia i { width: 8px; height: 8px; border-radius: 50%; }
+.e-esperando { background: var(--papel-hundido); color: var(--tinta-suave); } .e-esperando i { background: var(--tinta-suave); }
+.e-custodia { background: var(--trato-velo); color: var(--trato); } .e-custodia i { background: var(--trato); }
+.e-liberado { background: var(--amarillo-velo); color: var(--tinta); } .e-liberado i { background: var(--amarillo); box-shadow: 0 0 0 1px var(--sobre-color); }
+.e-reembolso { background: var(--rosa-velo); color: var(--rosa-texto); } .e-reembolso i { background: var(--rosa); }
+
+.chip { padding: 4px 10px; border-radius: var(--radio-pildora); font-size: 14px; line-height: 20px; }
+.chip-comprador { background: var(--rosa-velo); } .chip-vendedor { background: var(--azul-velo); }
+.candado { width: 96px; height: 96px; border-radius: var(--radio-medio); }
+.candado-grande { width: 152px; height: 152px; border-radius: 36px; }
+
+.campo label, .lbl { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.campo input { font: 400 16px/24px var(--display); width: 100%; min-height: 48px; padding: 0 var(--esp-3);
+  border-radius: var(--radio-chico); border: 1px solid var(--linea); background: var(--papel-hundido); color: var(--tinta); }
+.campo input.precio { font-weight: 700; font-size: 20px; }
+.ayuda { font-size: 14px; line-height: 20px; color: var(--tinta-suave); margin-top: 6px; }
+.error { color: var(--naranja-texto); font-size: 14px; line-height: 20px; margin-top: 6px; }
+
+.clausulas { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--esp-3); }
+.clausulas li { display: flex; gap: var(--esp-3); align-items: flex-start; font-size: 15px; line-height: 22px; }
+.clausulas li::before { content: ""; flex: none; width: 14px; height: 18px; margin-top: 2px; background: url(assets/cerradura.svg) center/contain no-repeat; }
+.firmas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--esp-2); }
+.firma { border-radius: var(--radio-medio); padding: var(--esp-3); }
+.check { display: flex; align-items: center; gap: var(--esp-3); min-height: 48px; padding: 0 var(--esp-4); border-radius: var(--radio-medio);
+  background: var(--papel-elevado); border: 1px solid var(--linea); cursor: pointer; font-size: 15px; line-height: 20px; }
+.check input { width: 22px; height: 22px; accent-color: var(--tinta); margin: 0; flex: none; }
+
+.qr { background: var(--papel); border-radius: var(--radio-medio); padding: var(--esp-3); width: 232px; height: 232px; display: grid; place-items: center; }
+.qr img, .qr svg { width: 100%; height: 100%; image-rendering: pixelated; }
+.lista-tratos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--esp-2); }
+.trato-fila { display: flex; align-items: center; gap: var(--esp-3); padding: var(--esp-3); border-radius: var(--radio-medio);
+  background: var(--papel-elevado); border: 1px solid var(--linea); text-decoration: none; color: var(--tinta); }
+.trato-fila img { width: 44px; height: 44px; border-radius: 12px; }
+.trato-fila .crece { flex: 1; min-width: 0; }
+.trato-fila .titulo { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero { background: var(--tinta) url(assets/candado.svg) no-repeat right -18px bottom -24px / 120px; color: var(--sobre-tinta);
+  border-radius: var(--radio-grande); padding: var(--esp-6); display: flex; flex-direction: column; gap: var(--esp-3); }
+.hero h1 { max-width: 240px; }
+.pasos { list-style: none; counter-reset: p; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--esp-3); }
+.pasos li { counter-increment: p; display: flex; gap: var(--esp-3); align-items: flex-start; font-size: 15px; line-height: 22px; }
+.pasos li::before { content: counter(p); flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--tinta); color: var(--sobre-tinta);
+  display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+
+.fiesta { position: relative; overflow: hidden; background: var(--amarillo); color: var(--sobre-color); border-radius: var(--radio-grande);
+  padding: var(--esp-6); min-height: 520px; display: flex; flex-direction: column; }
+.fiesta .arco { position: absolute; border-style: solid; border-bottom: none; }
+.fiesta .grano { position: absolute; inset: 0; background: url(assets/grano.svg) 0 0 / 120px; mix-blend-mode: multiply; opacity: .3; pointer-events: none; }
+.fiesta .nota { position: relative; margin-top: auto; background: var(--papel); border-radius: var(--radio-medio); padding: var(--esp-4) 96px var(--esp-4) var(--esp-4); overflow: hidden; }
+.fiesta .nota::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 80px; background: url(assets/confeti.svg) center / 120px; }
+.fiesta .cartel { position: relative; margin-top: var(--esp-12); }
+.fiesta .salta { position: absolute; right: var(--esp-6); top: 210px; }
+
+.camara { position: relative; border-radius: var(--radio-grande); overflow: hidden; background: var(--tinta); aspect-ratio: 1; }
+.camara video { width: 100%; height: 100%; object-fit: cover; }
+.camara .marco { position: absolute; inset: 18%; border: 4px solid var(--rosa); border-radius: var(--radio-medio); }
+
+.cargando { display: flex; gap: var(--esp-3); align-items: center; justify-content: center; padding: var(--esp-12) 0; color: var(--tinta-suave); }
+.ojos { display: inline-flex; gap: 6px; } .ojos i { width: 10px; height: 10px; border-radius: 50%; background: var(--tinta); }
+.aviso-legal { margin: 0 var(--esp-4) var(--esp-6); padding: var(--esp-3); border-radius: var(--radio-medio); background: var(--papel-hundido);
+  font-size: 12px; line-height: 17px; color: var(--tinta-suave); }
+.toast { position: fixed; left: 50%; bottom: var(--esp-6); transform: translateX(-50%); max-width: 420px; width: calc(100% - 32px);
+  background: var(--tinta); color: var(--sobre-tinta); border-radius: var(--radio-medio); padding: var(--esp-3) var(--esp-4); font-size: 15px; z-index: 10; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ojos i { animation: parpadeo 2.4s infinite; }
+  @keyframes parpadeo { 0%, 92%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+  .fiesta .salta { animation: salta .4s ease-out; }
+  @keyframes salta { from { transform: translateY(40px); } to { transform: none; } }
+}

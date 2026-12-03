@@ -1,0 +1,269 @@
+"""Deal types for the hackathon slice (in-person delivery). Source: docs/design/deals-domain.md.
+
+The union makes these impossible: funding with one signature (AwaitingFunds holds two), a release
+without a handover pass (ConfirmHandover needs pass_hash), a second release (Settling holds the
+pending payouts and Closed accepts none).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from trato.domain.ledger import LedgerTx
+from trato.domain.money import Mxn
+
+Party = Literal["BUYER", "SELLER"]
+Actor = Literal["BUYER", "SELLER", "SYSTEM"]
+TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP"]
+SettlementReason = Literal["HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED"]
+NotifyTemplate = Literal["PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS"]
+
+
+@dataclass(frozen=True, slots=True)
+class Policy:
+    """Frozen into the deal when it is created. Limits and windows are never literals in transitions."""
+
+    max_amount: Mxn
+    proposal_ttl_ms: int
+    funding_ttl_ms: int
+    meetup_ttl_ms: int
+    qr_expiration_s: int  # pey minimum is 360
+
+
+@dataclass(frozen=True, slots=True)
+class Terms:
+    title: str
+    amount: Mxn
+    delivery: Literal["IN_PERSON_QR"]
+
+
+@dataclass(frozen=True, slots=True)
+class Signature:
+    party: Party
+    terms_hash: str
+    at: int
+
+
+@dataclass(frozen=True, slots=True)
+class Charge:
+    qr_id: str  # pey codiQrId (IDC)
+    qr_string: str
+    expires_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class PayoutLeg:
+    payout_id: str
+    to: Party
+    amount: Mxn
+
+
+@dataclass(frozen=True, slots=True)
+class Settlement:
+    to_seller: Mxn
+    to_buyer: Mxn
+    fee: Mxn
+    reason: SettlementReason
+
+
+# ---- states ----
+@dataclass(frozen=True, slots=True)
+class Draft:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Proposed:
+    terms_hash: str
+    expires_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class PartiallySigned:
+    terms_hash: str
+    expires_at: int
+    first: Signature
+
+
+@dataclass(frozen=True, slots=True)
+class AwaitingFunds:
+    terms_hash: str
+    signatures: tuple[Signature, Signature]
+    due: Mxn
+    received: Mxn
+    funding_deadline: int
+    charge: Charge | None
+    credited: tuple[str, ...]  # pey transactionIds already in the ledger
+
+
+@dataclass(frozen=True, slots=True)
+class FundedInPerson:
+    funded: Mxn
+    meetup_deadline: int
+    pass_hash: str | None  # sha256 of the buyer's one-time handover pass
+    credited: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Settling:
+    settlement: Settlement
+    pending: tuple[PayoutLeg, ...]
+    credited: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Closed:
+    settlement: Settlement
+    closed_at: int
+    credited: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Expired:
+    at: int
+    credited: tuple[str, ...]
+
+
+DealState = Draft | Proposed | PartiallySigned | AwaitingFunds | FundedInPerson | Settling | Closed | Expired
+
+
+@dataclass(frozen=True, slots=True)
+class Deal:
+    id: str
+    version: int
+    created_at: int
+    terms: Terms
+    policy: Policy
+    state: DealState
+
+
+# ---- inputs ----
+@dataclass(frozen=True, slots=True)
+class Propose:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Sign:
+    terms_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChargeIssued:
+    charge: Charge
+    qr_image: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ChargeSettled:
+    """A pey payment that was signature-verified AND re-checked with GET /transaction/{id}."""
+
+    transaction_id: str
+    qr_id: str
+    amount: Mxn
+
+
+@dataclass(frozen=True, slots=True)
+class IssueHandoverPass:
+    token_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmHandover:
+    token: str
+
+
+@dataclass(frozen=True, slots=True)
+class PayoutConfirmed:
+    payout_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class TimerFired:
+    timer: TimerKind  # carries no deadline: the state's own deadline decides
+
+
+DealInput = (
+    Propose | Sign | ChargeIssued | ChargeSettled | IssueHandoverPass | ConfirmHandover | PayoutConfirmed | TimerFired
+)
+
+
+# ---- effects ----
+@dataclass(frozen=True, slots=True)
+class LedgerPost:
+    tx: LedgerTx
+
+
+@dataclass(frozen=True, slots=True)
+class IndexCharge:
+    qr_id: str
+    qr_image: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RequestCodiCharge:
+    amount: Mxn
+    concept: str
+    expires_in_s: int
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleTimer:
+    timer: TimerKind
+    at: int
+
+
+@dataclass(frozen=True, slots=True)
+class RequestPayout:
+    leg: PayoutLeg
+
+
+@dataclass(frozen=True, slots=True)
+class Notify:
+    to: Party
+    template: NotifyTemplate
+
+
+InTxEffect = LedgerPost | IndexCharge  # written in the same DynamoDB transaction as the state
+OutboxEffect = RequestCodiCharge | ScheduleTimer | RequestPayout | Notify  # written as OUTBOX# items
+Effect = InTxEffect | OutboxEffect
+
+
+@dataclass(frozen=True, slots=True)
+class Ctx:
+    now: int  # epoch ms, read by the adapter, never by domain/
+    actor: Actor
+
+
+# ---- results ----
+@dataclass(frozen=True, slots=True)
+class Changed:
+    next: DealState
+    event: str
+    effects: tuple[Effect, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class NoOp:
+    why: Literal["STALE_TIMER", "DUPLICATE_FACT"]
+
+
+RejectCode = Literal[
+    "NOT_ACCEPTED_IN_STATE",
+    "WRONG_ACTOR",
+    "AMOUNT_OVER_LIMIT",
+    "TERMS_CHANGED",
+    "UNKNOWN_CHARGE",
+    "NO_HANDOVER_PASS",
+    "BAD_HANDOVER_PASS",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Rejected:
+    code: RejectCode
+    detail: str
+
+
+Transition = Changed | NoOp | Rejected

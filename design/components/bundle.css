@@ -1,0 +1,16 @@
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,200..800&family=DM+Mono:wght@400;500&display=swap");
+body { margin: 0; font-family: var(--font-display); background: var(--papel); color: var(--tinta); -webkit-font-smoothing: antialiased; }
+.ts-fila { display: flex; flex-wrap: wrap; gap: var(--esp-3); align-items: center; padding: var(--esp-4); }
+.ts-mono { font-family: var(--font-mono); font-size: 12px; line-height: 16px; letter-spacing: .04em; font-weight: 500; }
+.ts-btn { font: inherit; font-size: 15px; line-height: 20px; font-weight: 600; height: 48px; padding: 0 var(--esp-6); border-radius: var(--radio-pildora); border: 2px solid var(--tinta); background: transparent; color: var(--tinta); cursor: pointer; display: inline-flex; align-items: center; gap: var(--esp-2); }
+.ts-btn-principal { background: var(--tinta); color: var(--sobre-tinta); }
+.ts-btn-fiesta { background: #FFD400; color: #1E2350; border-color: #1E2350; box-shadow: var(--sombra-registro); }
+.ts-btn:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.ts-insignia { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; font-weight: 600; padding: 5px 12px; border-radius: var(--radio-pildora); }
+.ts-insignia i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.ts-creado { background: var(--papel-hundido); color: var(--tinta-suave); }
+.ts-custodia { background: var(--trato-velo); color: var(--trato); }
+.ts-liberado { background: var(--amarillo-velo); color: var(--tinta); }
+.ts-disputa { background: var(--naranja-velo); color: var(--naranja-texto); }
+.ts-reembolso { background: var(--rosa-velo); color: var(--rosa-texto); }
+.ts-tarjeta { background: var(--papel-elevado); border: 1px solid var(--linea); border-radius: var(--radio-grande); padding: var(--esp-6); }

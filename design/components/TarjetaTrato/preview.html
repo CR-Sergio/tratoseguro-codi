@@ -1,0 +1,30 @@
+<!-- @dsCard group="Trato" height=470 subtitle="Resumen de un trato en custodia" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>TarjetaTrato</title>
+<style>
+.t-wrap{padding:var(--esp-4);display:flex;justify-content:center}
+.t-card{width:340px;box-sizing:border-box}
+.t-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:var(--esp-4)}
+.t-foto{display:flex;gap:var(--esp-4);align-items:flex-end;margin-bottom:var(--esp-4)}
+.t-arco{width:120px;height:140px;border:7px solid var(--rosa);border-bottom:none;border-radius:60px 60px 0 0;background:var(--azul-velo);display:flex;align-items:flex-end;justify-content:center;overflow:hidden;box-sizing:border-box}
+.t-obj{width:64px;height:96px;border-radius:12px;background:var(--tinta);transform:rotate(-5deg) translateY(10px);display:flex;align-items:center;justify-content:center;color:var(--sobre-tinta);font-size:11px}
+.t-monto{font-size:44px;line-height:1;font-weight:800;letter-spacing:-.04em;margin:var(--esp-1) 0 var(--esp-2)}
+.t-quien{display:flex;gap:var(--esp-2);margin:var(--esp-3) 0 var(--esp-6);font-size:14px}
+.t-quien span{padding:4px 10px;border-radius:var(--radio-pildora)}
+</style></head>
+<body>
+<div class="t-wrap"><div class="ts-tarjeta t-card">
+  <div class="t-top"><span class="ts-mono" style="color:var(--tinta-suave)">Nº 4821</span><span class="ts-insignia ts-custodia"><i style="background:var(--trato)"></i>En custodia</span></div>
+  <div class="t-foto">
+    <div class="t-arco"><div class="t-obj">foto</div></div>
+    <img src="/_blob/514a2ada4460da28e506dd73da0f9340" alt="Candado en custodia" style="width:96px;height:96px;border-radius:var(--radio-medio)">
+  </div>
+  <div style="font-size:20px;line-height:26px;font-weight:600">iPhone 13 · 128 GB</div>
+  <div class="ts-mono" style="color:var(--tinta-suave)">S/N F2LXK3J9N7</div>
+  <div class="t-monto">$8,500</div>
+  <div class="t-quien"><span style="background:var(--rosa-velo)">Tú compras</span><span style="background:var(--azul-velo)">Carlos vende</span></div>
+  <button class="ts-btn ts-btn-principal" style="width:100%;justify-content:center">Ya lo tengo, mostrar QR</button>
+</div></div>
+</body>
+</html>
