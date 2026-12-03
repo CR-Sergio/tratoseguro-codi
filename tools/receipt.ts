@@ -78,11 +78,12 @@ function proveBug(meta: Extract<TaskMeta, { kind: "bug" }>, root: string, runDir
   const runTest = (cwd: string, name: "fail" | "pass"): BugRun => {
     const out = join(tmpdir(), `receipt-${meta.id}-${name}-${String(Date.now())}`);
     const log = join(runDir, `${name}.log`);
+    const outArg = out.replaceAll("\\", "/"); // sh would eat the backslashes of a Windows path
     if (meta.bugTest.endsWith(".py")) {
-      const result = run(`.venv/bin/pytest ${meta.bugTest} -p no:cacheprovider --junitxml=${out}.xml`, cwd, log);
+      const result = run(`.venv/bin/pytest ${meta.bugTest} -p no:cacheprovider --junitxml="${outArg}.xml"`, cwd, log);
       return { ...result, ...countJunit(existsSync(`${out}.xml`) ? readFileSync(`${out}.xml`, "utf8") : undefined) };
     }
-    const result = run(`pnpm exec vitest run ${meta.bugTest} --reporter=default --reporter=json --outputFile.json=${out}.json`, cwd, log);
+    const result = run(`pnpm exec vitest run ${meta.bugTest} --reporter=default --reporter=json --outputFile.json="${outArg}.json"`, cwd, log);
     const report = existsSync(`${out}.json`) ? (JSON.parse(readFileSync(`${out}.json`, "utf8")) as VitestJson) : undefined;
     return { ...result, ...countTests(report) };
   };

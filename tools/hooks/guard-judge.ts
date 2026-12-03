@@ -1,7 +1,7 @@
 // PreToolUse hook. Cloud workers may not edit the code that judges their work.
 // Exit 2 blocks the tool call and sends stderr back to the agent.
 import { execFileSync } from "node:child_process";
-import { relative } from "node:path";
+import { relative, sep } from "node:path";
 import { readFileSync } from "node:fs";
 
 export type GuardInput = {
@@ -64,7 +64,7 @@ function main(): void {
   const abs = raw.tool_input?.file_path ?? raw.tool_input?.notebook_path;
   if (raw.tool_name === undefined || abs === undefined) return;
   const root = process.env.CLAUDE_PROJECT_DIR ?? execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", cwd: raw.cwd }).trim();
-  const path = relative(root, abs);
+  const path = relative(root, abs).split(sep).join("/"); // the rules use "/", Windows gives "\\"
   const verdict = guard({
     toolName: raw.tool_name,
     filePath: path,
