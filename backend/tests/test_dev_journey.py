@@ -44,6 +44,8 @@ def test_journey_create_to_released(dev: Dev) -> None:
     status, joined = call(dev, "POST", f"/deals/{deal_id}/join", {"invite": made["invite"]})
     assert status == 201
     buyer = joined["buyerToken"]
+    again = call(dev, "POST", f"/deals/{deal_id}/join", {"invite": made["invite"]})
+    assert again[0] == 409 and again[1]["error"] == "INVITE_USED"
 
     _, seen = call(dev, "GET", f"/deals/{deal_id}", token=seller)
     assert seen["you"] == "SELLER" and "charge" not in seen
@@ -69,3 +71,4 @@ def test_journey_create_to_released(dev: Dev) -> None:
     _, final = call(dev, "GET", f"/deals/{deal_id}", token=seller)
     assert final["status"] == "RELEASED"
     assert final["settlement"]["toSeller"] == "0.01"
+    assert final["settlement"]["toBuyer"] == "0.00"

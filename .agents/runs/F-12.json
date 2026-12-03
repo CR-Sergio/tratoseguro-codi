@@ -1,19 +1,19 @@
 {
   "id": "F-12",
-  "sha": "54dc283e0377972553a296049d82e06f3511bc81",
+  "sha": "4e70aebf7804e58ec74e6ce618c833860b646cbd",
   "branch": "agent/F-12-c2-pwa-journey",
-  "createdAt": "2026-12-03T03:45:01.623Z",
+  "createdAt": "2026-12-03T04:41:55.440Z",
   "commands": [
     {
       "cmd": "pnpm check:fast",
       "exitCode": 0,
-      "outputSha256": "d7d2b14c3fc163f91aa92317433038e68c831fd08814332481ce0f48e4b79d63",
+      "outputSha256": "b9c913a73b1f6d50ef9c893f56e118335ea7584fbcd8401481636e35262b5854",
       "log": ".agents/runs/F-12/cmd-0.log"
     },
     {
       "cmd": ".venv/bin/pytest backend/tests/test_web_shell.py backend/tests/test_dev_journey.py",
       "exitCode": 0,
-      "outputSha256": "2f24807e21aaea89ecdc33d74159aabf3ba9f247ea76c4385f0529a0657bbe2c",
+      "outputSha256": "0b8150b81412a0e787d299973017f13a0870702245014f45bf2be96d1f034ab9",
       "log": ".agents/runs/F-12/cmd-1.log"
     },
     {

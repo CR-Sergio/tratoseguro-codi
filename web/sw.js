@@ -16,6 +16,7 @@ const SHELL = [
   "assets/icono.svg",
   "assets/icono-192.png",
   "assets/icono-512.png",
+  "assets/icono-maskable-512.png",
   "assets/candado.svg",
   "assets/cerradura.svg",
   "assets/confeti.svg",

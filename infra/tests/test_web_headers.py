@@ -1,4 +1,4 @@
-"""A new version must reach installed phones: the service worker and manifest are served no-cache."""
+"""A new version must reach installed phones: web files and the manifest are served no-cache."""
 
 import pytest
 from aws_cdk import App
@@ -12,9 +12,15 @@ def template() -> Template:
     return Template.from_stack(TratoSeguroStack(App(), "H"))
 
 
-def test_sw_and_manifest_have_no_cache_and_the_right_type(template: Template) -> None:
-    deploys = template.find_resources("Custom::CDKBucketDeployment").values()
-    metas = [d["Properties"].get("SystemMetadata", {}) for d in deploys]
-    meta = {m.get("content-type"): m for m in metas}
-    for ctype in ("text/javascript", "application/manifest+json"):
-        assert meta[ctype]["cache-control"] == "no-cache", ctype
+def test_two_deployments_both_no_cache_and_the_manifest_has_its_type(template: Template) -> None:
+    deploys = template.find_resources("Custom::CDKBucketDeployment")
+    assert len(deploys) == 2
+    by_id = {k: v["Properties"] for k, v in deploys.items()}
+    web = next(p for k, p in by_id.items() if k.startswith("WebDeploy"))
+    manifest = next(p for k, p in by_id.items() if k.startswith("ManifestDeploy"))
+    assert web["SystemMetadata"]["cache-control"] == "no-cache"
+    assert "content-type" not in web["SystemMetadata"]
+    assert web.get("Prune", True) is True
+    assert manifest["SystemMetadata"]["cache-control"] == "no-cache"
+    assert manifest["SystemMetadata"]["content-type"] == "application/manifest+json"
+    assert manifest["Prune"] is False

@@ -153,39 +153,30 @@ class TratoSeguroStack(Stack):
                 viewer_protocol_policy=cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             ),
         )
+        # index.html, app.js and sw.js must revalidate so installed phones get a new version (network-first worker).
+        no_cache = [s3deploy.CacheControl.from_string("no-cache")]
         web_deploy = s3deploy.BucketDeployment(
             self,
             "WebDeploy",
             destination_bucket=site,
             distribution=cdn,
+            cache_control=no_cache,
             sources=[
-                s3deploy.Source.asset(str(ROOT / "web")),
+                s3deploy.Source.asset(str(ROOT / "web"), exclude=["manifest.webmanifest"]),
                 s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint}),
             ],
         )
-        # A new version must reach installed phones: the worker and the manifest are never cached.
-        pwa_headers = s3deploy.BucketDeployment(
+        manifest_deploy = s3deploy.BucketDeployment(
             self,
-            "WebDeployPwa",
+            "ManifestDeploy",
             destination_bucket=site,
             distribution=cdn,
             prune=False,
-            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
+            cache_control=no_cache,
             content_type="application/manifest+json",
             sources=[s3deploy.Source.asset(str(ROOT / "web"), exclude=["*", "!manifest.webmanifest"])],
         )
-        sw_headers = s3deploy.BucketDeployment(
-            self,
-            "WebDeploySw",
-            destination_bucket=site,
-            distribution=cdn,
-            prune=False,
-            cache_control=[s3deploy.CacheControl.from_string("no-cache")],
-            content_type="text/javascript",
-            sources=[s3deploy.Source.asset(str(ROOT / "web"), exclude=["*", "!sw.js"])],
-        )
-        pwa_headers.node.add_dependency(web_deploy)
-        sw_headers.node.add_dependency(web_deploy)
+        manifest_deploy.node.add_dependency(web_deploy)
 
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)
         CfnOutput(self, "PeyWebhookUrl", value=f"{api.api_endpoint}/webhooks/pey")

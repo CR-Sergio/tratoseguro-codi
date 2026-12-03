@@ -63,3 +63,12 @@ def test_index_links_manifest_and_app_registers_worker() -> None:
     html = (WEB / "index.html").read_text()
     assert '<link rel="manifest" href="manifest.webmanifest">' in html
     assert 'register("sw.js")' in (WEB / "app.js").read_text()
+
+
+def test_every_referenced_asset_is_precached_or_excluded() -> None:
+    sources = [WEB / n for n in ("index.html", "app.js", "styles.css", "manifest.webmanifest")]
+    referenced = {m for f in sources for m in re.findall(r"assets/[A-Za-z0-9_-]+\.(?:svg|png)", f.read_text())}
+    assert "assets/icono-maskable-512.png" in referenced
+    intentionally_excluded: set[str] = set()
+    missing = referenced - set(shell_paths()) - intentionally_excluded
+    assert not missing, f"add to SHELL in web/sw.js: {sorted(missing)}"
