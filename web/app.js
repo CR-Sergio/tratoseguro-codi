@@ -572,6 +572,36 @@ function welcome(id) {
   if (can) name.focus();
 }
 
+// ---- Ocultar: a deal leaves this person's lists and never the database ----
+const MONEY_STATES = new Set(["AwaitingFunds", "FundedInPerson", "Settling"]); // mirrors can_hold_money; the API has the last word
+function toastUndo(text, onUndo) {
+  const t = document.getElementById("toast");
+  t.replaceChildren(h("span", {}, text + " "), h("button", { type: "button", class: "btn", onClick: onUndo }, "Deshacer"));
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 8000);
+}
+// "Ocultar" with a confirmation. `hideIt`/`unhideIt` do the work; `after` repaints the page.
+function hideControl(d, hideIt, unhideIt, after) {
+  if (MONEY_STATES.has(d.state)) return null;
+  const box = h("div", { class: "pila", style: "gap:var(--esp-2)" });
+  const ask = () => box.replaceChildren(
+    h("p", { class: "aviso chico" }, "El trato se queda guardado por si necesitas aclararlo. Solo desaparece de tus listas."),
+    h("button", { type: "button", class: "btn", onClick: (ev) => act(ev.currentTarget, async () => {
+      await hideIt();
+      toastUndo("Trato oculto.", () => act(null, async () => { await unhideIt(); after(); }));
+      after();
+    }) }, "Sí, ocultar"),
+    h("button", { type: "button", class: "btn", onClick: idle }, "Cancelar"));
+  const idle = () => box.replaceChildren(h("button", { type: "button", class: "btn", onClick: ask }, "Ocultar"));
+  idle();
+  return box;
+}
+const withHide = (d, node) => {
+  const control = hideControl(d, () => api.hideDeal(d.dealId), () => api.unhideDeal(d.dealId), () => go(location.hash));
+  return control ? h("div", { class: "pila", style: "gap:var(--esp-2)" }, node, control) : node;
+};
+
 // ---- Inicio ----
 async function inicio(id) {
   if (!account.signedIn()) return account.guest() ? guestHome(id) : welcome(id);
@@ -596,30 +626,43 @@ async function inicio(id) {
       h("h2", {}, "Te toca a ti"),
       mine.length
         ? listOf(mine.map((d) => toca(d) === SHARE
-            ? h("div", { class: "pila" }, dealRow(d, SHARE), shareButton(inviteLink(d.dealId, sessions.get(d.dealId).invite), navigator.share ? "Compartir link" : "Copiar link"))
-            : dealRow(d, toca(d))))
+            ? withHide(d, h("div", { class: "pila" }, dealRow(d, SHARE), shareButton(inviteLink(d.dealId, sessions.get(d.dealId).invite), navigator.share ? "Compartir link" : "Copiar link")))
+            : withHide(d, dealRow(d, toca(d)))))
         : h("p", { class: "aviso aviso-custodia" }, "Nada pendiente. Cuando te toque algo, aparece aquí.")),
-    rest.length ? h("div", { class: "pila" }, h("h2", {}, "En marcha"), listOf(rest.map((d) => dealRow(d, WAITING[d.state])))) : null,
+    rest.length ? h("div", { class: "pila" }, h("h2", {}, "En marcha"), listOf(rest.map((d) => withHide(d, dealRow(d, WAITING[d.state]))))) : null,
     deals.length ? null : steps(),
     deals.length ? null : h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear trato")));
 }
 
 // No account: the deals this browser holds tokens for, as before, plus a way in.
+// Hidden deals live in this browser only: `hiddenAt` and `hiddenAtVersion` per deal, and a deal that moved on comes back.
 function guestHome(id) {
   const list = h("ul", { class: "lista-tratos", "aria-live": "polite" });
+  const hiddenList = h("ul", { class: "lista-tratos" });
+  const hiddenBox = h("details", { hidden: true }, h("summary", { class: "chico" }, "Ver tratos ocultos"), hiddenList);
+  const repaint = () => guestHome(id);
   const rows = sessions.all().slice(0, 12).map((s) => {
+    const hidden = sessions.hidden(s.dealId);
     const row = h("a", { class: "trato-fila", href: `#/trato/${s.dealId}` },
       face("PROPOSED"),
       h("div", { class: "crece" }, h("div", { class: "titulo" }, s.title ?? "Trato"),
         h("div", { class: "mono suave" }, s.role === "BUYER" ? "TÚ COMPRAS" : "TÚ VENDES")),
       h("div", { style: "text-align:right" }, h("div", { style: "font-weight:800;font-size:18px" }, s.amount ? formatMxn(s.amount) : "")));
-    list.append(h("li", {}, row));
+    const item = h("li", {}, row);
+    (hidden ? hiddenList : list).append(item);
+    if (hidden) hiddenBox.hidden = false;
     api.get(s.dealId, s.token).then((v) => {
       row.querySelector("img").replaceWith(face(v.status));
       row.lastChild.append(badge(v.status));
+      if (hidden && v.version > (s.hiddenAtVersion ?? 0)) { sessions.unhide(s.dealId); return repaint(); } // it changed: back in the list
+      const control = hidden
+        ? h("button", { type: "button", class: "btn", onClick: () => { sessions.unhide(s.dealId); repaint(); } }, "Mostrar de nuevo")
+        : hideControl(v, async () => sessions.hide(s.dealId, v.version), async () => sessions.unhide(s.dealId), repaint);
+      if (control) item.append(control);
     }).catch(() => {});
     return row;
   });
+  const visible = rows.length - hiddenList.children.length;
   const installButton = h("button", { class: "btn btn-ancho", "data-instalar": "", onClick: install }, "Instalar app");
   installButton.hidden = !installPrompt;
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
@@ -628,7 +671,8 @@ function guestHome(id) {
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos."),
       h("a", { class: "btn", href: "#/nuevo", style: "align-self:flex-start;background:var(--papel);border-color:var(--papel);color:var(--tinta)" }, "Crear trato")),
     installButton,
-    rows.length ? h("div", { class: "pila" }, h("h2", {}, "Tus tratos"), list) : steps(),
+    visible ? h("div", { class: "pila" }, h("h2", {}, "Tus tratos"), list) : steps(),
+    hiddenBox,
     h("div", { class: "tarjeta pila" },
       h("h2", {}, "Guarda tus tratos"),
       h("p", { class: "chico" }, "Con una cuenta ves tu historial en cualquier teléfono."),
@@ -688,14 +732,28 @@ async function historial(id) {
     const rows = deals.filter((d) => (filter === "cerrados") === isClosed(d) && d.title.toLowerCase().includes(q));
     const none = q ? "No hay tratos con ese nombre."
       : filter === "activos" ? "No tienes tratos activos." : "Todavía no cierras ningún trato.";
-    list.replaceChildren(...(rows.length ? rows.map((d) => h("li", {}, historyCard(d))) : [h("li", { class: "suave" }, none)]));
+    list.replaceChildren(...(rows.length ? rows.map((d) => h("li", {}, withHide(d, historyCard(d)))) : [h("li", { class: "suave" }, none)]));
   }
   paint();
   show(id, h("section", { class: "pila", style: "gap:var(--esp-4)" },
     h("h1", {}, "Historial"),
     h("div", { class: "filtros", role: "group", "aria-label": "Filtrar tratos" }, buttons),
     h("div", { class: "campo" }, h("label", { for: "buscar", class: "lbl" }, "Buscar"), search),
-    list));
+    list,
+    hiddenDeals()));
+}
+
+// The end of Historial: hidden deals are only a tap away, and each one can come back.
+function hiddenDeals() {
+  const out = h("ul", { class: "lista-tratos", "aria-live": "polite" });
+  const open = h("button", { type: "button", class: "btn btn-ancho", onClick: (ev) => act(ev.currentTarget, async () => {
+    const { deals } = await api.myDeals(true);
+    open.hidden = true;
+    out.replaceChildren(...(deals.length ? deals.map((d) => h("li", { class: "pila", style: "gap:var(--esp-2)" }, historyCard(d),
+      h("button", { type: "button", class: "btn", onClick: (ev2) => act(ev2.currentTarget, async () => { await api.unhideDeal(d.dealId); go(location.hash); }) }, "Mostrar de nuevo")))
+      : [h("li", { class: "suave" }, "No tienes tratos ocultos.")]));
+  }) }, "Ver tratos ocultos");
+  return h("div", { class: "pila" }, open, out);
 }
 
 // ---- Cuenta ----

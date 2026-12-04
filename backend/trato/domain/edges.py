@@ -61,3 +61,15 @@ def public_status(s: DealState) -> str:
             return "EXPIRED"
         case _:
             assert_never(s)
+
+
+def can_hold_money(s: DealState) -> bool:
+    """True while funds may be in custody or on their way. One `match` over every state, so a new state fails
+    pyright here instead of becoming hideable by accident."""
+    match s:
+        case AwaitingFunds() | FundedInPerson() | Settling():
+            return True
+        case Draft() | Proposed() | PartiallySigned() | Closed() | Expired():
+            return False
+        case _:
+            assert_never(s)
