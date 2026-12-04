@@ -122,6 +122,13 @@ export const api = {
   registerVerify: (challengeId, credential) => call("POST", "/auth/register/verify", { body: { challengeId, credential } }),
   loginOptions: () => call("POST", "/auth/login/options", { body: {} }),
   loginVerify: (challengeId, credential) => call("POST", "/auth/login/verify", { body: { challengeId, credential } }),
+  emailRegister: (email, password, displayName) => call("POST", "/auth/email/register", { body: { email, password, displayName } }),
+  emailVerify: (email, pendingId, code) => call("POST", "/auth/email/verify", { body: { email, pendingId, code } }),
+  emailResend: (email, pendingId) => call("POST", "/auth/email/resend", { body: { email, pendingId } }),
+  emailLogin: (email, password) => call("POST", "/auth/email/login", { body: { email, password } }),
+  passwordForgot: (email) => call("POST", "/auth/password/forgot", { body: { email } }),
+  passwordReset: (email, code, password) => call("POST", "/auth/password/reset", { body: { email, code, password } }),
+  addEmail: (email, password) => call("POST", "/me/email", { body: { email, password } }),
   deviceOptions: () => call("POST", "/me/devices/options", { body: {} }),
   deviceVerify: (challengeId, credential) => call("POST", "/me/devices/verify", { body: { challengeId, credential } }),
 };

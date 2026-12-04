@@ -215,12 +215,12 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
         return _resp(400, {"error": "body must be a JSON object"})
     body: dict[str, Any] = parsed
     headers: dict[str, str] = event.get("headers") or {}
+    ip = str(event["requestContext"]["http"].get("sourceIp", ""))
     if method == "POST" and path == "/me/deals/claim":
         return _claim(body, headers)
     if path.startswith("/auth/") or path == "/me" or path.startswith("/me/"):
-        return accounts_routes.handle(method, path, body, headers, event.get("queryStringParameters") or {}) or _resp(
-            404, {"error": "no such route"}
-        )
+        query = event.get("queryStringParameters") or {}
+        return accounts_routes.handle(method, path, body, headers, ip, query) or _resp(404, {"error": "no such route"})
     if method == "POST" and path == "/deals":
         return _create(body, headers)
     m = _ACTION.match(path)

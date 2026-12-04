@@ -59,6 +59,9 @@ a { color: var(--azul); }
 .campo input { font: 400 16px/24px var(--display); width: 100%; min-height: 48px; padding: 0 var(--esp-3);
   border-radius: var(--radio-chico); border: 1px solid var(--linea); background: var(--papel-hundido); color: var(--tinta); }
 .campo input.precio { font-weight: 700; font-size: 20px; }
+.codigo { display: flex; gap: var(--esp-2); }
+.codigo input { flex: 1; min-width: 0; text-align: center; font: 700 22px/28px var(--mono, var(--display)); min-height: 56px; padding: 0;
+  border-radius: var(--radio-chico); border: 1px solid var(--linea); background: var(--papel-hundido); color: var(--tinta); }
 .ayuda { font-size: 14px; line-height: 20px; color: var(--tinta-suave); margin-top: 6px; }
 .error { color: var(--naranja-texto); font-size: 14px; line-height: 20px; margin-top: 6px; }
 

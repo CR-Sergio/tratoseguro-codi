@@ -6,6 +6,7 @@ ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?
 CRED#<credentialId> META                accountId
 CHALLENGE#<id>      META                kind, challenge, accountId, displayName, ttl (one use)
 SESSION#<sha256>    META                accountId, ttl
+ACCOUNT#<id>        SESSION#<sha256>    ttl (index: a password reset revokes every session of the account)
 DEAL#<id>           META                accounts {accountId: party}, linked {party: accountId}
 
 Session tokens are stored only as SHA-256. DynamoDB TTL deletes lazily, so every read also checks `ttl`."""
@@ -45,6 +46,7 @@ class Account:
     display_name: str
     created_at: int
     credentials: tuple[Credential, ...]
+    email: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +94,10 @@ class AccountStore:
         creds = tuple(
             Credential(str(c["id"]), int(c["alg"]), str(c["publicKey"]), int(c["signCount"])) for c in it["credentials"]
         )
-        return Account(account_id, str(it["displayName"]), int(it["createdAt"]), creds)
+        email = it.get("email")
+        return Account(
+            account_id, str(it["displayName"]), int(it["createdAt"]), creds, None if email is None else str(email)
+        )
 
     def account_for_credential(self, credential_id: str) -> str | None:
         r = self.db.get_item(TableName=self.table, Key=_item({"pk": f"CRED#{credential_id}", "sk": "META"}))
@@ -185,13 +190,13 @@ class AccountStore:
 
     # ---- sessions ----
     def put_session(self, token: str, account_id: str, now_s: int) -> None:
-        row = {
-            "pk": f"SESSION#{sha256_hex(token)}",
-            "sk": "META",
-            "accountId": account_id,
-            "ttl": now_s + SESSION_TTL_S,
-        }
-        self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
+        digest, ttl = sha256_hex(token), now_s + SESSION_TTL_S
+        self._transact(
+            [
+                self._put({"pk": f"SESSION#{digest}", "sk": "META", "accountId": account_id, "ttl": ttl}),
+                self._put({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{digest}", "ttl": ttl}),
+            ]
+        )
 
     def session_account(self, token: str, now_s: int) -> str | None:
         if not token:
@@ -202,10 +207,45 @@ class AccountStore:
         if "Item" not in r:
             return None
         it = _plain(r["Item"])
-        return str(it["accountId"]) if int(it["ttl"]) > now_s else None
+        if int(it["ttl"]) <= now_s:
+            return None
+        account_id, digest = str(it["accountId"]), sha256_hex(token)
+        indexed = self.db.get_item(
+            TableName=self.table,
+            Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{digest}"}),
+            ConsistentRead=True,
+        )
+        return account_id if "Item" in indexed else None  # no index row: a reset could not reach it, so refuse
 
     def end_session(self, token: str) -> None:
-        self.db.delete_item(TableName=self.table, Key=_item({"pk": f"SESSION#{sha256_hex(token)}", "sk": "META"}))
+        gone = self.db.delete_item(
+            TableName=self.table,
+            Key=_item({"pk": f"SESSION#{sha256_hex(token)}", "sk": "META"}),
+            ReturnValues="ALL_OLD",
+        )
+        if "Attributes" in gone:
+            account_id = str(_plain(gone["Attributes"])["accountId"])
+            self.db.delete_item(
+                TableName=self.table, Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{sha256_hex(token)}"})
+            )
+
+    def end_all_sessions(self, account_id: str) -> None:
+        """Every session of the account, through the index rows. Paged, so a long history is still emptied."""
+        start: dict[str, Any] | None = None
+        while True:
+            page = self.db.query(
+                TableName=self.table,
+                KeyConditionExpression="pk = :pk AND begins_with(sk, :p)",
+                ExpressionAttributeValues=_item({":pk": f"ACCOUNT#{account_id}", ":p": "SESSION#"}),
+                ConsistentRead=True,
+                **({"ExclusiveStartKey": start} if start else {}),
+            )
+            for row in map(_plain, page["Items"]):
+                self.db.delete_item(TableName=self.table, Key=_item({"pk": str(row["sk"]), "sk": "META"}))
+                self.db.delete_item(TableName=self.table, Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": row["sk"]}))
+            start = page.get("LastEvaluatedKey")
+            if not start:
+                return
 
     # ---- deals of an account ----
     def link(self, account_id: str, deal_id: str, role: Party, title: str, amount: str, now_ms: int) -> None:
