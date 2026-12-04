@@ -176,12 +176,13 @@ def test_the_mail_limit_does_not_depend_on_the_account_existing(env: Env) -> Non
     assert codes == [202, 202, 202, 429]
 
 
-def test_register_resend_and_forgot_share_the_mail_limit(env: Env) -> None:
+def test_sign_up_and_reset_mails_have_separate_limits(env: Env) -> None:
     pid = register()["pendingId"]
-    assert resend(ANA, pid)["http"] == 202 and forgot(ANA)["http"] == 202
+    assert [resend(ANA, pid)["http"] for _ in range(3)] == [202, 202, 429]
+    assert [forgot(ANA)["http"] for _ in range(4)] == [202, 202, 202, 429]
     sent = len(mailer().sent)
     assert register()["http"] == 429 and resend(ANA, pid)["http"] == 429 and forgot(ANA)["http"] == 429
-    assert len(mailer().sent) == sent
+    assert len(mailer().sent) == sent == 6
 
 
 def test_forgot_and_reset_revoke_older_sessions_and_sign_in_here(env: Env) -> None:
@@ -396,6 +397,26 @@ def test_a_pending_record_for_an_owned_email_verifies_to_409(env: Env, monkeypat
     assert mailer().sent[-1].code == ""  # the owner got the note, not this code
     assert verify(ANA, made["pendingId"], "123456")["http"] == 409
     assert login(password="otra contraseña larga")["http"] == 401 and login()["http"] == 200
+
+
+def test_strangers_registering_the_owners_email_do_not_block_the_owners_reset(env: Env) -> None:
+    verified_account(env)
+    env.clock[0] += 3600 * 1000  # a fresh hour, all of it for the strangers
+    assert [register(ANA, ATTACKER_PW, "Intruso", ip=f"6.6.6.{i}")["http"] for i in range(4)] == [202] * 3 + [429]
+    assert forgot(ANA)["http"] == 202
+    assert mailer().sent[-1].code != ""
+    assert reset(ANA, mailer().last_code(ANA), VICTIM_PW)["http"] == 200
+
+
+def test_one_ip_sends_at_most_ten_mails_an_hour(env: Env) -> None:
+    for ip in ("7.7.7.7", ""):  # a request without an IP counts under one fixed key
+        answers = [register(f"r{i}{ip}@correo.com", ip=ip)["http"] for i in range(6)]
+        answers += [
+            call("POST", "/auth/password/forgot", {"email": f"f{i}{ip}@correo.com"}, ip=ip)["http"] for i in range(6)
+        ]
+        assert answers == [202] * 10 + [429] * 2
+    assert len(mailer().sent) == 20
+    assert register("otra@correo.com", ip="8.8.8.8")["http"] == 202
 
 
 def test_a_session_without_its_index_row_is_refused(env: Env) -> None:

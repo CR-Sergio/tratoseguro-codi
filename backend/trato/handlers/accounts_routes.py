@@ -8,7 +8,7 @@ import json
 import secrets
 import sys
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 from trato.adapters.accounts import Account, AccountConflict, ChallengeKind, Credential
@@ -244,7 +244,7 @@ def _login_verify(body: Body) -> Response:
 
 # ---- email and password (docs/design/email-accounts-and-hiding.md, section 1) ----
 LOGIN_WINDOW_S, MAIL_WINDOW_S = 15 * 60, 3600
-LOGIN_PER_EMAIL, LOGIN_PER_IP, MAILS_PER_EMAIL = 5, 20, 3
+LOGIN_PER_EMAIL, LOGIN_PER_IP, MAILS_PER_INBOX, MAILS_PER_IP = 5, 20, 3, 10
 _SENT = resp(202, {"sent": True})
 _TOO_MANY = resp(429, {"error": "RATE_LIMITED", "detail": "Demasiados intentos. Espera un rato e inténtalo de nuevo."})
 _BAD_LOGIN = resp(401, {"error": "LOGIN_FAILED", "detail": "Correo o contraseña incorrectos."})
@@ -275,9 +275,17 @@ def _mail_code(email: str, code: str, what: str) -> None:
     )
 
 
-def _may_mail(email: str) -> bool:
+MailBudget = Literal["signup", "reset"]
+
+
+def _may_mail(budget: MailBudget, email: str, ip: str) -> bool:
+    """Sign-up and reset mails have separate budgets per inbox, so strangers registering an owner's email cannot
+    block the owner's reset. The IP is counted first, so a caller over its own limit burns no inbox's budget."""
     deps = wiring.get()
-    return deps.email.take("mail", email, MAILS_PER_EMAIL, MAIL_WINDOW_S, deps.now_ms() // 1000)
+    now_s = deps.now_ms() // 1000
+    return deps.email.take("mail-ip", ip or "unknown", MAILS_PER_IP, MAIL_WINDOW_S, now_s) and deps.email.take(
+        f"mail-{budget}", email, MAILS_PER_INBOX, MAIL_WINDOW_S, now_s
+    )
 
 
 def _credentials(body: Body) -> tuple[str, str] | Response:
@@ -318,7 +326,7 @@ def _start_pending(email: str, pending: Pending) -> Response:
     return resp(202, {"sent": True, "pendingId": pending_id})
 
 
-def _email_register(body: Body) -> Response:
+def _email_register(body: Body, ip: str) -> Response:
     """Always one mail and the same 202: a code for the new pending record, or a note to a verified owner."""
     name = _display_name(body)
     if name is None:
@@ -328,7 +336,7 @@ def _email_register(body: Body) -> Response:
         return got
     email, password = got
     hashed = hash_password(password)  # always paid, so a taken email costs the same as a new one
-    if not _may_mail(email):
+    if not _may_mail("signup", email, ip):
         return _TOO_MANY
     return _start_pending(email, Pending(hashed, NewAccount(name)))
 
@@ -355,13 +363,13 @@ def _email_verify(body: Body) -> Response:
     return _BAD_CODE if account is None else _start_session(account)
 
 
-def _email_resend(body: Body) -> Response:
+def _email_resend(body: Body, ip: str) -> Response:
     """A new mail for a pending record this browser knows; nothing for an unknown one. The same 202 always."""
     deps = wiring.get()
     email = normalize_email(body.get("email"))
     if email is None:
         return _BAD_EMAIL
-    if not _may_mail(email):
+    if not _may_mail("signup", email, ip):
         return _TOO_MANY
     pending_id, code = _pending_id(body), new_code()
     if pending_id is not None and deps.email.recode_pending(email, pending_id, code, deps.now_ms() // 1000):
@@ -369,13 +377,13 @@ def _email_resend(body: Body) -> Response:
     return _SENT
 
 
-def _password_forgot(body: Body) -> Response:
+def _password_forgot(body: Body, ip: str) -> Response:
     """Always one mail and the same 202: a reset code for an owner, or a note that there is no account."""
     deps = wiring.get()
     email = normalize_email(body.get("email"))
     if email is None:
         return _BAD_EMAIL
-    if not _may_mail(email):
+    if not _may_mail("reset", email, ip):
         return _TOO_MANY
     if deps.email.get(email) is not None:
         code = new_code()
@@ -430,7 +438,7 @@ def _password_reset(body: Body) -> Response:
     return _start_session(account)
 
 
-def _me_email(account: Account, body: Body) -> Response:
+def _me_email(account: Account, body: Body, ip: str) -> Response:
     """Add email and password to a signed-in passkey account: a pending record bound to it, linked by verify."""
     if account.email is not None:
         return resp(409, {"error": "EMAIL_EXISTS", "detail": "Tu cuenta ya tiene un correo."})
@@ -439,7 +447,7 @@ def _me_email(account: Account, body: Body) -> Response:
         return got
     email, password = got
     hashed = hash_password(password)
-    if not _may_mail(email):
+    if not _may_mail("signup", email, ip):
         return _TOO_MANY
     return _start_pending(email, Pending(hashed, ExistingAccount(account.id)))
 
@@ -501,15 +509,15 @@ def handle(method: str, path: str, body: Body, headers: dict[str, str], ip: str 
     if method == "POST" and path == "/auth/login/verify":
         return _login_verify(body)
     if method == "POST" and path == "/auth/email/register":
-        return _email_register(body)
+        return _email_register(body, ip)
     if method == "POST" and path == "/auth/email/verify":
         return _email_verify(body)
     if method == "POST" and path == "/auth/email/resend":
-        return _email_resend(body)
+        return _email_resend(body, ip)
     if method == "POST" and path == "/auth/email/login":
         return _email_login(body, ip)
     if method == "POST" and path == "/auth/password/forgot":
-        return _password_forgot(body)
+        return _password_forgot(body, ip)
     if method == "POST" and path == "/auth/password/reset":
         return _password_reset(body)
     if method == "POST" and path == "/auth/logout":
@@ -531,7 +539,7 @@ def handle(method: str, path: str, body: Body, headers: dict[str, str], ip: str 
     if method == "GET" and path == "/me/deals":
         return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in _my_deals(account.id)]})
     if method == "POST" and path == "/me/email":
-        return _me_email(account, body)
+        return _me_email(account, body, ip)
     if method == "POST" and path == "/me/devices/options":
         return _creation_options("device", account.id, account.display_name, list(account.credentials))
     if method == "POST" and path == "/me/devices/verify":
