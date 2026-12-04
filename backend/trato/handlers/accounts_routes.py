@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from trato.adapters.accounts import Account, AccountConflict, ChallengeKind, Credential
-from trato.adapters.email_accounts import CodeKind
+from trato.adapters.email_accounts import ExistingAccount, NewAccount, Pending
 from trato.adapters.passwords import (
     DUMMY_HASH,
     hash_password,
@@ -249,30 +249,30 @@ _SENT = resp(202, {"sent": True})
 _TOO_MANY = resp(429, {"error": "RATE_LIMITED", "detail": "Demasiados intentos. Espera un rato e inténtalo de nuevo."})
 _BAD_LOGIN = resp(401, {"error": "LOGIN_FAILED", "detail": "Correo o contraseña incorrectos."})
 _BAD_CODE = resp(400, {"error": "CODE_INVALID", "detail": "Ese código no sirve. Revisa los números o pide uno nuevo."})
-_NOT_VERIFIED = resp(
-    403, {"error": "EMAIL_NOT_VERIFIED", "detail": "Falta confirmar tu correo con el código que te enviamos."}
+_TAKEN = resp(
+    409,
+    {"error": "EMAIL_EXISTS", "detail": "Ese correo ya tiene una cuenta, o tu cuenta ya tiene correo. Entra con él."},
 )
 _BAD_EMAIL = resp(400, {"error": "EMAIL_INVALID", "detail": "Escribe un correo válido, por ejemplo ana@correo.com."})
+_IGNORE = "Si tú no lo pediste, ignora este mensaje."
 
 
-def _send_code(email: str, kind: CodeKind) -> None:
-    """Make a code and mail it. A failed send is logged without the code and never changes the answer, so
-    the response cannot tell a real address from an invented one."""
-    deps = wiring.get()
-    code = new_code()
-    deps.email.put_code(email, kind, code, deps.now_ms() // 1000)
-    what = "confirmar tu correo" if kind == "VERIFY" else "cambiar tu contraseña"
-    mail = Mail(
-        email,
-        f"Tu código de TratoSeguro: {code}",
-        f"Usa este código para {what}: {code}\n\nVale 10 minutos y sirve una sola vez. "
-        "Si tú no lo pediste, ignora este mensaje.",
-        code,
-    )
+def _mail(to: str, subject: str, body: str, code: str = "") -> None:
+    """A failed send is logged without its content and never changes the answer, so the response cannot tell a
+    real address from an invented one."""
     try:
-        deps.mailer.send(mail)
+        wiring.get().mailer.send(Mail(to, subject, body, code))
     except Exception as e:
         sys.stderr.write(f"mail not sent: {type(e).__name__}\n")
+
+
+def _mail_code(email: str, code: str, what: str) -> None:
+    _mail(
+        email,
+        f"Tu código de TratoSeguro: {code}",
+        f"Usa este código para {what}: {code}\n\nVale 10 minutos y sirve una sola vez. {_IGNORE}",
+        code,
+    )
 
 
 def _may_mail(email: str) -> bool:
@@ -290,7 +290,21 @@ def _credentials(body: Body) -> tuple[str, str] | Response:
     return email, str(body["password"])
 
 
+def _pending_id(body: Body) -> str | None:
+    raw = body.get("pendingId")
+    return raw if isinstance(raw, str) and 1 <= len(raw) <= 64 else None
+
+
+def _start_pending(email: str, pending: Pending) -> Response:
+    deps = wiring.get()
+    pending_id, code = secrets.token_urlsafe(16), new_code()
+    deps.email.put_pending(email, pending_id, pending, code, deps.now_ms() // 1000)
+    _mail_code(email, code, "confirmar tu correo")
+    return resp(202, {"sent": True, "pendingId": pending_id})
+
+
 def _email_register(body: Body) -> Response:
+    """Always one mail and the same 202: a code for a new pending record, or a note to a verified owner."""
     deps = wiring.get()
     name = _display_name(body)
     if name is None:
@@ -302,38 +316,71 @@ def _email_register(body: Body) -> Response:
     hashed = hash_password(password)  # always paid, so a taken email costs the same as a new one
     if not _may_mail(email):
         return _TOO_MANY
-    try:
-        deps.email.create_with_account(email, secrets.token_urlsafe(16), name, hashed, deps.now_ms())
-    except AccountConflict:
-        return _SENT  # taken: say nothing, change nothing
-    _send_code(email, "VERIFY")
-    return _SENT
+    if deps.email.get(email) is None:
+        return _start_pending(email, Pending(hashed, NewAccount(name)))
+    _mail(
+        email,
+        "Ya tienes cuenta en TratoSeguro",
+        f"Alguien quiso crear una cuenta con este correo, pero ya tienes una. Entra con tu correo y contraseña, "
+        f"o usa “¿Olvidaste tu contraseña?”. {_IGNORE}",
+    )
+    return resp(202, {"sent": True, "pendingId": secrets.token_urlsafe(16)})  # never stored: verify finds nothing
 
 
 def _email_verify(body: Body) -> Response:
+    """The code mailed for this browser's pending record makes the inbox's owner, and only then."""
     deps = wiring.get()
-    email = normalize_email(body.get("email"))
-    if email is None or not deps.email.take_code(email, "VERIFY", body.get("code"), deps.now_ms() // 1000):
+    email, pending_id = normalize_email(body.get("email")), _pending_id(body)
+    if email is None or pending_id is None:
         return _BAD_CODE
-    row = deps.email.get(email)
-    account = None if row is None else deps.accounts.get(row.account_id)
-    if row is None or account is None:
+    pending = deps.email.take_pending(email, pending_id, body.get("code"), deps.now_ms() // 1000)
+    if pending is None:
         return _BAD_CODE
-    deps.email.verify(email, row.account_id, deps.now_ms())
-    return _start_session(deps.accounts.get(row.account_id) or account)
+    match pending.claim:
+        case NewAccount():
+            account_id = secrets.token_urlsafe(16)
+        case ExistingAccount(existing):
+            account_id = existing
+    try:
+        deps.email.link(email, pending, account_id, deps.now_ms())
+    except AccountConflict:
+        return _TAKEN  # this person just proved they read the inbox, so saying so reveals nothing
+    account = deps.accounts.get(account_id)
+    return _BAD_CODE if account is None else _start_session(account)
 
 
-def _email_resend(body: Body, kind: CodeKind) -> Response:
-    """Resend (VERIFY, only while unverified) and forgot-password (RESET): the same 202 whatever exists."""
+def _email_resend(body: Body) -> Response:
+    """A new code for a pending record this browser knows; nothing for an unknown one. The same 202 always."""
     deps = wiring.get()
     email = normalize_email(body.get("email"))
     if email is None:
         return _BAD_EMAIL
     if not _may_mail(email):
         return _TOO_MANY
-    row = deps.email.get(email)
-    if row is not None and (kind == "RESET" or not row.verified):
-        _send_code(email, kind)
+    pending_id, code = _pending_id(body), new_code()
+    if pending_id is not None and deps.email.recode_pending(email, pending_id, code, deps.now_ms() // 1000):
+        _mail_code(email, code, "confirmar tu correo")
+    return _SENT
+
+
+def _password_forgot(body: Body) -> Response:
+    """Always one mail and the same 202: a reset code for an owner, or a note that there is no account."""
+    deps = wiring.get()
+    email = normalize_email(body.get("email"))
+    if email is None:
+        return _BAD_EMAIL
+    if not _may_mail(email):
+        return _TOO_MANY
+    if deps.email.get(email) is not None:
+        code = new_code()
+        deps.email.put_reset_code(email, code, deps.now_ms() // 1000)
+        _mail_code(email, code, "cambiar tu contraseña")
+    else:
+        _mail(
+            email,
+            "No hay cuenta de TratoSeguro con este correo",
+            f"Alguien pidió cambiar la contraseña de este correo, pero no tiene cuenta. Puedes crear una. {_IGNORE}",
+        )
     return _SENT
 
 
@@ -349,14 +396,12 @@ def _email_login(body: Body, ip: str) -> Response:
         return _TOO_MANY
     row = deps.email.get(email)
     right = verify_password(password, DUMMY_HASH if row is None else row.password_hash)
-    if row is None or not right:
+    account = None if row is None or not right else deps.accounts.get(row.account_id)
+    if account is None:
         return _BAD_LOGIN
     deps.email.refund("login-email", email, LOGIN_WINDOW_S, now_s)  # a right password is not a failed try
     deps.email.refund("login-ip", who, LOGIN_WINDOW_S, now_s)
-    if not row.verified:
-        return _NOT_VERIFIED
-    account = deps.accounts.get(row.account_id)
-    return _BAD_LOGIN if account is None else _start_session(account)
+    return _start_session(account)
 
 
 def _password_reset(body: Body) -> Response:
@@ -368,21 +413,19 @@ def _password_reset(body: Body) -> Response:
     if problem is not None:
         return resp(400, {"error": "PASSWORD_INVALID", "detail": problem})
     hashed = hash_password(str(body["password"]))
-    if not deps.email.take_code(email, "RESET", body.get("code"), deps.now_ms() // 1000):
+    if not deps.email.take_reset_code(email, body.get("code"), deps.now_ms() // 1000):
         return _BAD_CODE
     row = deps.email.get(email)
     account = None if row is None else deps.accounts.get(row.account_id)
     if row is None or account is None:
         return _BAD_CODE
     deps.email.set_password(email, hashed)
-    deps.email.verify(email, row.account_id, deps.now_ms())  # the code reached this inbox
     deps.accounts.end_all_sessions(row.account_id)
-    return _start_session(deps.accounts.get(row.account_id) or account)
+    return _start_session(account)
 
 
 def _me_email(account: Account, body: Body) -> Response:
-    """Add email and password to a signed-in passkey account. It takes effect after /auth/email/verify."""
-    deps = wiring.get()
+    """Add email and password to a signed-in passkey account: a pending record bound to it, linked by verify."""
     if account.email is not None:
         return resp(409, {"error": "EMAIL_EXISTS", "detail": "Tu cuenta ya tiene un correo."})
     got = _credentials(body)
@@ -392,12 +435,7 @@ def _me_email(account: Account, body: Body) -> Response:
     hashed = hash_password(password)
     if not _may_mail(email):
         return _TOO_MANY
-    try:
-        deps.email.create_for_account(email, account.id, hashed, deps.now_ms())
-    except AccountConflict:
-        return _SENT
-    _send_code(email, "VERIFY")
-    return _SENT
+    return _start_pending(email, Pending(hashed, ExistingAccount(account.id)))
 
 
 def _logout(headers: dict[str, str]) -> Response:
@@ -461,11 +499,11 @@ def handle(method: str, path: str, body: Body, headers: dict[str, str], ip: str 
     if method == "POST" and path == "/auth/email/verify":
         return _email_verify(body)
     if method == "POST" and path == "/auth/email/resend":
-        return _email_resend(body, "VERIFY")
+        return _email_resend(body)
     if method == "POST" and path == "/auth/email/login":
         return _email_login(body, ip)
     if method == "POST" and path == "/auth/password/forgot":
-        return _email_resend(body, "RESET")
+        return _password_forgot(body)
     if method == "POST" and path == "/auth/password/reset":
         return _password_reset(body)
     if method == "POST" and path == "/auth/logout":

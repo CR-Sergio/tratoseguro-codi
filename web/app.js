@@ -601,8 +601,9 @@ function entrar(id, email = "") {
       account.signIn(r.session, r.account.displayName);
       await finishSignIn();
     } catch (e) {
-      if (e instanceof ApiError && e.code === "EMAIL_NOT_VERIFIED") return revisaCorreo(id, { email: addr, mode: "verify", resend: true });
-      err.textContent = authMessage(e);
+      err.replaceChildren(authMessage(e));
+      if (e instanceof ApiError && e.code === "LOGIN_FAILED")
+        err.append(h("br"), h("small", { class: "suave" }, "Si tu cuenta es nueva, primero confirma tu correo con el código que te mandamos."));
       submit.disabled = false;
     }
   });
@@ -630,8 +631,8 @@ function crearCuenta(id) {
     if (!val(name)) return (err.textContent = "Escribe cómo te llamas, por ejemplo “Ana”.");
     submit.disabled = true;
     try {
-      await api.emailRegister(val(mail), pass.querySelector("input").value, val(name));
-      revisaCorreo(id, { email: val(mail), mode: "verify" });
+      const { pendingId } = await api.emailRegister(val(mail), pass.querySelector("input").value, val(name));
+      revisaCorreo(id, { email: val(mail), mode: "verify", pendingId });
     } catch (e) {
       err.textContent = authMessage(e);
       submit.disabled = false;
@@ -694,7 +695,8 @@ function codeBoxes() {
   return { el: h("div", { class: "codigo" }, boxes), value: () => boxes.map((b) => b.value).join(""), focus: () => boxes[0].focus() };
 }
 
-function revisaCorreo(id, { email, mode, resend = false }) {
+// `pendingId` names this browser's own registration: only its code confirms the email.
+function revisaCorreo(id, { email, mode, pendingId = "" }) {
   drawTabs(null);
   const reset = mode === "reset";
   const boxes = codeBoxes();
@@ -711,7 +713,7 @@ function revisaCorreo(id, { email, mode, resend = false }) {
   again.addEventListener("click", async () => {
     again.disabled = true;
     try {
-      await (reset ? api.passwordForgot(email) : api.emailResend(email));
+      await (reset ? api.passwordForgot(email) : api.emailResend(email, pendingId));
       toast("Listo, te mandamos otro código.");
       wait = 60;
       tick();
@@ -729,7 +731,7 @@ function revisaCorreo(id, { email, mode, resend = false }) {
     try {
       const r = reset
         ? await api.passwordReset(email, code, pass.querySelector("input").value)
-        : await api.emailVerify(email, code);
+        : await api.emailVerify(email, pendingId, code);
       account.signIn(r.session, r.account.displayName);
       await finishSignIn();
     } catch (e) {
@@ -740,7 +742,6 @@ function revisaCorreo(id, { email, mode, resend = false }) {
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("h1", {}, "Revisa tu correo"),
     h("p", { class: "chico" }, `Mandamos un código de 6 números a ${email}. Vale 10 minutos y sirve una sola vez. Si no lo ves, mira en spam.`),
-    resend ? h("p", { class: "aviso aviso-alerta" }, "Tu correo aún no está confirmado. Pide un código nuevo con “Reenviar”.") : null,
     form, h("div", { class: "centro pila" }, again, backLink(id, "Empezar de nuevo"))));
   tick();
   boxes.focus();
@@ -883,6 +884,7 @@ function addEmailCard() {
   const confirm = h("button", { class: "btn btn-principal btn-ancho", type: "button" }, "Confirmar correo");
   const sent = h("div", { class: "pila", hidden: true }, h("p", { class: "chico" }, "Te mandamos un código de 6 números. Escríbelo aquí."), boxes.el, confirm);
   const addr = () => mail.querySelector("input").value.trim();
+  let pendingId = "";
   const form = h("form", { class: "pila", novalidate: true }, mail, pass,
     h("p", { class: "ayuda" }, "Para entrar sin huella. Mínimo 10 caracteres."), err, send);
   form.addEventListener("submit", async (ev) => {
@@ -890,7 +892,7 @@ function addEmailCard() {
     err.textContent = "";
     send.disabled = true;
     try {
-      await api.addEmail(addr(), pass.querySelector("input").value);
+      ({ pendingId } = await api.addEmail(addr(), pass.querySelector("input").value));
       sent.hidden = false;
       boxes.focus();
     } catch (e) {
@@ -901,7 +903,7 @@ function addEmailCard() {
   confirm.addEventListener("click", async () => {
     confirm.disabled = true;
     try {
-      const r = await api.emailVerify(addr(), boxes.value());
+      const r = await api.emailVerify(addr(), pendingId, boxes.value());
       account.signIn(r.session, r.account.displayName);
       toast("Listo. Ya puedes entrar con tu correo.");
       route();

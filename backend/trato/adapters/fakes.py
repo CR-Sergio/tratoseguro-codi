@@ -79,4 +79,4 @@ class FakeMailer:
             self.on_send(mail)
 
     def last_code(self, to: str) -> str:
-        return next(m.code for m in reversed(self.sent) if m.to == to)
+        return next(m.code for m in reversed(self.sent) if m.to == to and m.code)

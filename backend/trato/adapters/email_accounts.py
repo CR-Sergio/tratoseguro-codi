@@ -1,16 +1,19 @@
 """Email and password on the deal table (design: docs/design/email-accounts-and-hiding.md, section 1).
 
-pk                      sk              what
-EMAIL#<email>           META            accountId, passwordHash, createdAt, verifiedAt? (one account per email)
-CODE#<sha256(email)>    VERIFY|RESET    codeHash, tries, ttl
-RATE#<kind>#<key>       <window start>  count, ttl
+pk                          sk              what
+EMAIL#<email>               META            accountId, passwordHash, verifiedAt; written only by a right verify
+PENDING#<sha256(email)>     <pendingId>     passwordHash, displayName | accountId, codeHash, tries, expires, ttl
+CODE#<sha256(email)>        RESET           codeHash, tries, expires, ttl (only for an email with an owner)
+RATE#<kind>#<key>           <window start>  count, ttl
 
-Nothing here holds a password, a code or a token in clear. DynamoDB TTL deletes lazily, so reads also check `ttl`."""
+Only a verified email owns an address: a registration is a pending record until someone types the code
+mailed for that very record. Nothing here holds a password, a code or a token in clear. DynamoDB TTL deletes
+lazily, so reads also check the times."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from botocore.exceptions import ClientError
 
@@ -19,8 +22,8 @@ from trato.adapters.passwords import code_hash
 from trato.adapters.store import _item, _plain
 
 CODE_TTL_S = 10 * 60
+PENDING_TTL_S = 24 * 3600
 MAX_TRIES = 5
-CodeKind = Literal["VERIFY", "RESET"]
 CONDITION_FAILED = "ConditionalCheckFailedException"
 
 
@@ -28,14 +31,34 @@ CONDITION_FAILED = "ConditionalCheckFailedException"
 class EmailRow:
     account_id: str
     password_hash: str
-    verified: bool
+
+
+@dataclass(frozen=True, slots=True)
+class NewAccount:
+    display_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExistingAccount:
+    """A signed-in passkey account adding an email and a password."""
+
+    account_id: str
+
+
+Claim = NewAccount | ExistingAccount
+
+
+@dataclass(frozen=True, slots=True)
+class Pending:
+    password_hash: str
+    claim: Claim
 
 
 class EmailStore:
     def __init__(self, table: str, client: Any) -> None:
         self.table, self.db = table, client
 
-    # ---- email rows ----
+    # ---- verified owners ----
     def get(self, email: str) -> EmailRow | None:
         r = self.db.get_item(
             TableName=self.table, Key=_item({"pk": f"EMAIL#{email}", "sk": "META"}), ConsistentRead=True
@@ -43,50 +66,30 @@ class EmailStore:
         if "Item" not in r:
             return None
         it = _plain(r["Item"])
-        return EmailRow(str(it["accountId"]), str(it["passwordHash"]), "verifiedAt" in it)
+        return EmailRow(str(it["accountId"]), str(it["passwordHash"]))
 
-    def create_with_account(self, email: str, account_id: str, name: str, password_hash: str, now_ms: int) -> None:
-        """A new unverified account and its email, together or not at all. AccountConflict if the email is taken."""
-        account = {"pk": f"ACCOUNT#{account_id}", "sk": "META", "displayName": name, "createdAt": now_ms,
-                   "credentials": [], "email": email}  # fmt: skip
-        self._transact([self._put(account), self._put(self._email_row(email, account_id, password_hash, now_ms))])
-
-    def create_for_account(self, email: str, account_id: str, password_hash: str, now_ms: int) -> None:
-        """An unverified email for an account that already exists (a passkey account). AccountConflict if taken."""
-        row = self._put(self._email_row(email, account_id, password_hash, now_ms))
-        guard = {
-            "ConditionCheck": {
-                "TableName": self.table,
-                "Key": _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
-                "ConditionExpression": "attribute_exists(pk) AND attribute_not_exists(email)",
-            }
-        }
-        self._transact([row, guard])
-
-    def verify(self, email: str, account_id: str, now_ms: int) -> None:
-        """Mark the email verified and show it on the account. Idempotent."""
-        self._transact(
-            [
-                {
+    def link(self, email: str, pending: Pending, account_id: str, now_ms: int) -> None:
+        """Make the inbox's owner: the email row and its account, together or not at all. AccountConflict when
+        the email already has an owner, or the passkey account already has an email."""
+        row = {"pk": f"EMAIL#{email}", "sk": "META", "accountId": account_id,
+               "passwordHash": pending.password_hash, "createdAt": now_ms, "verifiedAt": now_ms}  # fmt: skip
+        account_key = _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"})
+        match pending.claim:
+            case NewAccount(name):
+                account = {"pk": f"ACCOUNT#{account_id}", "sk": "META", "displayName": name, "createdAt": now_ms,
+                           "credentials": [], "email": email}  # fmt: skip
+                second = self._put(account)
+            case ExistingAccount():
+                second = {
                     "Update": {
                         "TableName": self.table,
-                        "Key": _item({"pk": f"EMAIL#{email}", "sk": "META"}),
-                        "UpdateExpression": "SET verifiedAt = if_not_exists(verifiedAt, :now)",
-                        "ConditionExpression": "attribute_exists(pk)",
-                        "ExpressionAttributeValues": _item({":now": now_ms}),
-                    }
-                },
-                {
-                    "Update": {
-                        "TableName": self.table,
-                        "Key": _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+                        "Key": account_key,
                         "UpdateExpression": "SET email = :e",
-                        "ConditionExpression": "attribute_exists(pk)",
+                        "ConditionExpression": "attribute_exists(pk) AND attribute_not_exists(email)",
                         "ExpressionAttributeValues": _item({":e": email}),
                     }
-                },
-            ]
-        )
+                }
+        self._transact([self._put(row), second])
 
     def set_password(self, email: str, password_hash: str) -> None:
         self.db.update_item(
@@ -97,45 +100,87 @@ class EmailStore:
             ExpressionAttributeValues=_item({":h": password_hash}),
         )
 
-    # ---- codes: hashed, short-lived, five tries, one use ----
-    def put_code(self, email: str, kind: CodeKind, code: str, now_s: int) -> None:
+    # ---- pending registrations: one per register or /me/email, never blocking another ----
+    def put_pending(self, email: str, pending_id: str, pending: Pending, code: str, now_s: int) -> None:
+        match pending.claim:
+            case NewAccount(name):
+                whose: dict[str, Any] = {"displayName": name}
+            case ExistingAccount(account_id):
+                whose = {"accountId": account_id}
+        row = {"pk": f"PENDING#{_digest(email)}", "sk": pending_id, "passwordHash": pending.password_hash,
+               **whose, **_fresh(email, code, now_s), "ttl": now_s + PENDING_TTL_S}  # fmt: skip
+        self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
+
+    def recode_pending(self, email: str, pending_id: str, code: str, now_s: int) -> bool:
+        """A new code for a pending record that exists; False (and nothing written) for an unknown one."""
+        fresh = _fresh(email, code, now_s)
+        try:
+            self.db.update_item(
+                TableName=self.table,
+                Key=_item({"pk": f"PENDING#{_digest(email)}", "sk": pending_id}),
+                UpdateExpression="SET codeHash = :h, tries = :zero, expires = :exp",
+                ConditionExpression="attribute_exists(pk) AND #t > :now",
+                ExpressionAttributeNames={"#t": "ttl"},
+                ExpressionAttributeValues=_item(
+                    {":h": fresh["codeHash"], ":zero": 0, ":exp": fresh["expires"], ":now": now_s}
+                ),
+            )
+        except ClientError as e:
+            if _code(e) != CONDITION_FAILED:
+                raise
+            return False
+        return True
+
+    def take_pending(self, email: str, pending_id: str, code: object, now_s: int) -> Pending | None:
+        """The pending record, consumed, when `code` is the one mailed for it; None otherwise."""
+        it = self._take({"pk": f"PENDING#{_digest(email)}", "sk": pending_id}, email, code, now_s)
+        if it is None:
+            return None
+        claim: Claim = (
+            ExistingAccount(str(it["accountId"])) if "accountId" in it else NewAccount(str(it["displayName"]))
+        )
+        return Pending(str(it["passwordHash"]), claim)
+
+    # ---- reset codes: hashed, short-lived, five tries, one use ----
+    def put_reset_code(self, email: str, code: str, now_s: int) -> None:
         """A new code replaces the old one and resets its tries."""
-        row = {"pk": f"CODE#{_digest(email)}", "sk": kind, "codeHash": code_hash(email, code), "tries": 0,
-               "ttl": now_s + CODE_TTL_S}  # fmt: skip
+        row = {"pk": f"CODE#{_digest(email)}", "sk": "RESET", **_fresh(email, code, now_s), "ttl": now_s + CODE_TTL_S}
         self.db.put_item(TableName=self.table, Item=_item(row))
 
-    def take_code(self, email: str, kind: CodeKind, code: object, now_s: int) -> bool:
+    def take_reset_code(self, email: str, code: object, now_s: int) -> bool:
+        return self._take({"pk": f"CODE#{_digest(email)}", "sk": "RESET"}, email, code, now_s) is not None
+
+    def _take(self, key: dict[str, str], email: str, code: object, now_s: int) -> dict[str, Any] | None:
         """The try is counted before the code is compared, in one conditional write, so parallel guesses cannot
         beat the limit. A right code is deleted in the same breath it is accepted: it works once."""
-        key = _item({"pk": f"CODE#{_digest(email)}", "sk": kind})
         try:
             r = self.db.update_item(
                 TableName=self.table,
-                Key=key,
+                Key=_item(key),
                 UpdateExpression="SET tries = tries + :one",
-                ConditionExpression="attribute_exists(pk) AND tries < :max AND #t > :now",
-                ExpressionAttributeNames={"#t": "ttl"},
+                ConditionExpression="attribute_exists(pk) AND tries < :max AND expires > :now",
                 ExpressionAttributeValues=_item({":one": 1, ":max": MAX_TRIES, ":now": now_s}),
                 ReturnValues="ALL_NEW",
             )
         except ClientError as e:
             if _code(e) != CONDITION_FAILED:
                 raise
-            return False
-        if not isinstance(code, str) or _plain(r["Attributes"])["codeHash"] != code_hash(email, code):
-            return False
+            return None
+        it = _plain(r["Attributes"])
+        if not isinstance(code, str) or it["codeHash"] != code_hash(email, code):
+            return None
         try:
             self.db.delete_item(
                 TableName=self.table,
-                Key=key,
+                Key=_item(key),
                 ConditionExpression="codeHash = :h",
                 ExpressionAttributeValues=_item({":h": code_hash(email, code)}),
             )
         except ClientError as e:
             if _code(e) != CONDITION_FAILED:
                 raise
-            return False  # another request used it first
-        return True
+            return None  # another request used it first
+        return it
 
     # ---- rate limits: fixed windows, counted before the work so parallel requests cannot slip past ----
     def take(self, kind: str, key: str, limit: int, window_s: int, now_s: int) -> bool:
@@ -163,10 +208,6 @@ class EmailStore:
         )
 
     # ---- plumbing ----
-    def _email_row(self, email: str, account_id: str, password_hash: str, now_ms: int) -> dict[str, Any]:
-        return {"pk": f"EMAIL#{email}", "sk": "META", "accountId": account_id, "passwordHash": password_hash,
-                "createdAt": now_ms}  # fmt: skip
-
     def _put(self, row: dict[str, Any]) -> dict[str, Any]:
         return {"Put": {"TableName": self.table, "Item": _item(row), "ConditionExpression": "attribute_not_exists(pk)"}}
 
@@ -179,6 +220,10 @@ class EmailStore:
             raise AccountConflict(
                 ",".join(str(r.get("Code")) for r in e.response.get("CancellationReasons", []))
             ) from e
+
+
+def _fresh(email: str, code: str, now_s: int) -> dict[str, Any]:
+    return {"codeHash": code_hash(email, code), "tries": 0, "expires": now_s + CODE_TTL_S}
 
 
 def _digest(email: str) -> str:

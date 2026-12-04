@@ -46,12 +46,13 @@ class SchedulerPort(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Mail:
-    """One plain-text email. `code` is the six digits inside it, kept apart so tests and the dev server can read it."""
+    """One plain-text email. `code` is the six digits inside it, if any, kept apart so tests and the dev server can
+    read it."""
 
     to: str
     subject: str
     body: str
-    code: str
+    code: str = ""
 
 
 class Mailer(Protocol):

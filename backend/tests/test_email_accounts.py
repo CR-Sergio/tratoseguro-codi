@@ -40,26 +40,40 @@ def register(email: str = ANA, password: str = PW, name: str = "Ana", ip: str = 
     return call("POST", "/auth/email/register", {"email": email, "password": password, "displayName": name}, ip=ip)
 
 
-def verify(email: str = ANA, code: str | None = None) -> dict[str, Any]:
+def verify(email: str, pending_id: object, code: str | None = None) -> dict[str, Any]:
     code = mailer().last_code(email) if code is None else code
-    return call("POST", "/auth/email/verify", {"email": email, "code": code})
+    return call("POST", "/auth/email/verify", {"email": email, "pendingId": pending_id, "code": code})
+
+
+def resend(email: str, pending_id: object) -> dict[str, Any]:
+    return call("POST", "/auth/email/resend", {"email": email, "pendingId": pending_id})
+
+
+def forgot(email: str) -> dict[str, Any]:
+    return call("POST", "/auth/password/forgot", {"email": email})
+
+
+def reset(email: str, code: str, password: str) -> dict[str, Any]:
+    return call("POST", "/auth/password/reset", {"email": email, "code": code, "password": password})
 
 
 def login(email: str = ANA, password: str = PW, ip: str = "1.1.1.1") -> dict[str, Any]:
     return call("POST", "/auth/email/login", {"email": email, "password": password}, ip=ip)
 
 
-def verified_account(env: Env) -> str:
-    assert register()["http"] == 202
-    made = verify()
+def verified_account(env: Env, email: str = ANA, password: str = PW) -> str:
+    pending = register(email, password)
+    assert pending["http"] == 202
+    made = verify(email, pending.get("pendingId"))
     assert made["http"] == 200
     return str(made["session"])
 
 
 def test_register_verify_sign_out_sign_in(env: Env) -> None:
-    assert register() == {"sent": True, "http": 202}
-    assert login()["http"] == 403  # right password, email not confirmed yet
-    made = verify()
+    pending = register()
+    assert pending["http"] == 202 and pending["sent"] is True and len(pending["pendingId"]) >= 16
+    assert login()["http"] == 401  # nothing owns the email until it is confirmed
+    made = verify(ANA, pending["pendingId"])
     assert made["http"] == 200 and made["account"]["email"] == "an***@correo.com"
     assert call("GET", "/me", session=made["session"])["account"]["displayName"] == "Ana"
     assert call("POST", "/auth/logout", session=made["session"])["http"] == 200
@@ -69,37 +83,38 @@ def test_register_verify_sign_out_sign_in(env: Env) -> None:
 
 
 def test_wrong_and_expired_and_exhausted_codes(env: Env) -> None:
-    register()
+    pid = register()["pendingId"]
     real = mailer().last_code(ANA)
     wrong = "000000" if real != "000000" else "111111"
     for _ in range(5):
-        assert verify(code=wrong)["http"] == 400
-    dead = verify(code=real)  # the sixth try, even with the right code
+        assert verify(ANA, pid, wrong)["http"] == 400
+    dead = verify(ANA, pid, real)  # the sixth try, even with the right code
     assert dead["http"] == 400 and dead["error"] == "CODE_INVALID"
-    assert call("POST", "/auth/email/resend", {"email": ANA})["http"] == 202
-    assert verify()["http"] == 200  # a fresh code works
+    assert resend(ANA, pid) == {"sent": True, "http": 202}
+    assert verify(ANA, pid)["http"] == 200  # a fresh code works
 
 
 def test_expired_code(env: Env) -> None:
-    register()
-    code = mailer().last_code(ANA)
+    pid = register()["pendingId"]
     env.clock[0] += 10 * 60 * 1000 + 1000
-    assert verify(code=code)["http"] == 400
+    assert verify(ANA, pid)["http"] == 400
+    assert resend(ANA, pid)["http"] == 202
+    assert verify(ANA, pid)["http"] == 200  # the record outlives its code: a new code revives it
 
 
 def test_a_code_works_once(env: Env) -> None:
-    register()
+    pid = register()["pendingId"]
     code = mailer().last_code(ANA)
-    assert verify(code=code)["http"] == 200
-    assert verify(code=code)["http"] == 400
+    assert verify(ANA, pid, code)["http"] == 200
+    assert verify(ANA, pid, code)["http"] == 400
 
 
 def test_taken_email_looks_like_a_new_one_and_changes_nothing(env: Env) -> None:
     verified_account(env)
-    before = [m for m in mailer().sent]
     other = register(password="otra contraseña larga", name="Intruso")
-    assert other == {"sent": True, "http": 202}
-    assert len(mailer().sent) == len(before)  # no new code to the owner either
+    assert other["http"] == 202 and other["sent"] is True and len(other["pendingId"]) >= 16
+    assert mailer().sent[-1].code == ""  # the owner gets a note, not a code
+    assert verify(ANA, other["pendingId"], "123456")["http"] == 400  # the pendingId leads nowhere
     assert login(password="otra contraseña larga")["http"] == 401
     mine = login()
     assert mine["http"] == 200 and mine["account"]["displayName"] == "Ana"
@@ -112,18 +127,11 @@ def test_wrong_email_and_wrong_password_are_identical(env: Env) -> None:
     assert no_account == bad_password and bad_password["http"] == 401
 
 
-def test_unverified_is_said_only_after_the_right_password(env: Env) -> None:
-    register()
-    assert login(password="mala contraseña larga")["http"] == 401
-    assert login()["error"] == "EMAIL_NOT_VERIFIED"
-
-
 def test_resend_and_forgot_answer_the_same_for_unknown_emails(env: Env) -> None:
     verified_account(env)
-    sent = len(mailer().sent)
-    for path in ("/auth/email/resend", "/auth/password/forgot"):
-        assert call("POST", path, {"email": "nadie@correo.com"}) == {"sent": True, "http": 202}
-    assert len(mailer().sent) == sent  # resend skips verified accounts; nobody to reset
+    for email in (ANA, "nadie@correo.com"):
+        assert resend(email, "no-such-pending") == {"sent": True, "http": 202}
+        assert forgot(email) == {"sent": True, "http": 202}
 
 
 def test_password_rules_at_the_door(env: Env) -> None:
@@ -156,29 +164,36 @@ def test_per_ip_login_limit(env: Env) -> None:
 
 
 def test_three_code_mails_per_email_per_hour(env: Env) -> None:
-    register()
-    assert [call("POST", "/auth/email/resend", {"email": ANA})["http"] for _ in range(3)] == [202, 202, 429]
+    pid = register()["pendingId"]
+    assert [resend(ANA, pid)["http"] for _ in range(3)] == [202, 202, 429]
     assert len(mailer().sent) == 3
     env.clock[0] += 3600 * 1000
-    assert call("POST", "/auth/email/resend", {"email": ANA})["http"] == 202
+    assert resend(ANA, pid)["http"] == 202
 
 
 def test_the_mail_limit_does_not_depend_on_the_account_existing(env: Env) -> None:
-    codes = [call("POST", "/auth/password/forgot", {"email": "nadie@correo.com"})["http"] for _ in range(4)]
+    codes = [forgot("nadie@correo.com")["http"] for _ in range(4)]
     assert codes == [202, 202, 202, 429]
+
+
+def test_register_resend_and_forgot_share_the_mail_limit(env: Env) -> None:
+    pid = register()["pendingId"]
+    assert resend(ANA, pid)["http"] == 202 and forgot(ANA)["http"] == 202
+    sent = len(mailer().sent)
+    assert register()["http"] == 429 and resend(ANA, pid)["http"] == 429 and forgot(ANA)["http"] == 429
+    assert len(mailer().sent) == sent
 
 
 def test_forgot_and_reset_revoke_older_sessions_and_sign_in_here(env: Env) -> None:
     old = verified_account(env)
     other_device = login()["session"]
-    assert call("POST", "/auth/password/forgot", {"email": ANA})["http"] == 202
-    code = mailer().last_code(ANA)
+    assert forgot(ANA)["http"] == 202
     new_pw = "una contraseña nueva"
-    reset = call("POST", "/auth/password/reset", {"email": ANA, "code": code, "password": new_pw})
-    assert reset["http"] == 200
+    done = reset(ANA, mailer().last_code(ANA), new_pw)
+    assert done["http"] == 200
     for token in (old, other_device):
         assert call("GET", "/me", session=token)["http"] == 401
-    assert call("GET", "/me", session=reset["session"])["http"] == 200
+    assert call("GET", "/me", session=done["session"])["http"] == 200
     assert login()["http"] == 401 and login(password=new_pw)["http"] == 200
 
 
@@ -197,10 +212,8 @@ def test_a_reset_code_cannot_be_reused_or_guessed(env: Env) -> None:
 
 def test_a_verify_code_does_not_open_a_reset(env: Env) -> None:
     register()
-    code = mailer().last_code(ANA)
-    body = {"email": ANA, "code": code, "password": "una contraseña nueva"}
-    assert call("POST", "/auth/password/reset", body)["http"] == 400
-    assert login()["http"] == 403  # still the old password, still unverified
+    assert reset(ANA, mailer().last_code(ANA), "una contraseña nueva")["http"] == 400
+    assert login()["http"] == 401 and login(password="una contraseña nueva")["http"] == 401
 
 
 def test_the_table_holds_no_secret_in_clear(env: Env) -> None:
@@ -223,10 +236,11 @@ def test_a_passkey_account_adds_email_and_password_and_signs_in_either_way(env: 
     session = made["session"]
     assert made["account"]["email"] is None
     body = {"email": "beto@correo.com", "password": PW}
-    assert call("POST", "/me/email", body, session=session) == {"sent": True, "http": 202}
-    assert login("beto@correo.com")["http"] == 403  # not confirmed yet
+    pending = call("POST", "/me/email", body, session=session)
+    assert pending["http"] == 202 and pending["sent"] is True
+    assert login("beto@correo.com")["http"] == 401  # not confirmed yet
     assert call("POST", "/me/email", body)["http"] == 401  # signed-in only
-    confirmed = verify("beto@correo.com")
+    confirmed = verify("beto@correo.com", pending["pendingId"])
     assert confirmed["http"] == 200 and confirmed["account"]["id"] == made["account"]["id"]
     assert call("POST", "/me/email", body, session=session)["http"] == 409  # one email per account
     by_password = login("beto@correo.com")
@@ -267,6 +281,89 @@ def test_get_is_not_a_route(env: Env, path: str) -> None:
     assert call("GET", path)["http"] == 404
 
 
+# ---- review of PR #28: only a verified email owns an address ----
+VIC, ATTACKER_PW, VICTIM_PW = "vic@correo.com", "contraseña del atacante", "contraseña de la víctima"
+
+
+def test_a_pre_claimed_registration_does_not_keep_the_attackers_password(env: Env) -> None:
+    assert register(VIC, ATTACKER_PW, "Intruso", ip="6.6.6.6")["http"] == 202  # never verified
+    mine = register(VIC, VICTIM_PW, "Vic")
+    assert mine["http"] == 202
+    assert resend(VIC, mine.get("pendingId"))["http"] == 202
+    made = verify(VIC, mine.get("pendingId"))
+    assert made["http"] == 200 and made["account"]["displayName"] == "Vic"
+    assert login(VIC, ATTACKER_PW, ip="6.6.6.6")["http"] == 401
+    again = login(VIC, VICTIM_PW)
+    assert again["http"] == 200 and again["account"]["id"] == made["account"]["id"]
+    rows = [_plain(r) for r in env.store.db.scan(TableName="t")["Items"]]
+    assert [r["accountId"] for r in rows if r["pk"] == f"EMAIL#{VIC}"] == [made["account"]["id"]]
+
+
+def test_a_code_mailed_for_the_attackers_pending_record_opens_nothing(env: Env) -> None:
+    attacker = register(VIC, ATTACKER_PW, "Intruso", ip="6.6.6.6")
+    attackers_code = mailer().last_code(VIC)  # it sits in the victim's inbox
+    mine = register(VIC, VICTIM_PW, "Vic")
+    assert verify(VIC, mine["pendingId"], attackers_code)["http"] == 400
+    assert verify(VIC, attacker["pendingId"], "000000" if attackers_code != "000000" else "111111")["http"] == 400
+    assert login(VIC, ATTACKER_PW, ip="6.6.6.6")["http"] == 401
+
+
+def test_re_registering_between_register_and_verify_does_not_swap_the_password(env: Env) -> None:
+    mine = register(VIC, VICTIM_PW, "Vic")
+    my_code = mailer().last_code(VIC)
+    assert register(VIC, ATTACKER_PW, "Intruso", ip="6.6.6.6")["http"] == 202
+    made = verify(VIC, mine["pendingId"], my_code)
+    assert made["http"] == 200 and made["account"]["displayName"] == "Vic"
+    assert login(VIC, ATTACKER_PW, ip="6.6.6.6")["http"] == 401
+    assert login(VIC, VICTIM_PW)["account"]["id"] == made["account"]["id"]
+
+
+def test_an_email_attached_to_an_attackers_passkey_account_is_not_the_victims_way_in(env: Env) -> None:
+    phone = Authenticator()
+    attacker = sign_up(env, phone, "Intruso")
+    attached = call("POST", "/me/email", {"email": VIC, "password": ATTACKER_PW}, session=attacker["session"])
+    assert attached["http"] == 202  # never verified
+    assert forgot(VIC)["http"] == 202
+    assert reset(VIC, mailer().last_code(VIC), VICTIM_PW)["http"] == 400  # nothing owns the email: no reset
+    pending = register(VIC, VICTIM_PW, "Vic")
+    made = verify(VIC, pending.get("pendingId"))
+    assert made["http"] == 200 and made["account"]["id"] != attacker["account"]["id"]
+    assert made["account"]["credentials"] == []  # no passkey of the attacker on the victim's account
+    opts = call("POST", "/auth/login/options")
+    cred = phone.get(opts["publicKey"]["challenge"], ORIGIN, RP)
+    by_passkey = call("POST", "/auth/login/verify", {"challengeId": opts["challengeId"], "credential": cred})
+    assert by_passkey["http"] == 200 and by_passkey["account"]["id"] == attacker["account"]["id"]
+    assert by_passkey["account"]["email"] is None
+    assert login(VIC, ATTACKER_PW, ip="6.6.6.6")["http"] == 401
+    assert login(VIC, VICTIM_PW)["account"]["id"] == made["account"]["id"]
+
+
+def test_registered_unverified_and_wrong_password_and_unknown_logins_are_identical(env: Env) -> None:
+    verified_account(env)
+    register(VIC, VICTIM_PW, "Vic")  # the password this caller chose, on an email nobody verified
+    unverified = login(VIC, VICTIM_PW, ip="2.2.2.2")
+    wrong_password = login(ANA, "mala contraseña larga", ip="3.3.3.3")
+    unknown = login("nadie@correo.com", VICTIM_PW, ip="4.4.4.4")
+    assert unverified == wrong_password == unknown and unknown["http"] == 401
+
+
+def sends(request: Any) -> int:
+    before = len(mailer().sent)
+    assert request()["http"] == 202
+    return len(mailer().sent) - before
+
+
+def test_each_request_sends_one_mail_whether_or_not_the_email_exists(env: Env) -> None:
+    verified_account(env)
+    new = "nueva@correo.com"
+    assert sends(lambda: register(new)) == sends(lambda: register(ANA)) == 1
+    assert sends(lambda: forgot(new)) == sends(lambda: forgot(ANA)) == 1
+    pid = register("otra@correo.com")["pendingId"]
+    assert sends(lambda: resend("otra@correo.com", pid)) == 1
+    env.clock[0] += 3600 * 1000  # a fresh mail window for each email
+    assert sends(lambda: resend(new, "no-such-pending")) == sends(lambda: resend(ANA, "no-such-pending")) == 0
+
+
 def test_a_session_without_its_index_row_is_refused(env: Env) -> None:
     from trato.adapters.accounts import sha256_hex
     from trato.adapters.store import _item
@@ -278,3 +375,36 @@ def test_a_session_without_its_index_row_is_refused(env: Env) -> None:
     env.store.db.put_item(TableName="t", Item=_item(row))
     assert call("GET", "/me", session=stray)["http"] == 401
     assert call("GET", "/me", session=session)["http"] == 200
+
+
+def test_an_unknown_email_still_pays_for_one_scrypt(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trato.adapters import passwords
+
+    verified_account(env)
+    calls: list[int] = []
+    real = passwords._scrypt
+    monkeypatch.setattr(passwords, "_scrypt", lambda *a: calls.append(1) or real(*a))
+    login("nadie@correo.com", PW)
+    unknown = len(calls)
+    login(ANA, "mala contraseña larga")
+    assert unknown == len(calls) - unknown == 1
+
+
+def test_linking_an_email_needs_a_free_email_and_an_account_without_one(env: Env) -> None:
+    from trato.adapters.accounts import AccountConflict
+    from trato.adapters.email_accounts import ExistingAccount, NewAccount, Pending
+
+    store = wiring.get().email
+    first = sign_up(env, Authenticator(), "Uno")["account"]["id"]
+    second = sign_up(env, Authenticator(), "Dos")["account"]["id"]
+    store.link(VIC, Pending("scrypt$h1", ExistingAccount(first)), first, 1)
+    with pytest.raises(AccountConflict):
+        store.link(VIC, Pending("scrypt$h2", ExistingAccount(second)), second, 2)  # the email has an owner
+    with pytest.raises(AccountConflict):
+        store.link(VIC, Pending("scrypt$h3", NewAccount("Tres")), "tres", 3)
+    with pytest.raises(AccountConflict):
+        store.link("otro@correo.com", Pending("scrypt$h4", ExistingAccount(first)), first, 4)  # it has an email
+    row = store.get(VIC)
+    assert row is not None and (row.account_id, row.password_hash) == (first, "scrypt$h1")
+    assert store.get("otro@correo.com") is None
+    assert wiring.get().accounts.get(second) is not None and wiring.get().accounts.get("tres") is None
