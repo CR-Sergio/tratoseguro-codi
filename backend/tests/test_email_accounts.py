@@ -408,6 +408,16 @@ def test_strangers_registering_the_owners_email_do_not_block_the_owners_reset(en
     assert reset(ANA, mailer().last_code(ANA), VICTIM_PW)["http"] == 200
 
 
+def test_plus_tags_share_their_inboxs_mail_limit(env: Env) -> None:
+    for i in range(30):
+        register(f"ana+{i}@correo.com", ip=f"5.5.{i}.1")
+    into_ana = [m.to for m in mailer().sent if m.to.startswith("ana+") and m.to.endswith("@correo.com")]
+    assert into_ana == ["ana+0@correo.com", "ana+1@correo.com", "ana+2@correo.com"]  # sent as typed
+    assert register(" ANA@Correo.com ", ip="5.5.99.1")["http"] == 429
+    env.clock[0] += 3600 * 1000
+    assert register("ana+30@correo.com", ip="5.5.99.1")["http"] == 202
+
+
 def test_one_ip_sends_at_most_ten_mails_an_hour(env: Env) -> None:
     for ip in ("7.7.7.7", ""):  # a request without an IP counts under one fixed key
         answers = [register(f"r{i}{ip}@correo.com", ip=ip)["http"] for i in range(6)]

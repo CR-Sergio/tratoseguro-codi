@@ -278,13 +278,19 @@ def _mail_code(email: str, code: str, what: str) -> None:
 MailBudget = Literal["signup", "reset"]
 
 
+def _inbox(email: str) -> str:
+    """The address without its `+` tag: ana+1@x and ana+2@x land in one inbox, so they share one budget."""
+    local, _, domain = email.rpartition("@")
+    return f"{local.split('+', 1)[0]}@{domain}"
+
+
 def _may_mail(budget: MailBudget, email: str, ip: str) -> bool:
     """Sign-up and reset mails have separate budgets per inbox, so strangers registering an owner's email cannot
     block the owner's reset. The IP is counted first, so a caller over its own limit burns no inbox's budget."""
     deps = wiring.get()
     now_s = deps.now_ms() // 1000
     return deps.email.take("mail-ip", ip or "unknown", MAILS_PER_IP, MAIL_WINDOW_S, now_s) and deps.email.take(
-        f"mail-{budget}", email, MAILS_PER_INBOX, MAIL_WINDOW_S, now_s
+        f"mail-{budget}", _inbox(email), MAILS_PER_INBOX, MAIL_WINDOW_S, now_s
     )
 
 
