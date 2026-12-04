@@ -473,3 +473,12 @@ def test_linking_an_email_needs_a_free_email_and_an_account_without_one(env: Env
     assert row is not None and (row.account_id, row.password_hash) == (first, "scrypt$h1")
     assert store.get("otro@correo.com") is None
     assert wiring.get().accounts.get(second) is not None and wiring.get().accounts.get("tres") is None
+
+
+def test_no_code_outlives_its_pending_record(env: Env) -> None:
+    pid = register()["pendingId"]
+    env.clock[0] += (24 * 3600 - 1) * 1000
+    assert resend(ANA, pid)["http"] == 202  # a code mailed one second before the record ends
+    env.clock[0] += 301 * 1000  # 300 s past the record's 24 h, inside the code's own 10 minutes
+    assert verify(ANA, pid)["http"] == 400
+    assert login()["http"] == 401

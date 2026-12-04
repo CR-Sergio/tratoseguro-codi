@@ -108,21 +108,27 @@ class EmailStore:
             case ExistingAccount(account_id):
                 whose = {"accountId": account_id}
         row = {"pk": f"PENDING#{_digest(email)}", "sk": pending_id, "passwordHash": pending.password_hash,
-               **whose, **_fresh(email, code, now_s), "ttl": now_s + PENDING_TTL_S}  # fmt: skip
+               **whose, **_fresh(email, code, now_s, now_s + PENDING_TTL_S), "ttl": now_s + PENDING_TTL_S}  # fmt: skip
         self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
 
     def recode_pending(self, email: str, pending_id: str, code: str, now_s: int) -> bool:
-        """A new code for a pending record that exists; False (and nothing written) for an unknown one."""
-        fresh = _fresh(email, code, now_s)
+        """A new code for a live pending record, valid no longer than the record; False (and nothing written) for an
+        unknown or expired one."""
+        key = _item({"pk": f"PENDING#{_digest(email)}", "sk": pending_id})
+        r = self.db.get_item(TableName=self.table, Key=key, ConsistentRead=True)
+        if "Item" not in r:
+            return False
+        ttl = int(_plain(r["Item"])["ttl"])
+        fresh = _fresh(email, code, now_s, ttl)
         try:
             self.db.update_item(
                 TableName=self.table,
-                Key=_item({"pk": f"PENDING#{_digest(email)}", "sk": pending_id}),
+                Key=key,
                 UpdateExpression="SET codeHash = :h, tries = :zero, expires = :exp",
-                ConditionExpression="attribute_exists(pk) AND #t > :now",
+                ConditionExpression="#t = :ttl AND #t > :now",
                 ExpressionAttributeNames={"#t": "ttl"},
                 ExpressionAttributeValues=_item(
-                    {":h": fresh["codeHash"], ":zero": 0, ":exp": fresh["expires"], ":now": now_s}
+                    {":h": fresh["codeHash"], ":zero": 0, ":exp": fresh["expires"], ":ttl": ttl, ":now": now_s}
                 ),
             )
         except ClientError as e:
@@ -144,7 +150,8 @@ class EmailStore:
     # ---- reset codes: hashed, short-lived, five tries, one use ----
     def put_reset_code(self, email: str, code: str, now_s: int) -> None:
         """A new code replaces the old one and resets its tries."""
-        row = {"pk": f"CODE#{_digest(email)}", "sk": "RESET", **_fresh(email, code, now_s), "ttl": now_s + CODE_TTL_S}
+        ttl = now_s + CODE_TTL_S
+        row = {"pk": f"CODE#{_digest(email)}", "sk": "RESET", **_fresh(email, code, now_s, ttl), "ttl": ttl}
         self.db.put_item(TableName=self.table, Item=_item(row))
 
     def take_reset_code(self, email: str, code: object, now_s: int) -> bool:
@@ -152,13 +159,15 @@ class EmailStore:
 
     def _take(self, key: dict[str, str], email: str, code: object, now_s: int) -> dict[str, Any] | None:
         """The try is counted before the code is compared, in one conditional write, so parallel guesses cannot
-        beat the limit. A right code is deleted in the same breath it is accepted: it works once."""
+        beat the limit. A right code is deleted in the same breath it is accepted: it works once. A row past its
+        `ttl` is dead even while DynamoDB has not deleted it yet."""
         try:
             r = self.db.update_item(
                 TableName=self.table,
                 Key=_item(key),
                 UpdateExpression="SET tries = tries + :one",
-                ConditionExpression="attribute_exists(pk) AND tries < :max AND expires > :now",
+                ConditionExpression="attribute_exists(pk) AND tries < :max AND expires > :now AND #t > :now",
+                ExpressionAttributeNames={"#t": "ttl"},
                 ExpressionAttributeValues=_item({":one": 1, ":max": MAX_TRIES, ":now": now_s}),
                 ReturnValues="ALL_NEW",
             )
@@ -222,8 +231,9 @@ class EmailStore:
             ) from e
 
 
-def _fresh(email: str, code: str, now_s: int) -> dict[str, Any]:
-    return {"codeHash": code_hash(email, code), "tries": 0, "expires": now_s + CODE_TTL_S}
+def _fresh(email: str, code: str, now_s: int, ttl: int) -> dict[str, Any]:
+    """A code valid 10 minutes, and never past the `ttl` of the row that holds it."""
+    return {"codeHash": code_hash(email, code), "tries": 0, "expires": min(now_s + CODE_TTL_S, ttl)}
 
 
 def _digest(email: str) -> str:
