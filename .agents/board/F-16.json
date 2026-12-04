@@ -2,7 +2,9 @@
   "id": "F-16",
   "kind": "feature",
   "title": "Ocultar tratos",
-  "state": "IN_PROGRESS",
+  "state": "PR_READY",
   "threadId": "1578102678800572560",
-  "updatedAt": "2026-12-03T17:36:57.265Z"
+  "updatedAt": "2026-12-04T03:20:08.288Z",
+  "pr": "https://github.com/CR-Sergio/tratoseguro-codi/pull/27",
+  "verdict": "PASS"
 }
