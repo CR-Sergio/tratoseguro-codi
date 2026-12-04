@@ -265,3 +265,16 @@ def test_malformed_bodies_are_refused_not_crashed(env: Env) -> None:
 @pytest.mark.parametrize("path", ["/auth/email/login", "/auth/email/verify"])
 def test_get_is_not_a_route(env: Env, path: str) -> None:
     assert call("GET", path)["http"] == 404
+
+
+def test_a_session_without_its_index_row_is_refused(env: Env) -> None:
+    from trato.adapters.accounts import sha256_hex
+    from trato.adapters.store import _item
+
+    session = verified_account(env)
+    account_id = call("GET", "/me", session=session)["account"]["id"]
+    stray = "a-session-written-without-its-index"
+    row = {"pk": f"SESSION#{sha256_hex(stray)}", "sk": "META", "accountId": account_id, "ttl": env.now_s() + 3600}
+    env.store.db.put_item(TableName="t", Item=_item(row))
+    assert call("GET", "/me", session=stray)["http"] == 401
+    assert call("GET", "/me", session=session)["http"] == 200

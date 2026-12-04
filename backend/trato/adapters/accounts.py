@@ -205,7 +205,15 @@ class AccountStore:
         if "Item" not in r:
             return None
         it = _plain(r["Item"])
-        return str(it["accountId"]) if int(it["ttl"]) > now_s else None
+        if int(it["ttl"]) <= now_s:
+            return None
+        account_id, digest = str(it["accountId"]), sha256_hex(token)
+        indexed = self.db.get_item(
+            TableName=self.table,
+            Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{digest}"}),
+            ConsistentRead=True,
+        )
+        return account_id if "Item" in indexed else None  # no index row: a reset could not reach it, so refuse
 
     def end_session(self, token: str) -> None:
         gone = self.db.delete_item(
