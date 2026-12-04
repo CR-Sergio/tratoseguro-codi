@@ -23,15 +23,19 @@ they are.
   found that the first version let an attacker pre-claim an email and keep a password on the victim's
   account.)
 - **No account enumeration.** Register, resend and forgot-password always answer `202 {sent: true}`;
-  register also returns a `pendingId` (a random one, never stored, when the email already has a
-  verified owner). Each of these requests sends exactly one email: the code, or "you already have an
+  register also returns a `pendingId`, and stores a real pending record even when the email already
+  has a verified owner (its verify answers 409, and its resend sends the "you already have an
+  account" note), so resend does the same work in every case. Each of these requests sends exactly one email: the code, or "you already have an
   account" on register for a verified email, or "there is no account with this email" on forgot for an
   unknown one, so the work done does not depend on whether the email exists. A wrong email, a wrong
   password and an unverified registration give the same `401` and take the same time: an unknown email
   still runs scrypt against a fixed dummy hash.
 - **Rate limits** in the same table (`RATE#…` rows with `ttl`): 5 failed logins per email per 15
-  minutes, 20 per IP (`requestContext.http.sourceIp`) per 15 minutes, 3 code emails per email per hour.
-  Over the limit: `429` with a plain message.
+  minutes, 20 per IP (`requestContext.http.sourceIp`) per 15 minutes. Mail has three budgets so a
+  stranger cannot lock the owner out: 3 sign-up mails (register, resend, `/me/email`) and 3 reset
+  mails (forgot) per address per hour, counted on the address without its `+` tag, and 10 mails of
+  any kind per IP per hour. Over a limit: `429` with a plain message.
+- **Pending records** live at most 24 h; no code issued for one is valid past that, even after a resend.
 - **Password reset** revokes every session of the account, then signs in on the device that reset it.
   A session with no `ACCOUNT#<id>`/`SESSION#` index row is refused, so no session escapes a reset.
 - Emails are trimmed and lowercased before any lookup. `+` tags are kept.
