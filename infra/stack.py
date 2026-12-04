@@ -93,10 +93,7 @@ class TratoSeguroStack(Stack):
         api_fn.add_to_role_policy(
             iam.PolicyStatement(
                 actions=["ses:SendEmail"],
-                resources=[
-                    f"arn:aws:ses:{self.region}:{self.account}:identity/{mail_from}",
-                    f"arn:aws:ses:{self.region}:{self.account}:identity/{mail_from.partition('@')[2]}",
-                ],
+                resources=[f"arn:aws:ses:{self.region}:{self.account}:identity/{mail_from}"],
             )
         )
         webhook_fn = fn("PeyWebhookFn", "trato.handlers.pey_webhook.handler")

@@ -15,7 +15,8 @@ def test_api_lambda_may_send_mail_from_one_identity_and_nothing_else_does() -> N
         if "ses:SendEmail" in json.dumps(s["Action"])
     ]
     assert len(stmts) == 1
-    assert "identity/no-reply@trato.example" in json.dumps(stmts[0]["Resource"])
+    resource = json.dumps(stmts[0]["Resource"])
+    assert "identity/no-reply@trato.example" in resource and resource.count("identity/") == 1
     fns = [f for f in t.find_resources("AWS::Lambda::Function").values() if "MAIL_FROM" in json.dumps(f)]
     assert len(fns) == 1
 
