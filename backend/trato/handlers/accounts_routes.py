@@ -295,17 +295,31 @@ def _pending_id(body: Body) -> str | None:
     return raw if isinstance(raw, str) and 1 <= len(raw) <= 64 else None
 
 
+def _mail_pending(email: str, code: str) -> None:
+    """The code for a pending record, or a note when the email already has a verified owner: that record's verify
+    can only answer 409, so its code is never mailed."""
+    if wiring.get().email.get(email) is None:
+        _mail_code(email, code, "confirmar tu correo")
+        return
+    _mail(
+        email,
+        "Ya tienes cuenta en TratoSeguro",
+        f"Alguien quiso crear una cuenta con este correo, pero ya tienes una. Entra con tu correo y contraseña, "
+        f"o usa “¿Olvidaste tu contraseña?”. {_IGNORE}",
+    )
+
+
 def _start_pending(email: str, pending: Pending) -> Response:
+    """A real pending record whether or not the email has an owner, so resend does the same work in every case."""
     deps = wiring.get()
     pending_id, code = secrets.token_urlsafe(16), new_code()
     deps.email.put_pending(email, pending_id, pending, code, deps.now_ms() // 1000)
-    _mail_code(email, code, "confirmar tu correo")
+    _mail_pending(email, code)
     return resp(202, {"sent": True, "pendingId": pending_id})
 
 
 def _email_register(body: Body) -> Response:
-    """Always one mail and the same 202: a code for a new pending record, or a note to a verified owner."""
-    deps = wiring.get()
+    """Always one mail and the same 202: a code for the new pending record, or a note to a verified owner."""
     name = _display_name(body)
     if name is None:
         return resp(400, {"error": "displayName must be 1 to 40 characters"})
@@ -316,15 +330,7 @@ def _email_register(body: Body) -> Response:
     hashed = hash_password(password)  # always paid, so a taken email costs the same as a new one
     if not _may_mail(email):
         return _TOO_MANY
-    if deps.email.get(email) is None:
-        return _start_pending(email, Pending(hashed, NewAccount(name)))
-    _mail(
-        email,
-        "Ya tienes cuenta en TratoSeguro",
-        f"Alguien quiso crear una cuenta con este correo, pero ya tienes una. Entra con tu correo y contraseña, "
-        f"o usa “¿Olvidaste tu contraseña?”. {_IGNORE}",
-    )
-    return resp(202, {"sent": True, "pendingId": secrets.token_urlsafe(16)})  # never stored: verify finds nothing
+    return _start_pending(email, Pending(hashed, NewAccount(name)))
 
 
 def _email_verify(body: Body) -> Response:
@@ -350,7 +356,7 @@ def _email_verify(body: Body) -> Response:
 
 
 def _email_resend(body: Body) -> Response:
-    """A new code for a pending record this browser knows; nothing for an unknown one. The same 202 always."""
+    """A new mail for a pending record this browser knows; nothing for an unknown one. The same 202 always."""
     deps = wiring.get()
     email = normalize_email(body.get("email"))
     if email is None:
@@ -359,7 +365,7 @@ def _email_resend(body: Body) -> Response:
         return _TOO_MANY
     pending_id, code = _pending_id(body), new_code()
     if pending_id is not None and deps.email.recode_pending(email, pending_id, code, deps.now_ms() // 1000):
-        _mail_code(email, code, "confirmar tu correo")
+        _mail_pending(email, code)
     return _SENT
 
 

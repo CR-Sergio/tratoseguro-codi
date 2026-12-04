@@ -364,6 +364,40 @@ def test_each_request_sends_one_mail_whether_or_not_the_email_exists(env: Env) -
     assert sends(lambda: resend(new, "no-such-pending")) == sends(lambda: resend(ANA, "no-such-pending")) == 0
 
 
+# ---- second review of PR #28 ----
+def test_resend_does_the_same_for_owned_pending_only_and_unknown_emails(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trato.adapters import passwords
+
+    verified_account(env)
+    register(VIC, VICTIM_PW, "Vic")  # a pending record nobody confirmed
+    calls: list[int] = []
+    real = passwords._scrypt
+    monkeypatch.setattr(passwords, "_scrypt", lambda *a: calls.append(1) or real(*a))
+    seen = []
+    for email in (ANA, VIC, "nadie@correo.com"):
+        before_scrypt, before_mail = len(calls), len(mailer().sent)
+        made = register(email, "otra contraseña larga", "Otro")
+        after_register = len(mailer().sent)
+        again = resend(email, made["pendingId"])
+        mails = (after_register - before_mail, len(mailer().sent) - after_register)
+        seen.append((made["http"], sorted(made), again, len(calls) - before_scrypt, mails))
+    want = (202, ["http", "pendingId", "sent"], {"sent": True, "http": 202}, 1, (1, 1))
+    assert seen[0] == seen[1] == seen[2] == want
+
+
+def test_a_pending_record_for_an_owned_email_verifies_to_409(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trato.handlers import accounts_routes
+
+    verified_account(env)
+    monkeypatch.setattr(accounts_routes, "new_code", lambda: "123456")
+    made = register(ANA, "otra contraseña larga", "Intruso")
+    assert mailer().sent[-1].code == ""  # the owner got the note, not this code
+    assert verify(ANA, made["pendingId"], "123456")["http"] == 409
+    assert login(password="otra contraseña larga")["http"] == 401 and login()["http"] == 200
+
+
 def test_a_session_without_its_index_row_is_refused(env: Env) -> None:
     from trato.adapters.accounts import sha256_hex
     from trato.adapters.store import _item
