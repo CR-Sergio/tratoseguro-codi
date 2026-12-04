@@ -15,6 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlsplit
 
 import boto3
 from boto3.dynamodb.types import TypeSerializer
@@ -93,6 +94,20 @@ def vars_of(mail: Mail) -> dict[str, str]:
     return {"to": mail.to, "subject": mail.subject, "code": mail.code}
 
 
+def api_event(method: str, target: str, headers: dict[str, str], body: str, ip: str) -> dict[str, Any]:
+    """The event API Gateway's HTTP API sends: the path in rawPath and the query string apart."""
+    url = urlsplit(target)
+    event: dict[str, Any] = {
+        "requestContext": {"http": {"method": method, "sourceIp": ip}},
+        "rawPath": url.path,
+        "headers": {k.lower(): v for k, v in headers.items()},
+        "body": body,
+    }
+    if url.query:
+        event["queryStringParameters"] = dict(parse_qsl(url.query))
+    return event
+
+
 class Handler(BaseHTTPRequestHandler):
     dev: Dev
 
@@ -108,14 +123,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api(self, method: str) -> None:
         length = int(self.headers.get("content-length") or 0)
-        event = {
-            "requestContext": {"http": {"method": method, "sourceIp": self.client_address[0]}},
-            "rawPath": self.path,
-            "headers": {k.lower(): v for k, v in self.headers.items()},
-            "body": self.rfile.read(length).decode() if length else "",
-        }
+        body = self.rfile.read(length).decode() if length else ""
+        event = api_event(method, self.path, dict(self.headers.items()), body, self.client_address[0])
         r = api.handler(event)
-        deal_id = self.path.split("/")[2] if self.path.startswith("/deals/") else ""
+        path = event["rawPath"]
+        deal_id = path.split("/")[2] if path.startswith("/deals/") else ""
         deal_id = str(json.loads(r["body"]).get("dealId", deal_id))
         if deal_id:
             self.dev.drain(deal_id)
