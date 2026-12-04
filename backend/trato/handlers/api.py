@@ -162,6 +162,7 @@ def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str]) -> dict[str
     if not deps.store.redeem_invite(deal.id, _token_hash(str(body.get("invite", ""))), _token_hash(buyer)):
         detail = "this invite was already redeemed or is wrong. Do not pay anything for this deal; ask for a new one"
         return _resp(409, {"error": "INVITE_USED", "detail": detail})
+    accounts_routes.resurface(deal.id)
     linked = False
     if account_id is not None and account_id not in deps.store.load_accounts(deal.id):
         linked = _link(account_id, deal, "BUYER")  # a seller joining their own deal keeps just the token
@@ -218,7 +219,8 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
     if method == "POST" and path == "/me/deals/claim":
         return _claim(body, headers)
     if path.startswith("/auth/") or path == "/me" or path.startswith("/me/"):
-        return accounts_routes.handle(method, path, body, headers, ip) or _resp(404, {"error": "no such route"})
+        query = event.get("queryStringParameters") or {}
+        return accounts_routes.handle(method, path, body, headers, ip, query) or _resp(404, {"error": "no such route"})
     if method == "POST" and path == "/deals":
         return _create(body, headers)
     m = _ACTION.match(path)

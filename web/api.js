@@ -64,6 +64,9 @@ export const sessions = {
       .map(([dealId, s]) => ({ dealId, ...s }))
       .sort((a, b) => b.at - a.at),
   get: (dealId) => readAll()[dealId] ?? null,
+  hidden: (dealId) => readAll()[dealId]?.hiddenAt != null,
+  hide: (dealId, version) => sessions.save(dealId, { hiddenAt: Date.now(), hiddenAtVersion: version }),
+  unhide: (dealId) => sessions.save(dealId, { hiddenAt: null, hiddenAtVersion: null }),
   save(dealId, patch) {
     const deals = readAll();
     deals[dealId] = { at: Date.now(), ...deals[dealId], ...patch };
@@ -110,7 +113,9 @@ export const api = {
   devPay: (dealId) => call("POST", `/dev/pay/${dealId}`),
   me: () => call("GET", "/me"),
   rename: (displayName) => call("POST", "/me", { body: { displayName } }),
-  myDeals: () => call("GET", "/me/deals"),
+  myDeals: (hidden = false) => call("GET", hidden ? "/me/deals?hidden=1" : "/me/deals"),
+  hideDeal: (dealId) => call("POST", `/me/deals/${dealId}/hide`, { body: {} }),
+  unhideDeal: (dealId) => call("POST", `/me/deals/${dealId}/unhide`, { body: {} }),
   claim: (dealId, token) => call("POST", "/me/deals/claim", { body: { dealId, token } }),
   logout: () => call("POST", "/auth/logout", { body: {} }),
   registerOptions: (displayName) => call("POST", "/auth/register/options", { body: { displayName } }),
