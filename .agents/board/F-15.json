@@ -2,7 +2,9 @@
   "id": "F-15",
   "kind": "feature",
   "title": "Cuentas con correo y contraseña",
-  "state": "IN_PROGRESS",
+  "state": "PR_READY",
   "threadId": "1578102183784742913",
-  "updatedAt": "2026-12-03T17:35:17.735Z"
+  "updatedAt": "2026-12-04T03:20:27.051Z",
+  "pr": "https://github.com/CR-Sergio/tratoseguro-codi/pull/28",
+  "verdict": "PASS"
 }
