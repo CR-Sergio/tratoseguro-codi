@@ -79,3 +79,8 @@ def test_codes_are_six_digits_and_stored_as_a_salted_hash() -> None:
 
 def test_masked_email() -> None:
     assert mask_email("mario@gmail.com") == "ma***@gmail.com"
+
+
+def test_128_characters_is_the_longest_password() -> None:
+    assert password_problem("x1" * 64, "a@b.mx") is None
+    assert password_problem("x1" * 64 + "z", "a@b.mx") == "La contraseña puede tener máximo 128 caracteres."
