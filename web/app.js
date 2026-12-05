@@ -174,7 +174,76 @@ const head = (view, role) =>
         h("h2", {}, view.title),
         h("div", { class: "monto" }, formatMxn(view.amount)),
         role ? h("div", { class: "fila", style: "margin-top:6px" }, roleChip(role)) : null),
-      face(view.status)));
+      face(view.status)),
+    gallery(view.photos));
+
+// ---------- photos ----------
+const MAX_PHOTOS = 6;
+function gallery(photos) {
+  if (!photos?.length) return null;
+  const shown = (p) => {
+    const big = h("div", { class: "foto-grande", role: "dialog", "aria-label": "Foto del artículo", onClick: () => big.remove() },
+      h("img", { src: p.url, alt: "Foto del artículo, toca para cerrar" }));
+    document.body.append(big);
+  };
+  return h("div", { class: "fotos", "aria-label": "Fotos del artículo" },
+    photos.map((p, i) => h("button", { type: "button", class: "foto", "aria-label": `Ver foto ${i + 1} de ${photos.length}`, onClick: () => shown(p) },
+      h("img", { src: p.url, alt: `Foto ${i + 1} del artículo`, loading: "lazy" }))));
+}
+
+// The browser re-encodes every photo: longest side 1600 px, JPEG 0.82. That also drops EXIF (GPS, phone model).
+async function shrink(file) {
+  const bmp = await window.createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bmp.width * k));
+  canvas.height = Math.max(1, Math.round(bmp.height * k));
+  canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close?.();
+  const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.82));
+  if (!blob) throw new Error("no JPEG");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return { data: window.btoa(bin), preview: window.URL.createObjectURL(blob) };
+}
+
+// "Agrega fotos": thumbnails upload as soon as they are picked; `picked` keeps their sha256 in order.
+function photoPicker() {
+  const picked = []; // { id, sha256 | null, preview, failed }
+  const input = h("input", { type: "file", accept: "image/*", capture: "environment", multiple: true, hidden: true, id: "fotos" });
+  const row = h("div", { class: "fotos" });
+  const add = h("button", { type: "button", class: "foto foto-nueva", onClick: () => input.click() }, "+ Agrega fotos");
+  const draw = () => {
+    row.replaceChildren(...picked.map((p) =>
+      h("div", { class: `foto${p.sha256 ? "" : " subiendo"}`, "data-estado": p.failed ? "error" : p.sha256 ? "listo" : "subiendo" },
+        h("img", { src: p.preview, alt: "Foto elegida" }),
+        h("button", { type: "button", class: "quitar", "aria-label": "Quitar foto", onClick: () => { picked.splice(picked.indexOf(p), 1); draw(); } }, "×"))),
+      ...(picked.length < MAX_PHOTOS ? [add] : []));
+  };
+  input.addEventListener("change", async () => {
+    const files = [...input.files].slice(0, MAX_PHOTOS - picked.length);
+    input.value = "";
+    for (const file of files) {
+      const p = { sha256: null, preview: "", failed: false };
+      picked.push(p);
+      try {
+        const { data, preview } = await shrink(file);
+        p.preview = preview;
+        draw();
+        p.sha256 = (await api.uploadPhoto(data)).sha256;
+      } catch (e) {
+        picked.splice(picked.indexOf(p), 1);
+        toast(e instanceof ApiError ? explain(e) : "No pudimos usar esa foto. Prueba con otra.");
+      }
+      draw();
+    }
+  });
+  draw();
+  const el = h("div", { class: "campo pila" }, h("span", { class: "lbl" }, "Fotos (opcional)"), row, input,
+    h("p", { class: "ayuda" }, "Toma fotos del artículo, su número de serie y sus detalles. Sin datos personales."));
+  return { el, ready: () => picked.every((p) => p.sha256), shas: () => picked.map((p) => p.sha256) };
+}
 
 // ---------- screens ----------
 const clause = (...text) => h("li", {}, h("span", {}, ...text));
@@ -204,7 +273,8 @@ function contract({ view, role, dealId, token }) {
         clause("Si no se ven antes del plazo, el dinero ", h("b", {}, "regresa completo"), " a quien compra.")),
       h("div", { class: "firmas" }, sig("SELLER", "Vende", "chip-vendedor"), sig("BUYER", "Compra", "chip-comprador")),
       view.deadline ? h("p", { class: "chico suave" }, "La propuesta vence en ", countdown(view.deadline)) : null,
-      h("p", { class: "mono suave" }, `HUELLA ${view.termsHash?.slice(0, 16) ?? ""}…`)),
+      h("p", { class: "mono suave" }, `HUELLA ${view.termsHash?.slice(0, 16) ?? ""}…`),
+      view.photos ? h("p", { class: "mono suave", id: "sellos" }, `Fotos selladas: ${view.photos.length} · ${view.termsHash?.slice(0, 8) ?? ""}`) : null),
     mine
       ? h("p", { class: "aviso aviso-custodia", role: "status" },
           `Ya firmaste. Falta que firme ${OTHER[role]}. Esta pantalla se actualiza sola.`)
@@ -1061,6 +1131,7 @@ function create() {
   const title = h("input", { id: "titulo", maxlength: "80", placeholder: "Bici de montaña rodada 29", autocomplete: "off", required: true });
   const amount = h("input", { id: "monto", class: "precio", inputmode: "decimal", placeholder: "$0.00", autocomplete: "off", required: true });
   const err = h("p", { class: "error", role: "alert" });
+  const photos = photoPicker();
   const go = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Crear trato");
   const form = h("form", { class: "pila", style: "gap:var(--esp-6)", novalidate: true },
     h("div", { class: "pila" }, h("h1", {}, "Nuevo trato"),
@@ -1068,6 +1139,7 @@ function create() {
     h("div", { class: "campo" }, h("label", { for: "titulo" }, "¿Qué vendes?"), title),
     h("div", { class: "campo" }, h("label", { for: "monto" }, "Precio"), amount,
       h("p", { class: "ayuda" }, `Hasta ${formatMxn(MAX_AMOUNT)} por trato, el límite de un cobro CoDi.`)),
+    photos.el,
     h("div", { class: "pila" }, h("span", { class: "lbl" }, "Entrega"),
       h("div", { class: "aviso aviso-vendedor" }, h("b", {}, "En persona con QR. "),
         "Quien compra revisa el artículo y te muestra un QR; al escanearlo recibes tu dinero.")),
@@ -1080,9 +1152,10 @@ function create() {
     if (t.length < 3) return (err.textContent = "Escribe qué vendes, por ejemplo “iPhone 13 de 128 GB”."), title.focus();
     if (!a || Number(a) <= 0) return (err.textContent = "Escribe el precio con números, por ejemplo 4300 o 0.01."), amount.focus();
     if (Number(a) > Number(MAX_AMOUNT)) return (err.textContent = `El precio pasa el límite de ${formatMxn(MAX_AMOUNT)}.`), amount.focus();
+    if (!photos.ready()) return (err.textContent = "Espera a que terminen de subir las fotos.");
     go.disabled = true;
     try {
-      const r = await api.create(t, a);
+      const r = await api.create(t, a, photos.shas());
       sessions.save(r.dealId, { role: "SELLER", token: r.sellerToken, invite: r.invite, title: r.title, amount: r.amount, claimed: r.linked });
       location.hash = `#/trato/${r.dealId}`;
     } catch (ex) {

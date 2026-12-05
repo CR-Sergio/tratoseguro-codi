@@ -22,7 +22,7 @@ from boto3.dynamodb.types import TypeSerializer
 from moto import mock_aws
 
 from trato.adapters.aws import SimulatedPayout
-from trato.adapters.fakes import FakeMailer, FakePey, FakeScheduler
+from trato.adapters.fakes import FakeMailer, FakePey, FakePhotoStore, FakeScheduler
 from trato.adapters.store import DealStore
 from trato.domain.model import AwaitingFunds
 from trato.handlers import api, outbox, pey_webhook, wiring
@@ -50,6 +50,7 @@ class Dev:
         self.store = DealStore("dev", db)
         self.pey = FakePey(SECRET)
         self.mailer = FakeMailer(on_send=self.show_mail)
+        self.photos = FakePhotoStore()
         now = lambda: int(time.time() * 1000)  # noqa: E731
         hour_ms = int(os.environ.get("DEMO_HOUR_MS", "60000"))
         policy = default_policy(hour_ms)
@@ -64,6 +65,7 @@ class Dev:
                 now,
                 web_origin=f"http://localhost:{PORT}",
                 mailer=self.mailer,
+                photos=self.photos,
             )
         )
         self.seen: set[tuple[str, str]] = set()  # outbox sk repeats across deals; pk makes it unique
@@ -136,6 +138,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if self.path.startswith(("/deals/", "/me")):
             return self._api("GET")
+        if self.path.startswith("/dev/photos/"):
+            photo = self.dev.photos.sealed.get(self.path.removeprefix("/dev/photos/"))
+            local = self.client_address[0] in ("127.0.0.1", "::1")
+            if photo is None or not local:
+                return self._json(404, {"error": "not found"})
+            return self._send(200, photo, "image/jpeg")
         if self.path == "/dev/mail":
             return self._json(200, {"mail": [vars_of(m) for m in self.dev.mailer.sent[-10:]]})
         if self.path == "/config.json":
@@ -150,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/dev/pay/"):
             status, body = self.dev.pay(self.path.removeprefix("/dev/pay/"))
             return self._json(status, body)
-        if self.path.startswith(("/deals", "/auth/", "/me")):
+        if self.path.startswith(("/deals", "/auth/", "/me", "/photos")):
             return self._api("POST")
         return self._json(404, {"error": "no such route"})
 

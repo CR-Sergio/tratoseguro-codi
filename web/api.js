@@ -104,7 +104,8 @@ export const account = {
 
 // ---- API ----
 export const api = {
-  create: (title, amount) => call("POST", "/deals", { body: { title, amount } }),
+  create: (title, amount, photos = []) => call("POST", "/deals", { body: { title, amount, photos } }),
+  uploadPhoto: (data) => call("POST", "/photos", { body: { data } }), // base64 JPEG -> { sha256 }
   join: (dealId, invite) => call("POST", `/deals/${dealId}/join`, { body: { invite } }),
   get: (dealId, token) => call("GET", `/deals/${dealId}`, { token }),
   sign: (dealId, token, termsHash) => call("POST", `/deals/${dealId}/sign`, { token, body: { termsHash } }),

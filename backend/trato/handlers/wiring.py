@@ -11,11 +11,11 @@ from dataclasses import dataclass, field
 
 from trato.adapters.accounts import AccountStore
 from trato.adapters.email_accounts import EmailStore
-from trato.adapters.fakes import FakeMailer
+from trato.adapters.fakes import FakeMailer, FakePhotoStore
 from trato.adapters.store import DealStore
 from trato.domain.model import Policy
 from trato.domain.money import parse_mxn
-from trato.ports import Mailer, PayoutPort, PeyPort, SchedulerPort
+from trato.ports import Mailer, PayoutPort, PeyPort, PhotoStore, SchedulerPort
 
 HOUR_MS = 3_600_000
 
@@ -44,6 +44,7 @@ class Deps:
     new_token: Callable[[], str] = field(default=lambda: secrets.token_urlsafe(24))
     web_origin: str = "http://localhost:8787"  # passkeys: the relying party ID is its host, the origin must match
     mailer: Mailer = field(default_factory=FakeMailer)  # get() swaps in SesMailer; tests keep the fake
+    photos: PhotoStore = field(default_factory=FakePhotoStore)  # get() swaps in S3PhotoStore
     accounts: AccountStore = field(init=False)
     email: EmailStore = field(init=False)
 
@@ -66,6 +67,7 @@ def get() -> Deps:
         from trato.adapters.aws import EventBridgeScheduler, SimulatedPayout, load_pey_secret
         from trato.adapters.mailer import SesMailer
         from trato.adapters.pey_http import PeyHttp
+        from trato.adapters.photos import S3PhotoStore
 
         pey_secret = load_pey_secret(os.environ["PEY_SECRET_NAME"])  # fails loudly with the fix if missing
         _deps = Deps(
@@ -81,5 +83,6 @@ def get() -> Deps:
             policy=default_policy(int(os.environ.get("DEMO_HOUR_MS", str(HOUR_MS)))),
             web_origin=os.environ.get("WEB_ORIGIN", "").rstrip("/"),
             mailer=SesMailer(os.environ.get("MAIL_FROM", "")),
+            photos=S3PhotoStore(os.environ["PHOTOS_BUCKET"]),
         )
     return _deps

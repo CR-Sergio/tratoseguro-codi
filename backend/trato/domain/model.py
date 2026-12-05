@@ -36,6 +36,7 @@ class Terms:
     title: str
     amount: Mxn
     delivery: Literal["IN_PERSON_QR"]
+    photos: tuple[str, ...] = ()  # SHA-256 hex of each photo of the item, in the order the seller chose
 
 
 @dataclass(frozen=True, slots=True)

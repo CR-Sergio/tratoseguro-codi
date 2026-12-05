@@ -86,6 +86,18 @@ class TratoSeguroStack(Stack):
             return f
 
         api_fn = fn("ApiFn", "trato.handlers.api.handler")
+        # Photos of the item: private, content-addressed. `pending/` holds uploads no deal has named yet.
+        photos = s3.Bucket(
+            self,
+            "Photos",
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            enforce_ssl=True,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            lifecycle_rules=[s3.LifecycleRule(prefix="pending/", expiration=Duration.days(1))],
+            removal_policy=RemovalPolicy.RETAIN,  # sealed photos are evidence; a stack update never deletes them
+        )
+        photos.grant_read_write(api_fn)  # read, write and copy (copy is read + write) for this Lambda only
+        api_fn.add_environment("PHOTOS_BUCKET", photos.bucket_name)
         # Email codes go out through SES from one verified sender. Set it with `cdk synth -c mailFrom=...`; the
         # placeholder keeps `pnpm synth` offline. Verifying it in SES (and leaving the sandbox) is a human step.
         mail_from = str(self.node.try_get_context("mailFrom") or "no-reply@example.invalid")
@@ -139,6 +151,7 @@ class TratoSeguroStack(Stack):
             ),
         )
         deals = integrations.HttpLambdaIntegration("DealsIntegration", api_fn)
+        api.add_routes(path="/photos", methods=[apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/deals", methods=[apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/deals/{proxy+}", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
         for route in ("/auth/{proxy+}", "/me/{proxy+}"):
