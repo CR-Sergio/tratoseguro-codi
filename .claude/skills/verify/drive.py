@@ -1,0 +1,654 @@
+#!/usr/bin/env python3
+# ruff: noqa: T201  -- a command-line tool: its output is the report
+"""Drives the TratoSeguro CoDi phone app the way a person does, on the real web/ code and the real API handler.
+
+    python3 .claude/skills/verify/drive.py doctor
+    python3 .claude/skills/verify/drive.py <journey>|all --out <dir> [--port N] [--headed]
+
+It starts its own dev server (moto DynamoDB + FakePey, see backend/tests/dev_server.py) on a free port, drives
+Chromium at 390x844, saves screenshots and ARIA snapshots under <dir>/<journey>/, and stops the server it started.
+Exit 0 only when every requested journey passes. A JS page error fails the journey. No AWS, no pey, no real money.
+Needs: Python Playwright with Chromium (`python3 -m pip install playwright && python3 -m playwright install chromium`)
+and the repo's .venv (`pnpm py:setup`) for the server. This script itself runs under any Python 3.10+.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from collections.abc import Callable
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+VIEWPORT = {"width": 390, "height": 844}
+WAIT = 15_000  # ms an expectation may take; the app polls the API every 3 s
+PHOTO_JS = """() => { const c = document.createElement('canvas'); c.width = 320; c.height = 240;
+  const g = c.getContext('2d'); g.fillStyle = 'hsl(' + (Math.random() * 360) + ',60%,50%)'; g.fillRect(0, 0, 320, 240);
+  g.fillStyle = '#fff'; g.font = '32px sans-serif'; g.fillText('verify ' + Date.now(), 20, 120);
+  return c.toDataURL('image/jpeg', 0.9).split(',')[1]; }"""
+
+PLAYWRIGHT_HELP = (
+    "Playwright for Python is not installed for this interpreter.\n"
+    "  Fix: python3 -m pip install playwright && python3 -m playwright install chromium"
+)
+CHROMIUM_HELP = (
+    "Chromium could not start for Playwright.\n"
+    "  Fix: python3 -m playwright install chromium   (set PLAYWRIGHT_BROWSERS_PATH if browsers live elsewhere)\n"
+    "  On a bare Linux VM also run: python3 -m playwright install-deps chromium"
+)
+
+try:
+    from playwright.sync_api import Browser, BrowserContext, Page, expect, sync_playwright
+except ImportError:
+    print(PLAYWRIGHT_HELP, file=sys.stderr)
+    sys.exit(2)
+
+
+# ---------------------------------------------------------------- the server this run owns
+
+
+def venv_python() -> Path:
+    for rel in (".venv/bin/python", ".venv/Scripts/python.exe"):
+        if (ROOT / rel).exists():
+            return ROOT / rel
+    print(
+        f"{ROOT}/.venv is missing, so the dev server cannot start.\n"
+        "  Fix: pnpm install --frozen-lockfile && pnpm py:setup",
+        file=sys.stderr,
+    )
+    sys.exit(2)
+
+
+class DevServer:
+    """`backend/tests/dev_server.py` on a free port. Fresh moto tables, so every run starts from an empty app."""
+
+    def __init__(self, log_path: Path) -> None:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.base = f"http://localhost:{self.port}"  # passkeys refuse 127.0.0.1
+        env = {**os.environ, "PORT": str(self.port), "PYTHONUTF8": "1", "PYTHONPATH": str(ROOT / "backend")}
+        self.log = log_path.open("w", encoding="utf-8")
+        self.proc = subprocess.Popen(  # noqa: S603
+            [str(venv_python()), str(ROOT / "backend/tests/dev_server.py")],
+            cwd=ROOT,
+            env=env,
+            stdout=self.log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+
+    def wait_ready(self) -> None:
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                raise SystemExit(f"dev server exited with {self.proc.returncode}; see {self.log.name}")
+            try:
+                if self.get_json("/config.json").get("dev") is True:
+                    self.get_json("/dev/mail")  # the mail box answers: the handler, moto and FakePey are wired
+                    return
+            except OSError:
+                time.sleep(0.3)
+        raise SystemExit(f"dev server not ready after 60 s; see {self.log.name}")
+
+    def get_json(self, path: str) -> dict:
+        with urllib.request.urlopen(self.base + path, timeout=5) as r:  # noqa: S310
+            return json.loads(r.read())
+
+    def mail_code(self, to: str) -> str:
+        """The 6-digit code the app mailed to `to` (the dev server lists the last 10 mails at /dev/mail)."""
+        mails = [m for m in self.get_json("/dev/mail")["mail"] if m["to"] == to]
+        assert mails, f"no mail to {to} at /dev/mail"
+        return mails[-1]["code"]
+
+    def stop(self) -> None:
+        if self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)  # the group we started, never a process name
+                self.proc.wait(timeout=10)
+            except (ProcessLookupError, subprocess.TimeoutExpired):
+                os.killpg(self.proc.pid, signal.SIGKILL)
+        self.log.close()
+
+
+# ---------------------------------------------------------------- journey plumbing
+
+
+class Failed(Exception):
+    pass
+
+
+class Run:
+    """One journey: numbered screenshots + ARIA snapshots, named steps, JS page errors, a verdict."""
+
+    def __init__(self, name: str, out: Path, browser: Browser, server: DevServer) -> None:
+        self.name, self.dir, self.browser, self.server = name, out / name, browser, server
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.steps: list[dict[str, str]] = []
+        self.js_errors: list[str] = []
+        self.n = 0
+
+    def phone(self, label: str = "", *, scheme: str = "light", passkey: bool = False) -> Page:
+        ctx: BrowserContext = self.browser.new_context(
+            viewport=VIEWPORT,
+            device_scale_factor=2,
+            is_mobile=True,
+            has_touch=True,
+            color_scheme=scheme,
+            locale="es-MX",
+        )
+        ctx.set_default_timeout(WAIT)
+        expect.set_options(timeout=WAIT)
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: self.js_errors.append(f"{label or 'phone'}: {e}"))
+        if passkey:  # a virtual fingerprint reader: the real WebAuthn calls run against it
+            cdp = ctx.new_cdp_session(page)
+            cdp.send("WebAuthn.enable")
+            cdp.send(
+                "WebAuthn.addVirtualAuthenticator",
+                {
+                    "options": {
+                        "protocol": "ctap2",
+                        "transport": "internal",
+                        "hasResidentKey": True,
+                        "hasUserVerification": True,
+                        "isUserVerified": True,
+                    }
+                },
+            )
+        return page
+
+    def shot(self, page: Page, tag: str) -> None:
+        self.n += 1
+        stem = self.dir / f"{self.n:02d}-{tag}"
+        page.screenshot(path=f"{stem}.png")
+        Path(f"{stem}.aria.txt").write_text(page.locator("body").aria_snapshot(), encoding="utf-8")
+
+    def step(self, what: str, fn: Callable[[], object]) -> None:
+        try:
+            fn()
+        except Exception as e:
+            self.steps.append(
+                {"step": what, "result": "FAIL", "why": " ".join(str(e).split())[:300] or type(e).__name__}
+            )
+            raise Failed(what) from e
+        self.steps.append({"step": what, "result": "ok"})
+
+    def finish(self, failed: Failed | None, pages: list[Page]) -> bool:
+        if failed is not None:
+            for i, p in enumerate(pages):
+                with contextlib.suppress(Exception):  # the page may be gone; the step list still tells the story
+                    p.screenshot(path=str(self.dir / f"FAIL-{i}.png"))
+        ok = failed is None and not self.js_errors
+        verdict = {"journey": self.name, "ok": ok, "steps": self.steps, "js_errors": self.js_errors}
+        (self.dir / "result.json").write_text(json.dumps(verdict, ensure_ascii=False, indent=2), encoding="utf-8")
+        for s in self.steps:
+            print(f"  {s['result']:<4} {s['step']}" + (f"  -> {s['why']}" if s["result"] == "FAIL" else ""))
+        for e in self.js_errors:
+            print(f"  FAIL JS page error: {e}")
+        print(f"{'PASS' if ok else 'FAIL'} {self.name}  (evidence: {self.dir})")
+        return ok
+
+
+def btn(page: Page, name: str, *, exact: bool = True):
+    return page.get_by_role("button", name=name, exact=exact)
+
+
+def text(page: Page, pattern: str):
+    return page.get_by_text(re.compile(pattern))
+
+
+def sign_up_passkey(page: Page, base: str, name: str) -> None:
+    page.goto(base)
+    btn(page, "Crear cuenta").click()
+    page.fill("#nombre", name)
+    btn(page, "Crear con huella o cara").click()
+    expect(page.get_by_role("heading", name=f"Hola, {name}")).to_be_visible()
+
+
+def sign_up_email(run: Run, page: Page, name: str, email: str, password: str = "una-clave-larga-42") -> None:  # noqa: S107
+    page.goto(run.server.base)
+    btn(page, "Crear cuenta").click()
+    page.fill("#nombre", name)
+    page.fill("#correo", email)
+    page.fill("#clave", password)
+    btn(page, "Crear cuenta").click()
+    expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
+    code = run.server.mail_code(email)
+    boxes = page.locator("input[inputmode=numeric]")
+    for i, digit in enumerate(code):
+        boxes.nth(i).fill(digit)
+    btn(page, "Confirmar correo").click()
+    expect(page.get_by_role("heading", name=f"Hola, {name}")).to_be_visible()
+
+
+def submit_deal(page: Page) -> str:
+    btn(page, "Crear trato").click()
+    expect(page.get_by_role("heading", name="Invita a quien compra")).to_be_visible()
+    invite = page.locator(".tarjeta-tinta p.mono").inner_text().strip()
+    assert "#deal=" in invite and "&invite=" in invite, f"invite link not shown: {invite!r}"
+    return invite
+
+
+def sign_contract(page: Page, *, last: bool = False) -> None:
+    """Tick the read box and sign. The first signer waits for the other; the last signer moves on to paying."""
+    page.check("#acepto")
+    btn(page, "Firmar trato").click()
+    if not last:
+        expect(page.get_by_text("Ya firmaste")).to_be_visible()
+
+
+def new_deal(page: Page, title: str, amount: str) -> str:
+    """Nuevo trato form, filled and sent. Returns the invite link the seller sees."""
+    page.goto(page.url.split("#")[0] + "#/nuevo")
+    page.fill("#titulo", title)
+    page.fill("#monto", amount)
+    return submit_deal(page)
+
+
+def sign_out(page: Page) -> None:
+    page.goto(page.url.split("#")[0] + "#/cuenta")
+    btn(page, "Cerrar sesión").click()
+    expect(page.get_by_role("button", name="Ya tengo cuenta")).to_be_visible()
+
+
+# ---------------------------------------------------------------- journeys
+
+
+def passkey(run: Run) -> bool:
+    """Passkey sign-up, create a deal, sign out, sign in on a new phone, Historial, buyer opens the invite."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        page = run.phone("seller", passkey=True)
+        pages.append(page)
+        run.step("passkey sign-up lands on Inicio", lambda: sign_up_passkey(page, base, "Ana Passkey"))
+        run.shot(page, "inicio-vacio")
+        invite: list[str] = []
+        run.step(
+            "seller creates a deal and sees the invite link",
+            lambda: invite.append(new_deal(page, "Bici de montaña", "1500")),
+        )
+        run.shot(page, "trato-creado")
+        run.step(
+            "Inicio lists the deal under Te toca a ti",
+            lambda: (page.goto(base + "/#/"), expect(page.get_by_text("Bici de montaña")).to_be_visible()),
+        )
+        run.step("sign out returns to Bienvenida", lambda: sign_out(page))
+        run.shot(page, "tras-cerrar-sesion")
+
+        def new_phone() -> None:  # no local tokens at all; only the passkey remembers the account
+            page.evaluate("localStorage.clear()")
+            page.goto(base)
+            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Entrar con huella o cara").click()
+            expect(page.get_by_role("heading", name="Hola, Ana Passkey")).to_be_visible()
+
+        run.step("sign in on a new phone with the passkey", new_phone)
+        run.step(
+            "Historial shows the deal",
+            lambda: (
+                page.goto(base + "/#/historial"),
+                expect(page.get_by_role("article").get_by_text("Bici de montaña")).to_be_visible(),
+            ),
+        )
+        run.shot(page, "historial")
+        buyer = run.phone("buyer")
+        pages.append(buyer)
+
+        def buyer_opens() -> None:
+            buyer.goto(invite[0])
+            expect(buyer.get_by_role("heading", name="Bici de montaña")).to_be_visible()
+            expect(buyer.get_by_text("Contrato de confianza")).to_be_visible()
+            expect(btn(buyer, "Firmar trato")).to_be_visible()
+
+        run.step("buyer opens the invite without an account and sees the contract", buyer_opens)
+        run.shot(buyer, "comprador-contrato")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def email(run: Run) -> bool:
+    """Email sign-up with the code from /dev/mail, sign out, wrong password is refused, right password enters."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        page = run.phone("email")
+        pages.append(page)
+        run.step(
+            "sign-up asks for the mailed code",
+            lambda: (
+                page.goto(base),
+                btn(page, "Crear cuenta").click(),
+                page.fill("#nombre", "Ana Correo"),
+                page.fill("#correo", "ana@ejemplo.test"),
+                page.fill("#clave", "una-clave-larga-42"),
+                btn(page, "Crear cuenta").click(),
+                expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible(),
+            ),
+        )
+        run.shot(page, "revisa-correo")
+
+        def confirm() -> None:
+            boxes = page.locator("input[inputmode=numeric]")
+            for i, digit in enumerate(run.server.mail_code("ana@ejemplo.test")):
+                boxes.nth(i).fill(digit)
+            btn(page, "Confirmar correo").click()
+            expect(page.get_by_role("heading", name="Hola, Ana Correo")).to_be_visible()
+
+        run.step("the mailed code confirms the email and enters", confirm)
+        run.shot(page, "adentro")
+        run.step("sign out", lambda: sign_out(page))
+
+        def wrong_password() -> None:
+            page.evaluate("localStorage.clear()")
+            page.goto(base)
+            btn(page, "Ya tengo cuenta").click()
+            page.fill("#correo", "ana@ejemplo.test")
+            page.fill("#clave", "mal-clave-12345")
+            btn(page, "Entrar").click()
+            expect(page.locator("p.error[role=alert]")).not_to_be_empty()
+            expect(page.get_by_role("heading", name="Entrar")).to_be_visible()
+
+        run.step("a wrong password is refused with a message", wrong_password)
+        run.shot(page, "clave-mala")
+
+        def right_password() -> None:
+            page.fill("#clave", "una-clave-larga-42")
+            btn(page, "Entrar").click()
+            expect(page.get_by_role("heading", name="Hola, Ana Correo")).to_be_visible()
+
+        run.step("the right password enters", right_password)
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def hide(run: Run) -> bool:
+    """Hide a deal from Historial (with confirmation), see it leave Inicio, show it again from Ver tratos ocultos."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        page = run.phone("hide", passkey=True)
+        pages.append(page)
+        run.step(
+            "sign up and create a deal",
+            lambda: (sign_up_passkey(page, base, "Ana Oculta"), new_deal(page, "Bici de montaña", "1500")),
+        )
+
+        def hide_it() -> None:
+            page.goto(base + "/#/historial")
+            card = page.get_by_role("article").filter(has_text="Bici de montaña")
+            expect(card).to_be_visible()
+            btn(page, "Ocultar").first.click()
+            expect(page.get_by_text("El trato se queda guardado")).to_be_visible()  # the confirmation
+            run.shot(page, "confirma-ocultar")
+            btn(page, "Sí, ocultar").click()
+            expect(page.get_by_role("article").filter(has_text="Bici de montaña")).to_have_count(0)
+
+        run.step("Ocultar asks to confirm, then the deal leaves Historial", hide_it)
+        run.shot(page, "historial-sin-trato")
+        run.step(
+            "the deal is gone from Inicio too",
+            lambda: (
+                page.goto(base + "/#/"),
+                expect(page.get_by_role("heading", name="Hola, Ana Oculta")).to_be_visible(),
+                expect(page.get_by_text("Bici de montaña")).to_have_count(0),
+            ),
+        )
+
+        def unhide() -> None:
+            page.goto(base + "/#/historial")
+            btn(page, "Ver tratos ocultos").click()
+            expect(page.get_by_text("Bici de montaña")).to_be_visible()
+            run.shot(page, "tratos-ocultos")
+            btn(page, "Mostrar de nuevo").click()
+            expect(page.get_by_role("article").filter(has_text="Bici de montaña")).to_be_visible()
+
+        run.step("Ver tratos ocultos lists it and Mostrar de nuevo brings it back", unhide)
+        run.shot(page, "historial-de-vuelta")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def photos(run: Run) -> bool:
+    """Create a deal with two photos through #fotos; seller and buyer both see 'Fotos selladas: 2'."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        page = run.phone("seller")
+        pages.append(page)
+        page.goto(base)
+        run.step(
+            "continue without an account",
+            lambda: (page.get_by_role("button", name="Seguir sin cuenta").click(), page.goto(base + "/#/nuevo")),
+        )
+        import base64
+
+        shots = [
+            {"name": f"foto{i}.jpg", "mimeType": "image/jpeg", "buffer": base64.b64decode(page.evaluate(PHOTO_JS))}
+            for i in (1, 2)
+        ]
+
+        def attach() -> None:
+            page.fill("#titulo", "Guitarra eléctrica")
+            page.fill("#monto", "2500")
+            page.set_input_files("#fotos", shots)
+            expect(page.locator("#fotos").locator("xpath=..").locator("img")).to_have_count(2)
+
+        run.step("two photos are attached and shown as thumbnails", attach)
+        run.shot(page, "crear-con-fotos")
+        invite: list[str] = []
+        run.step(
+            "seller creates the deal and sees 'Fotos selladas: 2'",
+            lambda: (
+                invite.append(submit_deal(page)),
+                expect(page.locator("#sellos")).to_contain_text("Fotos selladas: 2"),
+            ),
+        )
+        run.shot(page, "vendedor-sellos")
+        buyer = run.phone("buyer")
+        pages.append(buyer)
+
+        def buyer_sees() -> None:
+            buyer.goto(invite[0])
+            expect(buyer.locator("#sellos")).to_contain_text("Fotos selladas: 2")
+            expect(buyer.get_by_role("button", name=re.compile(r"^Ver foto \d de 2$"))).to_have_count(2)
+
+        run.step("buyer sees 'Fotos selladas: 2' and both photos", buyer_sees)
+        run.shot(buyer, "comprador-fotos")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def theme(run: Run) -> bool:
+    """Cuenta > Ayuda opens in dark and in light; the two schemes paint different backgrounds."""
+    failed, pages, backgrounds = None, [], {}
+    try:
+        for scheme in ("dark", "light"):
+            page = run.phone(scheme, scheme=scheme)
+            pages.append(page)
+            run.step(
+                f"{scheme}: sign up by email",
+                lambda p=page, s=scheme: sign_up_email(run, p, "Ana Tema", f"{s}@ejemplo.test"),
+            )
+
+            def help_open(p: Page = page, s: str = scheme) -> None:
+                p.goto(run.server.base + "/#/cuenta")
+                expect(p.get_by_role("heading", name="Ayuda")).to_be_visible()
+                p.get_by_text("¿Y si cambio de teléfono?").click()
+                expect(p.get_by_text("Entra con “Ya tengo cuenta”")).to_be_visible()
+                backgrounds[s] = p.evaluate("getComputedStyle(document.body).backgroundColor")
+
+            run.step(f"{scheme}: Ayuda answers open", help_open)
+            run.shot(page, f"ayuda-{scheme}")
+        run.step(
+            "dark and light paint different backgrounds",
+            lambda: _assert(backgrounds["dark"] != backgrounds["light"], f"same background {backgrounds}"),
+        )
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def pay_release(run: Run) -> bool:
+    """Seller (email) and buyer (no account) sign; buyer pays with Simular pago, passes the QR code; money releases."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        seller = run.phone("seller")
+        pages.append(seller)
+        run.step("seller signs up by email", lambda: sign_up_email(run, seller, "Vera Vende", "vera@ejemplo.test"))
+        invite: list[str] = []
+        run.step(
+            "seller creates a 1500 deal and signs",
+            lambda: (invite.append(new_deal(seller, "Bici de montaña", "1500")), sign_contract(seller)),
+        )
+        run.shot(seller, "vendedor-firmo")
+        buyer = run.phone("buyer")
+        pages.append(buyer)
+        run.step(
+            "buyer opens the invite and signs",
+            lambda: (
+                buyer.goto(invite[0]),
+                expect(btn(buyer, "Firmar trato")).to_be_visible(),
+                sign_contract(buyer, last=True),
+            ),
+        )
+
+        def pay_screen() -> None:
+            expect(buyer.get_by_role("heading", name="Paga con CoDi")).to_be_visible()
+            expect(buyer.get_by_label("Código QR de cobro CoDi")).to_be_visible()
+            expect(buyer.get_by_text(re.compile(r"\$1,500")).first).to_be_visible()
+            expect(seller.get_by_role("heading", name="Los dos firmaron")).to_be_visible()
+
+        run.step("both signed: buyer sees the CoDi QR and the amount; seller waits", pay_screen)
+        run.shot(buyer, "comprador-paga")
+        run.shot(seller, "vendedor-espera")
+        run.step(
+            "Simular pago funds the deal (buyer: money guarded, seller: deliver)",
+            lambda: (
+                buyer.get_by_role("button", name=re.compile("Simular pago")).click(),
+                expect(buyer.get_by_role("heading", name="Tu dinero está guardado")).to_be_visible(),
+                expect(seller.get_by_text("El dinero ya está guardado.")).to_be_visible(),
+            ),
+        )
+        run.shot(buyer, "comprador-guardado")
+        run.shot(seller, "vendedor-entrega")
+
+        def buyer_issues_pass() -> str:
+            btn(buyer, "Ya lo tengo, mostrar QR").click()
+            expect(buyer.get_by_text("Revisa los tres puntos")).to_be_visible()  # refused until the checks are ticked
+            for i in range(3):
+                buyer.check(f"#c{i}")
+            btn(buyer, "Ya lo tengo, mostrar QR").click()
+            expect(buyer.get_by_role("heading", name="Que quien vende lo escanee")).to_be_visible()
+            code = buyer.locator("details p.mono").text_content() or ""
+            assert code.strip(), "the handover pass code is empty"
+            return code.strip()
+
+        code: list[str] = []
+        run.step("buyer must tick the 3 checks, then shows the one-use pass", lambda: code.append(buyer_issues_pass()))
+        run.shot(buyer, "comprador-pase")
+
+        def seller_scans() -> None:
+            seller.fill("#pase", code[0])
+            btn(seller, "Confirmar con el código").click()
+            expect(seller.get_by_role("heading", name=re.compile(r"Trato\s+hecho"))).to_be_visible()
+            expect(seller.get_by_role("heading", name=re.compile(r"Recibes \$1,500"))).to_be_visible()
+            expect(buyer.get_by_role("heading", name=re.compile(r"Quien vende recibió \$1,500"))).to_be_visible()
+
+        run.step("seller enters the pass: seller is paid $1,500, buyer sees it settled", seller_scans)
+        run.shot(seller, "vendedor-trato-hecho")
+        run.shot(buyer, "comprador-trato-hecho")
+
+        def second_view() -> None:  # the stored result, read through a different screen
+            seller.goto(base + "/#/historial")
+            run_filter = seller.get_by_role("button", name="Cerrados")
+            run_filter.click()
+            card = seller.get_by_role("article").filter(has_text="Bici de montaña")
+            expect(card.get_by_text("Recibiste tu dinero.")).to_be_visible()
+            card.get_by_text(re.compile(r"Movimientos \(\d+\)")).click()
+            expect(card.get_by_text("Liberado a quien vende")).to_be_visible()
+            seller.goto(base + "/#/cuenta")
+            expect(seller.locator("#reputacion")).to_have_text("1")
+
+        run.step("Historial says 'Recibiste tu dinero.', lists the release, reputation is 1", second_view)
+        run.shot(seller, "vendedor-historial")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def _assert(cond: bool, why: str) -> None:
+    if not cond:
+        raise AssertionError(why)
+
+
+JOURNEYS: dict[str, Callable[[Run], bool]] = {
+    "passkey": passkey,
+    "email": email,
+    "hide": hide,
+    "photos": photos,
+    "theme": theme,
+    "pay-release": pay_release,
+}
+
+
+# ---------------------------------------------------------------- entry
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("journey", choices=[*JOURNEYS, "all", "doctor", "list"])
+    ap.add_argument("--out", type=Path, help="directory for screenshots, ARIA snapshots, result.json and server.log")
+    ap.add_argument("--headed", action="store_true", help="show the browser (needs a display)")
+    args = ap.parse_args()
+    if args.journey == "list":
+        print("\n".join(JOURNEYS))
+        return 0
+    if args.out is None:
+        ap.error("--out <dir> is required: say where the evidence goes")
+    out: Path = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    server = DevServer(out / "server.log")
+    results: dict[str, bool] = {}
+    try:
+        server.wait_ready()
+        print(f"dev server up at {server.base} (pid {server.proc.pid}, log {out / 'server.log'})")
+        with sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(headless=not args.headed)
+            except Exception as e:
+                print(f"{CHROMIUM_HELP}\n  Playwright said: {str(e).strip().splitlines()[0]}", file=sys.stderr)
+                return 2
+            if args.journey == "doctor":
+                page = browser.new_page()
+                page.goto(server.base)
+                ok = page.get_by_role("button", name="Crear cuenta").count() == 1
+                print(f"doctor: playwright ok, chromium {browser.version}, server {server.base} serves the app: {ok}")
+                browser.close()
+                return 0 if ok else 1
+            names = list(JOURNEYS) if args.journey == "all" else [args.journey]
+            for name in names:
+                print(f"== {name}")
+                results[name] = JOURNEYS[name](Run(name, out, browser, server))
+            browser.close()
+    finally:
+        server.stop()
+    bad = [n for n, ok in results.items() if not ok]
+    print(
+        f"\n{len(results) - len(bad)}/{len(results)} journeys passed" + (f"; FAILED: {', '.join(bad)}" if bad else "")
+    )
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
