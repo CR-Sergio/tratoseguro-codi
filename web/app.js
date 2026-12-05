@@ -1094,7 +1094,7 @@ async function cuenta(id) {
     go("#/bienvenida");
   });
   const done = deals.filter((d) => d.status === "RELEASED").length;
-  const help = (q, a) => h("details", {}, h("summary", {}, q), h("p", { class: "chico", style: "padding-bottom:var(--esp-3)" }, a));
+  const help = (q, a) => h("details", { class: "pregunta" }, h("summary", {}, q), h("p", { class: "chico" }, a));
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("h1", {}, "Cuenta"),
     h("div", { class: "tarjeta pila" }, form),
@@ -1112,7 +1112,7 @@ async function cuenta(id) {
       "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie."),
     h("div", { class: "pila" }, h("h2", {}, "Ayuda"),
       help("¿Quién puede ver mi trato?", "Solo quien vende, quien compra y las cuentas ligadas a ellos. Una invitación sirve una sola vez."),
-      help("¿Y si cambio de teléfono?", "Entra con “Ya tengo cuenta” y tu huella. Si agregaste el teléfono nuevo, tus tratos ya están ahí."),
+      help("¿Y si cambio de teléfono?", "Entra con “Ya tengo cuenta”, con tu correo y contraseña o con tu huella. Tus tratos te siguen a cualquier teléfono."),
       help("¿Cuándo regresa mi dinero?", "Si no se ven antes del plazo, el dinero regresa completo a quien compra.")),
     out));
 }
