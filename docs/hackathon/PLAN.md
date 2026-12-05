@@ -1,4 +1,25 @@
-# Plan: Dec 2 to Dec 12, 2026
+# Plan: Dec 5 to Dec 12, 2026
+
+**Changed on 2026-12-05:** the team dropped both bounties to focus 100% on the app. The WooCommerce and
+Shopify tasks below are cancelled; the human tasks for pey, AWS, the postulation and the video still
+stand, because the general prize needs a real CoDi charge in production (`docs/hackathon/RULES.md`).
+
+## App work, in order
+
+| Id | Task | Zone | Status |
+|---|---|---|---|
+| F-12..F-16 | The phone app: deal journey, passkeys, email accounts, home, history, account, hidden deals | mixed | merged |
+| F-17 | Photos of the item, sealed into the signed terms (`docs/design/photos.md`) | red | brief ready |
+
+Next candidates, not yet chosen by the owner: disputes with a mediator; the pay screen and scanning the
+handover pass with the camera; cancelling a deal before it is paid; the contract in plain language
+with its integrity hash; demo hardening (seed data, API throttling, error page). Out: shipping by
+courier, WhatsApp, KYC.
+
+The rest of this file is the original plan, kept for its human tasks (H-1 to H-9). Its F-numbers
+collide with the tasks above; new tasks continue from F-18.
+
+## Original plan
 
 Goal: a working production demo with a real CoDi charge, the WooCommerce and Shopify connectors,
 and a video of 3 minutes or less, submitted by Dec 12 at noon CDMX (hard close 23:59).

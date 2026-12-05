@@ -43,6 +43,9 @@ or repo access; answer within 48 hours.
 
 ## Bounties
 
+Not pursued: the team dropped both bounties on 2026-12-05 to focus on the app. The rules below
+are kept for reference; the stack they asked for stays because the app is built on it.
+
 - Enroll per project in the Portal before postulation closes. Each bounty needs its own separable
   deliverable; the same deliverable cannot go to two sponsors.
 - The winner assigns the deliverable to the sponsor (every member signs) and licenses any prior
