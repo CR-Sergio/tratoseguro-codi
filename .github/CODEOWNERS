@@ -2,13 +2,17 @@
 # Agent PRs are opened as CR-Sergio, so in practice Xraight approves them (four eyes).
 # Everything not listed is the green zone: CI checks only, no review required.
 
-# Money and the deal state machine
-/server/src/modules/ledger/        @CR-Sergio @Xraight
-/server/src/modules/payments/      @CR-Sergio @Xraight
-/server/src/modules/deals/domain/  @CR-Sergio @Xraight
-/server/src/kernel/money.ts        @CR-Sergio @Xraight
-/server/migrations/                @CR-Sergio @Xraight
-/formal/                           @CR-Sergio @Xraight
+# Money, the deal state machine, payments and sign-in (the red zone)
+/backend/trato/domain/                       @CR-Sergio @Xraight
+/backend/trato/adapters/pey_http.py          @CR-Sergio @Xraight
+/backend/trato/adapters/webhooks.py          @CR-Sergio @Xraight
+/backend/trato/handlers/pey_webhook.py       @CR-Sergio @Xraight
+/backend/trato/adapters/webauthn.py          @CR-Sergio @Xraight
+/backend/trato/adapters/passwords.py         @CR-Sergio @Xraight
+/backend/trato/adapters/email_accounts.py    @CR-Sergio @Xraight
+/backend/trato/adapters/accounts.py          @CR-Sergio @Xraight
+/backend/trato/handlers/accounts_routes.py   @CR-Sergio @Xraight
+/infra/                                      @CR-Sergio @Xraight
 
 # The judge: CI, agent rules, hooks, lint rules and the build config they rely on
 /.github/                          @CR-Sergio @Xraight
