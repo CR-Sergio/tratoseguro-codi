@@ -54,9 +54,10 @@ from trato.domain.money import ZERO, Mxn
 
 def terms_hash(deal: Deal) -> str:
     t = deal.terms
-    canonical = json.dumps(
-        {"deal": deal.id, "title": t.title, "amount": t.amount.centavos, "delivery": t.delivery}, sort_keys=True
-    )
+    terms: dict[str, object] = {"deal": deal.id, "title": t.title, "amount": t.amount.centavos, "delivery": t.delivery}
+    if t.photos:  # only when present, so the hash of every deal without photos is unchanged
+        terms["photos"] = list(t.photos)
+    canonical = json.dumps(terms, sort_keys=True)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 

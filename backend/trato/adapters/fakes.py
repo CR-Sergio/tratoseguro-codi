@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from dataclasses import dataclass, field
 from trato.adapters.webhooks import sign
 from trato.domain.model import TimerKind
 from trato.domain.money import Mxn, to_decimal_string
-from trato.ports import CreatedQr, Mail, PeyTransaction
+from trato.ports import CreatedQr, Mail, PeyTransaction, PhotoUnknown
 
 
 @dataclass
@@ -80,3 +81,25 @@ class FakeMailer:
 
     def last_code(self, to: str) -> str:
         return next(m.code for m in reversed(self.sent) if m.to == to and m.code)
+
+
+@dataclass
+class FakePhotoStore:
+    """In memory. `url` points at the dev server's `GET /dev/photos/<sha256>`."""
+
+    pending: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    sealed: dict[str, bytes] = field(default_factory=dict[str, bytes])
+
+    def put_pending(self, data: bytes) -> str:
+        sha = hashlib.sha256(data).hexdigest()
+        self.pending[sha] = data
+        return sha
+
+    def seal(self, sha256s: tuple[str, ...]) -> None:
+        if any(sha not in self.pending for sha in sha256s):
+            raise PhotoUnknown(sha256s)
+        for sha in sha256s:
+            self.sealed[sha] = self.pending[sha]
+
+    def url(self, sha256: str) -> str:
+        return f"/dev/photos/{sha256}"

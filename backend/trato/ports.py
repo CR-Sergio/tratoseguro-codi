@@ -57,3 +57,21 @@ class Mail:
 
 class Mailer(Protocol):
     def send(self, mail: Mail) -> None: ...
+
+
+class PhotoUnknown(Exception):
+    """A deal named a photo that was never uploaded (or whose pending copy has already expired)."""
+
+
+class PhotoStore(Protocol):
+    """Private photos of the item. Content-addressed: the key is the SHA-256 of the bytes."""
+
+    def put_pending(self, data: bytes) -> str: ...
+
+    def seal(self, sha256s: tuple[str, ...]) -> None:
+        """Copy each pending photo to its permanent place. Raises PhotoUnknown, changing nothing, if any is missing."""
+        ...
+
+    def url(self, sha256: str) -> str:
+        """A link to a sealed photo that stops working after 10 minutes."""
+        ...

@@ -1,0 +1,10 @@
+{
+  "id": "F-17",
+  "kind": "feature",
+  "title": "Fotos del artículo",
+  "state": "PR_READY",
+  "threadId": "1578837025270792254",
+  "updatedAt": "2026-12-05T19:31:02.487Z",
+  "pr": "https://github.com/CR-Sergio/tratoseguro-codi/pull/31",
+  "verdict": "PASS"
+}

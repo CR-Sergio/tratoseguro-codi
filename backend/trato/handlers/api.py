@@ -6,6 +6,8 @@ left is the seller. Tokens are capabilities, not identities. Bodies are parsed h
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import logging
@@ -38,6 +40,7 @@ from trato.domain.money import MoneyError, parse_mxn, to_decimal_string
 from trato.domain.transition import pass_hash
 from trato.handlers import accounts_routes, wiring
 from trato.handlers.accounts_routes import header, resp, session_account
+from trato.ports import PhotoUnknown
 from trato.service import Applied, NotFound, apply
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,11 @@ DISCLAIMER = (
     "en cuentas propias del equipo; una operación real requeriría un socio autorizado conforme a la Ley Fintech."
 )
 
+
+MAX_PHOTOS, MAX_PHOTO_BYTES = 6, 1_500_000
+PHOTOS_PER_IP, PHOTO_WINDOW_S = 30, 3600
+_JPEG = b"\xff\xd8\xff"
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 _resp = resp
 _SESSION_INVALID = resp(401, {"error": "SESSION_INVALID", "detail": "your session ended; sign in again"})
@@ -99,6 +107,8 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
         "ledger": {k: to_decimal_string(v) for k, v in balances(deps.store.ledger(deal.id)).items()},
     }
     out["you"] = viewer
+    if viewer is not None:  # the URLs are for the deal's parties only; the hashes alone are in termsHash
+        out["photos"] = [{"sha256": sha, "url": deps.photos.url(sha)} for sha in deal.terms.photos]
     if isinstance(s, Proposed):
         out["termsHash"], out["signedBy"], out["deadline"] = s.terms_hash, [], s.expires_at
     if isinstance(s, PartiallySigned):
@@ -139,8 +149,21 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         title = str(body["title"]).strip()[:80]
     except (KeyError, MoneyError) as e:
         return _resp(400, {"error": f"bad request: {e}"})
+    photos = body.get("photos", [])
+    if (
+        not isinstance(photos, list)
+        or len(photos) > MAX_PHOTOS
+        or not all(isinstance(p, str) and _SHA256.fullmatch(p) for p in photos)
+        or len(set(photos)) != len(photos)
+    ):
+        return _resp(400, {"error": "PHOTO_INVALID", "detail": f"photos: up to {MAX_PHOTOS} distinct sha256 values"})
+    try:
+        deps.photos.seal(tuple(photos))
+    except PhotoUnknown:
+        return _resp(400, {"error": "PHOTO_UNKNOWN", "detail": "one of the photos was never uploaded; upload it again"})
     now = deps.now_ms()
-    deal = Deal(deps.new_id(), 0, now, Terms(title, amount, "IN_PERSON_QR"), deps.policy, Draft())
+    terms = Terms(title, amount, "IN_PERSON_QR", tuple(photos))
+    deal = Deal(deps.new_id(), 0, now, terms, deps.policy, Draft())
     seller, invite = deps.new_token(), deps.new_token()
     deps.store.create(deal, _token_hash(seller), _token_hash(invite))
     proposed = apply(deps.store, deal.id, Propose(), "SELLER", now)
@@ -151,6 +174,28 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         201,
         {"dealId": deal.id, "sellerToken": seller, "invite": invite, "linked": linked, **view(proposed.deal, "SELLER")},
     )
+
+
+def _upload_photo(body: dict[str, Any], ip: str) -> dict[str, Any]:
+    """Anyone may upload, within the IP limit; a photo is only readable once a deal names it. The server decides
+    what the bytes are and what their hash is."""
+    deps = wiring.get()
+    if not deps.email.take("photo-ip", ip or "unknown", PHOTOS_PER_IP, PHOTO_WINDOW_S, deps.now_ms() // 1000):
+        return resp(429, {"error": "RATE_LIMITED", "detail": "Demasiadas fotos. Espera un rato e inténtalo de nuevo."})
+    raw = body.get("data")
+    if not isinstance(raw, str):
+        return _resp(400, {"error": "PHOTO_INVALID", "detail": "data must be a base64 JPEG"})
+    if len(raw) > MAX_PHOTO_BYTES * 4 // 3 + 8:
+        return _resp(413, {"error": "PHOTO_TOO_BIG", "detail": "the photo is over 1.5 MB"})
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError):
+        return _resp(400, {"error": "PHOTO_INVALID", "detail": "data is not base64"})
+    if len(data) > MAX_PHOTO_BYTES:
+        return _resp(413, {"error": "PHOTO_TOO_BIG", "detail": "the photo is over 1.5 MB"})
+    if not data.startswith(_JPEG):
+        return _resp(400, {"error": "PHOTO_INVALID", "detail": "only JPEG photos"})
+    return _resp(201, {"sha256": deps.photos.put_pending(data)})
 
 
 def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
@@ -221,6 +266,8 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
     if path.startswith("/auth/") or path == "/me" or path.startswith("/me/"):
         query = event.get("queryStringParameters") or {}
         return accounts_routes.handle(method, path, body, headers, ip, query) or _resp(404, {"error": "no such route"})
+    if method == "POST" and path == "/photos":
+        return _upload_photo(body, ip)
     if method == "POST" and path == "/deals":
         return _create(body, headers)
     m = _ACTION.match(path)
