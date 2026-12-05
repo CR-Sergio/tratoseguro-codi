@@ -9,8 +9,7 @@ One Python codebase, one CDK app, one stack. A pure state machine (`transition`)
 change. One DynamoDB `TransactWriteItems` writes the new state, its ledger entries, its outbox
 effects and its dedupe keys, or nothing. DynamoDB Streams runs the outbox. pey collects the money
 for real (CoDi QR, signed webhook). The release is simulated (model C), behind a visible disclaimer.
-The bounty connectors are separate components with their own Lambda package and the merchant's own
-pey key. The agent harness stays TypeScript and now judges Python.
+The bounty connectors were dropped on 2026-12-05; the app is the whole scope. The agent harness stays TypeScript and now judges Python.
 
 ## Stack per piece
 
@@ -35,9 +34,7 @@ backend/trato/domain/      pure: model.py, transition.py, edges.py, ledger.py, m
 backend/trato/service.py   load -> transition -> commit, retry on version race
 backend/trato/adapters/    store.py (DynamoDB), pey_http.py, webhooks.py, aws.py, fakes.py
 backend/trato/handlers/    api.py, pey_webhook.py, outbox.py, timers.py, wiring.py
-backend/peyconnect/        bounty connector backend (F-11); may not import trato
 backend/tests/             pytest: unit, Hypothesis properties, slice on moto
-connectors/woocommerce/    WordPress bounty plugin (PHP)      connectors/shopify/  Shopify bounty app
 infra/stack.py, app.py     CDK app; infra/tests asserts the template
 web/                       static frontend
 tools/, .agents/, .claude/ the harness (TypeScript) plus domain_purity.py and bounty_audit.py
@@ -128,7 +125,7 @@ KYC for both parties through the authorized partner.
 
 | Criterion (weight) | What the demo shows |
 |---|---|
-| CoDi + pey API (30 %) | A real $0.01 QR paid from a bank app; the signed webhook moves the deal to FUNDED on screen; the video also shows a second payment to the same QR (F-10) and an expired funding timer. Connectors show payment links. |
+| CoDi + pey API (30 %) | A real $0.01 QR paid from a bank app; the signed webhook moves the deal to FUNDED on screen; the video also shows a second payment to the same QR (F-10) and an expired funding timer. |
 | Impact (25 %) | Non-delivery fraud in second-hand sales; CoDi is irreversible, so it needs a trust layer. Regulatory path: an authorized partner (bank, IFPE, fiduciary) or a Modelo Novedoso. |
 | Technical execution (15 %) | Versioned state machine, atomic writes, idempotent webhooks, property tests, the bounty audit on the synthesized template. |
 | Experience (15 %) | Create a deal in one form; share a link; pay screen with amount, concept, expiry and live status. |
@@ -136,16 +133,10 @@ KYC for both parties through the authorized partner.
 
 ## Bounties (R1)
 
-pey's bounty rule: everything deploys with CDK, APIs are Lambda + API Gateway in Python, data in
+The stack (chosen for pey's bounty, kept after the bounties were dropped): everything deploys with CDK, APIs are Lambda + API Gateway in Python, data in
 DynamoDB. The bounty audit step of `pnpm py:check` reads `cdk.out/*.template.json` and fails on any non-Python Lambda
 (including CDK's Node custom resources), any other database or compute, a missing HTTP API or a
 missing DynamoDB table. Today: 5 Lambdas (4 ours plus CDK's Python `BucketDeployment` handler).
-
-Connectors are checkout connectors, not escrow, because pey forbids collecting for third parties and
-the bounty is a purchase of the deliverable. Each merchant stores their own pey key. WooCommerce
-first (gateway class + blocks integration + signed callback to `payment_complete()`), Shopify second
-(custom app, manual payment method, `orders/create` -> pey charge -> `orderMarkAsPaid`). Their
-backend is `backend/peyconnect/`, a separate package the domain purity step keeps free of `trato`.
 
 ## What stays from the TypeScript/Postgres repo and what goes
 
@@ -204,5 +195,3 @@ differs is a bug.
 - pey's webhook headers and retry policy are not fully documented; the verifier follows the spec.
 - The `get_transaction` field `payableId` is assumed to be the `codiQrId`; the re-check accepts it
   missing. Confirm with the first real $0.01 payment (human task H-2).
-- The bounty texts ("Reto") are not public. If pey wants something other than checkout connectors,
-  only `connectors/` and `backend/peyconnect/` change.

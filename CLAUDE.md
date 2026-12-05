@@ -29,7 +29,6 @@ event rules that shape the work: `docs/hackathon/RULES.md`. Several versions of 
 - `backend/trato/adapters/` — DynamoDB store, pey HTTP client, Standard Webhooks, fakes.
 - `backend/trato/handlers/` — one module per Lambda: api, pey_webhook, outbox, timers.
 - `backend/tests/` — pytest; `backend/tests/conftest.py` gives the moto + FakePey slice harness.
-- `connectors/` — bounty plugins (WooCommerce, Shopify). Separate from the escrow core.
 - `web/` — the mobile-first PWA (no build step). Look and voice: `design/README.md` (the manual).
 - `design/` — the design system, read-only: manual, `tokens.json`, component READMEs and previews.
 
@@ -53,7 +52,7 @@ Prefer adding an enforcer over adding prose.
 | A transition changes state only along a declared edge; funding never exceeds the deal amount | `backend/tests/test_properties.py` |
 | A ledger transaction cannot exist unbalanced | `backend/trato/domain/ledger.py` (`LedgerTx.__post_init__`) |
 | State, ledger, outbox and dedupe keys commit in one conditional transaction | `backend/tests/test_slice.py` |
-| Every Lambda is Python; API Gateway + DynamoDB only (pey bounty) | `tools/bounty_audit.py` |
+| Every Lambda is Python; API Gateway + DynamoDB only (the architecture's stack) | `tools/bounty_audit.py` |
 | Every API route proxies to a Python Lambda; no secret value in the template | `infra/tests/test_stack.py` |
 | No test opens a network connection (AWS, pey) | `tools/no_network.py` (pytest plugin) |
 | `web/` uses only design tokens: no raw colors, gradients, other fonts or blurred shadows | `tools/design_system.py` |
