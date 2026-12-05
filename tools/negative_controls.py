@@ -80,9 +80,9 @@ CONTROLS = (
     Control(
         "a Node custom resource enters the stack",
         STACK,
-        "            encryption=s3.BucketEncryption.S3_MANAGED,\n",
+        "            encryption=s3.BucketEncryption.S3_MANAGED,\n        )\n",  # the web bucket: its block ends here
         "            encryption=s3.BucketEncryption.S3_MANAGED,\n"
-        "            auto_delete_objects=True,\n            removal_policy=RemovalPolicy.DESTROY,\n",
+        "            auto_delete_objects=True,\n            removal_policy=RemovalPolicy.DESTROY,\n        )\n",
         f"{PY} tools/check_py.py synth bounty",
         "Lambda runtime 'nodejs",
     ),
