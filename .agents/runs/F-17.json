@@ -1,19 +1,19 @@
 {
   "id": "F-17",
-  "sha": "a81b7889e7e6881c7b9022e82d28ee612d24eeef",
+  "sha": "f2a12bc4fb6ca63ddc1e6ce84af4cf0240b0f8f3",
   "branch": "agent/F-17-item-photos",
-  "createdAt": "2026-12-05T18:27:08.201Z",
+  "createdAt": "2026-12-05T19:40:44.133Z",
   "commands": [
     {
       "cmd": "pnpm check:fast",
       "exitCode": 0,
-      "outputSha256": "fa2307eaaabfdbead02061faccf340b01bd019a5b3f5ec6abb67895831706ca4",
+      "outputSha256": "9c2a75a14235a89a136cfbd7cb84e588bf69319831d5e495992dd589532d89b6",
       "log": ".agents/runs/F-17/cmd-0.log"
     },
     {
       "cmd": ".venv/bin/pytest backend/tests/test_photos.py infra/tests/test_stack_photos.py",
       "exitCode": 0,
-      "outputSha256": "e6770011c20feac631b9bba4225729cd170bac1ce3a247959d5c0a96aecc256e",
+      "outputSha256": "471ae41d4c20a9b5d7204f934a7fefa7d7f49a7a45fa0d97b211f9f9109044f2",
       "log": ".agents/runs/F-17/cmd-1.log"
     },
     {
