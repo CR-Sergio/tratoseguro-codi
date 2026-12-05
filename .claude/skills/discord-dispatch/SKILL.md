@@ -56,7 +56,8 @@ Give pointers (`path:line`), never pasted code. Run `pnpm lint:briefs` before di
 2. Run `pnpm dispatch --role worker --task <id> --branch agent/<id>-<slug>`. Post the printed session URL
    in the request's thread. `claude --cloud` does not work here; it needs an interactive terminal.
 3. `pnpm board set <id> IN_PROGRESS` (or `FIXING`). Never more workers than the concurrency limit.
-4. Do not wait for the worker. `pnpm board pending` lists tasks whose OK receipt needs a verifier;
+4. Do not wait for the worker. Worker and verifier posts come from webhooks, which the Discord plugin
+   drops, so learn of them by polling: keep `/loop 5m` running (it runs `.claude/loop.md`). `pnpm board pending` lists tasks whose OK receipt needs a verifier;
    run `pnpm dispatch --role verifier --task <id> --branch <its branch>` for each. The author never verifies itself.
 5. On the verdict: PASS → `pnpm board set <id> VERIFYING`. Red zone: then run
    `pnpm dispatch --role reviewer --task <id> --branch <its branch>` and wait for its findings; any reproduced
