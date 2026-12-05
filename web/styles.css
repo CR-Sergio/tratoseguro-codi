@@ -127,6 +127,15 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .logo, .enlace, summary, .trato-fila { min-height: 48px; }
 .logo, .enlace { display: inline-flex; align-items: center; }
 summary { display: flex; align-items: center; }
+/* Help questions: a card with a chevron, so it reads as something to tap. */
+.pregunta { background: var(--papel-elevado); border: 1px solid var(--linea); border-radius: var(--radio-medio); }
+.pregunta > summary { list-style: none; justify-content: space-between; gap: var(--esp-3); padding: 0 var(--esp-4);
+  font-weight: 600; cursor: pointer; }
+.pregunta > summary::-webkit-details-marker { display: none; }
+.pregunta > summary::after { content: ""; flex: none; width: 8px; height: 8px; border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor; transform: rotate(45deg); transition: transform 150ms; }
+.pregunta[open] > summary::after { transform: rotate(-135deg); }
+.pregunta > p { padding: 0 var(--esp-4) var(--esp-4); }
 button, a, summary, label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .qr, .candado-grande { max-width: 100%; }
 .hero h1, .cartel, .monto, h1 { overflow-wrap: anywhere; }
