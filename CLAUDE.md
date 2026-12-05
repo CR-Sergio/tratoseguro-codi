@@ -13,6 +13,7 @@ event rules that shape the work: `docs/hackathon/RULES.md`. Several versions of 
 - `pnpm check:full` — check:fast, then `pnpm py:full`: 5000-example properties and `tools/negative_controls.py` (each enforcer rejects its mistake).
 - `pnpm py:test` — the pytest step only. One file: `.venv/bin/pytest <path>`.
 - `pnpm dev` — the PWA on http://127.0.0.1:8787 with the real API handler on moto and FakePey; `POST /dev/pay/<dealId>` pays the QR.
+- `python3 .claude/skills/verify/drive.py <journey>|all --out <dir>` — drives the app in Chromium like a user (skill `verify`).
 - `pnpm synth` — offline `cdk synth` into `cdk.out/`. No AWS credentials needed.
 - `pnpm env:check` — Node deps and `.venv` ready? Setup: `pnpm install --frozen-lockfile && pnpm py:setup`.
 - `pnpm receipt <id>` — runs the task's acceptance commands and writes `.agents/runs/<id>.json`.
