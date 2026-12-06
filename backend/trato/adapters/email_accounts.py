@@ -240,7 +240,7 @@ class EmailStore:
         generation (so the link works once), and the passkeys registered after this email was linked removed, together
         or not at all. The older ones stay: a thief who links his own email cannot reset the owner's passkeys away.
         Only while the account still holds the link's email at the link's recovery generation and the passkeys are the
-        ones in `account`. The session epoch is not checked: a password holder rotating it cannot kill the link. Only
+        ones in `account`, each checked at its place. The session epoch is not checked: a password holder rotating it cannot kill the link. Only
         the dropped entries are removed, each by its place and id; the kept ones are not written back, so a sign count
         bumped after `account` was read stays. AccountConflict otherwise."""
         drop = [(i, c) for i, c in enumerate(account.credentials) if c.id not in account.email_keeps]
@@ -248,6 +248,10 @@ class EmailStore:
         same, values = epoch_is(link.recovery, "recovery")
         drops = " REMOVE " + ", ".join(f"credentials[{i}]" for i, _ in drop) if drop else ""
         ids = " AND ".join(["", *(f"credentials[{i}].id = :d{i}" for i, _ in drop)])
+        # The kept entries are checked too: a removal and an add landing between the read and this write keep the
+        # count but swap a key in, and that key would be "kept".
+        keep = [(i, c) for i, c in enumerate(account.credentials) if c.id in account.email_keeps]
+        ids += " AND ".join(["", *(f"credentials[{i}].id = :k{i}" for i, _ in keep)])
         ops: list[dict[str, Any]] = [
             {
                 "Update": {
@@ -270,6 +274,7 @@ class EmailStore:
                             ":n": len(account.credentials),
                             **values,
                             **{f":d{i}": c.id for i, c in drop},
+                            **{f":k{i}": c.id for i, c in keep},
                         }
                     ),
                 }
