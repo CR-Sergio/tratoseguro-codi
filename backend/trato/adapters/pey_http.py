@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 from trato.domain.money import Mxn, mxn_from_decimal, to_decimal
-from trato.ports import CreatedQr, PeyTransaction
+from trato.ports import PEY_MIN_QR_S, CreatedQr, PeyTransaction
 
 BASE_URL = "https://api.pey.mx"
 
@@ -42,7 +42,7 @@ class PeyHttp:
             # pey wants a JSON number. repr(float) of a 2-decimal value prints those exact digits.
             "amount": float(to_decimal(amount)),
             "concept": concept[:40],
-            "expiration": max(expiration_s, 360),
+            "expiration": max(expiration_s, PEY_MIN_QR_S),
             "generateImage": True,
             "metadata": metadata,
         }

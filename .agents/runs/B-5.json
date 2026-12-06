@@ -1,0 +1,43 @@
+{
+  "id": "B-5",
+  "sha": "ab1b7426b2082f59d598e367362333983e4785ef",
+  "branch": "agent/B-5-money-deadlines",
+  "createdAt": "2026-12-06T00:52:39.087Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "dfc1e5de1094162719b56d94d4df434ff4aa77ae3e3479131a8270568c390e15",
+      "log": ".agents/runs/B-5/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "968e2776a4fd14be289f9f2e701734ababee1e8be655371e77db39d395a8e0b3",
+      "log": ".agents/runs/B-5/cmd-1.log"
+    }
+  ],
+  "bug": {
+    "test": "backend/tests/test_bug_5_money_deadlines.py",
+    "base": "521e4f4a03dd073508fa12f180c99cc98e724341",
+    "before": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_5_money_deadlines.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-5-fail-1796518356042.xml\"",
+      "exitCode": 1,
+      "outputSha256": "2c7bc69e0d94f40dc1c9e73995857cde22567159be339792414165f16182d312",
+      "log": ".agents/runs/B-5/fail.log",
+      "failed": 4,
+      "passed": 0,
+      "suitesNotLoaded": 0
+    },
+    "after": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_5_money_deadlines.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-5-pass-1796518357690.xml\"",
+      "exitCode": 0,
+      "outputSha256": "2c6e9c8c59a2210489d7aea9b58f9e0d46e4e5c0e5b50d02d518e3b8ab71cf22",
+      "log": ".agents/runs/B-5/pass.log",
+      "failed": 0,
+      "passed": 4,
+      "suitesNotLoaded": 0
+    }
+  },
+  "ok": true
+}

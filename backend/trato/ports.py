@@ -8,6 +8,8 @@ from typing import Literal, Protocol
 from trato.domain.model import PayoutLeg, TimerKind
 from trato.domain.money import Mxn
 
+PEY_MIN_QR_S = 360  # pey stretches a shorter QR expiration to this
+
 
 @dataclass(frozen=True, slots=True)
 class CreatedQr:
