@@ -182,20 +182,29 @@ class EmailStore:
         """The email and its password leave the account with every passkey registered after it, as a reset removes
         them, and the epoch rotates to `new_epoch`. What stays is older than the email, so the next first email may
         count every passkey as older. Only while the epoch is still `epoch` and the passkeys are the ones in
-        `account`. AccountConflict otherwise."""
-        removed = [c for c in account.credentials if c.id not in account.email_keeps]
-        kept = [_cred_item(c) for c in account.credentials if c.id in account.email_keeps]
+        `account`. AccountConflict otherwise. Only the dropped entries are removed, each by its place and id: the
+        kept ones are not written back, so a sign count bumped after `account` was read (the proof's) stays."""
+        dropped = [(i, c) for i, c in enumerate(account.credentials) if c.id not in account.email_keeps]
+        removed = [c for _, c in dropped]
         same, values = epoch_is(epoch)
+        update = "REMOVE " + ", ".join(["email", "emailAt", "emailKeeps", *(f"credentials[{i}]" for i, _ in dropped)])
+        ids = " AND ".join(["", *(f"credentials[{i}].id = :d{i}" for i, _ in dropped)])
         ops: list[dict[str, Any]] = [
             self._delete_email(email, account.id),
             {
                 "Update": {
                     "TableName": self.table,
                     "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
-                    "UpdateExpression": "REMOVE email, emailAt, emailKeeps SET epoch = :new, credentials = :kept",
-                    "ConditionExpression": f"email = :e AND size(credentials) = :n AND {same}",
+                    "UpdateExpression": f"{update} SET epoch = :new",
+                    "ConditionExpression": f"email = :e AND size(credentials) = :n{ids} AND {same}",
                     "ExpressionAttributeValues": _item(
-                        {":new": new_epoch, ":e": email, ":kept": kept, ":n": len(account.credentials), **values}
+                        {
+                            ":new": new_epoch,
+                            ":e": email,
+                            ":n": len(account.credentials),
+                            **values,
+                            **{f":d{i}": c.id for i, c in dropped},
+                        }
                     ),
                 }
             },
@@ -405,6 +414,11 @@ class EmailStore:
             ExpressionAttributeNames={"#c": "count"},
             ExpressionAttributeValues=_item({":minus": -1}),
         )
+
+    def clear(self, kind: str, key: str, window_s: int, now_s: int) -> None:
+        """Forget the uses of the current window (a reset gives the owner back her account's link budget)."""
+        start = now_s // window_s * window_s
+        self.db.delete_item(TableName=self.table, Key=_item({"pk": f"RATE#{kind}#{key}", "sk": str(start)}))
 
     # ---- plumbing ----
     def _put(self, row: dict[str, Any]) -> dict[str, Any]:

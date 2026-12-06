@@ -2,7 +2,7 @@
 
 pk                  sk                  what
 ACCOUNT#<id>        META                displayName, createdAt, epoch, credentials [{id, alg, publicKey, signCount,
-                                        createdAt}], email?, emailAt?, emailKeeps? (passkey ids when it was linked)
+                                        createdAt}], email?, emailAt?, emailKeeps? (held passkeys older than it)
 ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?, hiddenAtVersion?
 CRED#<credentialId> META                accountId
 CHALLENGE#<id>      META                kind, challenge, accountId, displayName, epoch, ttl (one use)
@@ -149,7 +149,9 @@ class AccountStore:
 
     def add_credential(self, account_id: str, cred: Credential, epoch: str) -> None:
         """Only while the account's epoch is still `epoch`, the one the request's session was checked against: an
-        add racing a reset loses. AccountConflict otherwise, or when the credential belongs to an account."""
+        add racing a reset loses. Never under an id `emailKeeps` still lists: the authenticator picks the id, so a
+        new key under the id of a removed older one would count as older than the email. AccountConflict otherwise,
+        or when the credential belongs to an account."""
         same, values = epoch_is(epoch)
         ops = [
             {
@@ -157,8 +159,8 @@ class AccountStore:
                     "TableName": self.table,
                     "Key": _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
                     "UpdateExpression": "SET credentials = list_append(credentials, :c)",
-                    "ConditionExpression": f"attribute_exists(pk) AND {same}",
-                    "ExpressionAttributeValues": _item({":c": [_cred_item(cred)], **values}),
+                    "ConditionExpression": f"attribute_exists(pk) AND {same} AND NOT contains(emailKeeps, :id)",
+                    "ExpressionAttributeValues": _item({":c": [_cred_item(cred)], ":id": cred.id, **values}),
                 }
             },
             self._put({"pk": f"CRED#{cred.id}", "sk": "META", "accountId": account_id}),
@@ -166,17 +168,24 @@ class AccountStore:
         self._transact(ops)
 
     def remove_credential(self, account: Account, credential_id: str, epoch: str) -> None:
-        """Remove one passkey and rotate the epoch, so every session, device and pending work of the account dies
-        with it. AccountConflict when the epoch moved since `account` was read (another removal won)."""
+        """Remove one passkey, and its id from `emailKeeps` in the same write, and rotate the epoch, so every session,
+        device and pending work of the account dies with it. `emailKeeps` then names only keys that still exist.
+        AccountConflict when the epoch moved since `account` was read (another removal won), or the id's place in
+        `emailKeeps` is not the one read (a first email linked meanwhile)."""
         index = next(i for i, c in enumerate(account.credentials) if c.id == credential_id)
         same, values = epoch_is(account.epoch)
+        if credential_id in account.email_keeps:
+            k = account.email_keeps.index(credential_id)
+            keeps_update, keeps_cond = f", emailKeeps[{k}]", f"emailKeeps[{k}] = :id"
+        else:
+            keeps_update, keeps_cond = "", "NOT contains(emailKeeps, :id)"
         ops = [
             {
                 "Update": {
                     "TableName": self.table,
                     "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
-                    "UpdateExpression": f"REMOVE credentials[{index}] SET epoch = :e",
-                    "ConditionExpression": f"credentials[{index}].id = :id AND {same}",
+                    "UpdateExpression": f"REMOVE credentials[{index}]{keeps_update} SET epoch = :e",
+                    "ConditionExpression": f"credentials[{index}].id = :id AND {keeps_cond} AND {same}",
                     "ExpressionAttributeValues": _item({":e": epoch, ":id": credential_id, **values}),
                 }
             },

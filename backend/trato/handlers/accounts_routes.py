@@ -550,6 +550,8 @@ def _password_reset(body: Body) -> Response:
                 return _BAD_LINK  # another link was used, or a passkey or the email was removed since
     else:
         return _RETRY
+    # The reset proves the mailbox: whoever spent this account's change and removal links (the password) is out.
+    deps.email.clear("mail-link", link.account_id, MAIL_WINDOW_S, deps.now_ms() // 1000)
     fresh = deps.accounts.get(link.account_id)
     return _BAD_LINK if fresh is None else _start_session(fresh, epoch=epoch, device=True)
 
@@ -691,7 +693,11 @@ def _remove_email(account: Account, epoch: str, token: str, body: Body, ip: str)
     if account.email is None:
         return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta ya no tiene correo."})
     if not any(c.id in account.email_keeps for c in account.credentials):
-        detail = "Es tu única forma de entrar: tus huellas se agregaron después del correo y se irían con él."
+        why = "Tus huellas se agregaron después de él y se irían con él, así que" if account.credentials else "Por eso"
+        detail = (
+            f"Tu correo es como recuperas tu cuenta. {why} no puedes quitarlo. "
+            "Si quieres usar otro correo, usa “Cambiar correo”."
+        )
         return resp(409, {"error": "LAST_ACCESS", "detail": detail})
     proven = _proof(account, token, body)
     if not isinstance(proven, Proven):

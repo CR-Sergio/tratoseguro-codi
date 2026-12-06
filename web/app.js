@@ -1197,7 +1197,11 @@ async function cuenta(id) {
     b.addEventListener("click", () => {
       b.disabled = true;
       holder.replaceChildren(proofPanel(me, label, async (proof) => {
-        const r = await remove(proof);
+        const r = await remove(proof).catch((e) => {
+          // LAST_ACCESS is the answer to read now: an older toast next to it would contradict it
+          if (e instanceof ApiError && e.code === "LAST_ACCESS") document.getElementById("toast").hidden = true;
+          throw e;
+        });
         if (!r.session) return holder.replaceChildren(mailboxNote(me.account.email, "quitarlo"));
         account.signIn(r.session, r.account.displayName);
         toast(done);
