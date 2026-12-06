@@ -174,6 +174,9 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     deps.store.create(deal, _token_hash(seller), _token_hash(invite))
     deps.photos.release(tuple(photos))
     proposed = apply(deps.store, deal.id, Propose(), "SELLER", now)
+    if isinstance(proposed, Rejected) and proposed.code == "AMOUNT_OVER_LIMIT":
+        limit = to_decimal_string(deal.policy.max_amount)
+        return _resp(409, {"error": proposed.code, "detail": proposed.detail, "maxAmount": limit})
     if not isinstance(proposed, Applied):
         return _outcome(proposed, "SELLER")
     linked = account_id is not None and _link(account_id, proposed.deal, "SELLER")

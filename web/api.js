@@ -5,15 +5,16 @@ const KEY = "tratoseguro:v1";
 const config = fetch("config.json", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
   .catch(() => ({}))
-  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true }));
+  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true }));
 
 export const getConfig = () => config;
 
 export class ApiError extends Error {
-  constructor(status, code, detail) {
+  constructor(status, code, detail, maxAmount) {
     super(detail || code);
     this.status = status;
     this.code = code;
+    this.maxAmount = maxAmount;
   }
 }
 
@@ -56,7 +57,7 @@ async function call(method, path, { body, token } = {}) {
       account.clear(); // expired or revoked
       onSessionEnded();
     }
-    throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail);
+    throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail, data.maxAmount);
   }
   if (data.noop) return null; // a repeated action changed nothing; the caller re-reads the deal
   if (typeof data.device === "string") device.save(data.device);

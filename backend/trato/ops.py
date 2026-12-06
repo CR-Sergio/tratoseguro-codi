@@ -1,0 +1,87 @@
+"""Read-only report for the humans: python -m trato.ops <deal id>|--all
+
+Per deal: state, ledger balances, late funds. Then every UNMATCHED# item (a verified payment no deal could take).
+Uses the table named by TABLE_NAME and the caller's own AWS credentials. It only reads: no write call exists here.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Callable
+from typing import Any
+
+from boto3.dynamodb.types import TypeDeserializer
+
+from trato.adapters.store import DealStore
+from trato.domain import ledger
+from trato.domain.model import Deal
+from trato.domain.money import to_decimal_string
+
+PAYLOAD_SHOWN = 200
+_de = TypeDeserializer()
+
+
+def _scan(store: DealStore, sk: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for page in store.db.get_paginator("scan").paginate(
+        TableName=store.table,
+        FilterExpression="sk = :sk",
+        ExpressionAttributeValues={":sk": {"S": sk}},
+        ConsistentRead=True,
+    ):
+        items += [{k: _de.deserialize(v) for k, v in raw.items()} for raw in page["Items"]]
+    return items
+
+
+def deal_lines(store: DealStore, deal: Deal) -> list[str]:
+    balances = ledger.balances(store.ledger(deal.id))
+    late = balances.get(ledger.late_funds(deal.id))
+    lines = [
+        f"deal {deal.id}  state={type(deal.state).__name__}  amount={to_decimal_string(deal.terms.amount)}"
+        f"  version={deal.version}  title={deal.terms.title!r}"
+    ]
+    lines += [f"  ledger {account} = {to_decimal_string(v)}" for account, v in sorted(balances.items())]
+    if not balances:
+        lines.append("  ledger (empty)")
+    # late funds sit as a liability, so the balance is negative; the report shows the amount that arrived late
+    lines.append(f"  late funds: {to_decimal_string(-late)}" if late and late.centavos else "  late funds: none")
+    return lines
+
+
+def unmatched_lines(store: DealStore) -> list[str]:
+    items = sorted(_scan(store, "UNMATCHED"), key=lambda i: str(i["pk"]))
+    lines = [f"UNMATCHED payments: {len(items)}"]
+    for i in items:
+        payload = str(i.get("payload", ""))
+        cut = payload[:PAYLOAD_SHOWN] + ("..." if len(payload) > PAYLOAD_SHOWN else "")
+        lines.append(f"  {i['pk']}  reason={i.get('reason')}  payload={cut}")
+    return lines
+
+
+def report(store: DealStore, target: str) -> list[str]:
+    ids = sorted(str(i["pk"]).removeprefix("DEAL#") for i in _scan(store, "META")) if target == "--all" else [target]
+    lines: list[str] = []
+    for deal_id in ids:
+        loaded = store.load(deal_id)
+        lines += deal_lines(store, loaded[0]) if loaded else [f"deal {deal_id}  not found"]
+    if target == "--all" and not ids:
+        lines.append("no deals")
+    return lines + unmatched_lines(store)
+
+
+def main(argv: list[str], store: DealStore | None = None, out: Callable[[str], None] = print) -> int:
+    if len(argv) != 1 or argv[0] in ("-h", "--help"):
+        out("usage: TABLE_NAME=<table> python -m trato.ops <deal id>|--all   (read-only; uses your AWS credentials)")
+        return 2
+    table = os.environ.get("TABLE_NAME", "")
+    if store is None and not table:
+        out("TABLE_NAME is not set. Fix: export TABLE_NAME=<the table name of the TratoSeguro stack>")
+        return 2
+    for line in report(store or DealStore(table), argv[0]):
+        out(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
