@@ -1,0 +1,21 @@
+- banner:
+  - link "TratoSeguro, inicio":
+    - /url: "#/"
+    - text: tratoseguro
+- main:
+  - heading "Paga con CoDi" [level=1]
+  - paragraph: Tu dinero queda guardado hasta que tengas el artículo en tus manos.
+  - 'img "Candado: esperando pago"'
+  - text: Total a guardar $1,500
+  - img "Código QR de cobro CoDi"
+  - paragraph: Escanéalo con la app de tu banco. El QR vence con el trato, en 23:58 min.
+  - paragraph: REF CODI qr00000001
+  - paragraph: Paga solo el QR que ves aquí. Si alguien te manda un QR de este trato por otro lado, no lo pagues.
+  - paragraph: Si no se paga en 23:58 min, el trato se cancela solo.
+  - button "Simular pago (solo servidor local)"
+  - heading "Guarda este trato en tu cuenta" [level=2]
+  - paragraph: Así lo ves en cualquier teléfono, aunque pierdas este enlace.
+  - link "Guardar en mi cuenta":
+    - /url: "#/bienvenida"
+  - button "Ahora no"
+- paragraph: Prototipo académico. No capta ni custodia recursos del público; las pruebas usan montos simbólicos en cuentas propias del equipo; una operación real requeriría un socio autorizado conforme a la Ley Fintech.

@@ -1,0 +1,16 @@
+- banner:
+  - link "TratoSeguro, inicio":
+    - /url: "#/"
+    - text: tratoseguro
+- main:
+  - text: Nº 61489D98 En custodia
+  - heading "Bici de montaña" [level=2]
+  - text: $1,500 Tú vendes
+  - 'img "Candado: en custodia"'
+  - paragraph: "El dinero ya está guardado. Entrega el artículo. Cuando quien compra lo revise, te mostrará un QR: escanéalo y el dinero es tuyo."
+  - text: Código del pase
+  - textbox "Código del pase"
+  - button "Confirmar con el código"
+  - paragraph: Quien compra todavía no genera su pase.
+  - paragraph: Tienen 1 h 11 min para verse.
+- paragraph: Prototipo académico. No capta ni custodia recursos del público; las pruebas usan montos simbólicos en cuentas propias del equipo; una operación real requeriría un socio autorizado conforme a la Ley Fintech.

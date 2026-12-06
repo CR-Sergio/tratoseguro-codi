@@ -1,0 +1,26 @@
+- banner:
+  - link "TratoSeguro, inicio":
+    - /url: "#/"
+    - text: tratoseguro
+- main:
+  - text: Nº 61489D98 Esperando firmas
+  - heading "Bici de montaña" [level=2]
+  - text: $1,500 Tú vendes
+  - 'img "Candado: esperando firmas"'
+  - heading "Invita a quien compra" [level=2]
+  - paragraph: "Mándale este enlace. Sirve una sola vez: quien lo abra primero queda como comprador."
+  - paragraph: http://localhost:59993/#deal=61489d98e512488fb44c14d5bdb6bc6d&invite=FI4Oc_nqu4ybUYih7iIwawftBkoNxFJ_
+  - button "Copiar invitación"
+  - text: Contrato de confianza
+  - list:
+    - listitem: La entrega es en persona. Quien compra revisa el artículo ahí mismo.
+    - listitem: Quien compra paga con CoDi y el dinero queda guardado. Nadie lo puede mover.
+    - listitem: Si todo cuadra, quien vende escanea el QR de quien compra y recibe su dinero.
+    - listitem: Si no se ven antes del plazo, el dinero regresa completo a quien compra.
+  - text: Vende Firmó ✓ Compra Falta firmar
+  - paragraph: La propuesta vence en 47:59 min
+  - text: Huella del contrato
+  - paragraph: 27236808804181cdd30d863c491e15555edaa87099472d1496033bd14bec191c
+  - paragraph: "Fotos selladas: 0 · 27236808"
+  - status: Ya firmaste. Falta que firme quien compra. Esta pantalla se actualiza sola.
+- paragraph: Prototipo académico. No capta ni custodia recursos del público; las pruebas usan montos simbólicos en cuentas propias del equipo; una operación real requeriría un socio autorizado conforme a la Ley Fintech.

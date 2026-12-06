@@ -1,0 +1,27 @@
+{
+  "id": "F-20",
+  "sha": "8f0279f8733b50115215e03c41984d194f5c2d52",
+  "branch": "agent/F-20-closing-receipt",
+  "createdAt": "2026-12-06T22:46:48.598Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "9f85807ea65fdf558569e0ae70ff1a72bdef607f529daaeeafa9727cf4768622",
+      "log": ".agents/runs/F-20/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "4d1723c84f4607221bf543818d5521bda3c1411eaa13aafa37987f69024a852d",
+      "log": ".agents/runs/F-20/cmd-1.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py pay-release --out .agents/runs/F-20-verify",
+      "exitCode": 0,
+      "outputSha256": "ec01585771eb09cead7af34d788d584ef9953db859111394f1073f31989066c7",
+      "log": ".agents/runs/F-20/cmd-2.log"
+    }
+  ],
+  "ok": true
+}

@@ -1,0 +1,39 @@
+{
+  "journey": "pay-release",
+  "ok": true,
+  "steps": [
+    {
+      "step": "seller signs up by email",
+      "result": "ok"
+    },
+    {
+      "step": "seller creates a 1500 deal and signs",
+      "result": "ok"
+    },
+    {
+      "step": "buyer opens the invite and signs",
+      "result": "ok"
+    },
+    {
+      "step": "both signed: buyer sees the CoDi QR and the amount; seller waits",
+      "result": "ok"
+    },
+    {
+      "step": "Simular pago funds the deal (buyer: money guarded, seller: deliver)",
+      "result": "ok"
+    },
+    {
+      "step": "buyer must tick the 3 checks, then shows the one-use pass",
+      "result": "ok"
+    },
+    {
+      "step": "seller enters the pass: seller is paid $1,500, buyer sees it settled",
+      "result": "ok"
+    },
+    {
+      "step": "Historial says 'Recibiste tu dinero.', lists the release, reputation is 1",
+      "result": "ok"
+    }
+  ],
+  "js_errors": []
+}
