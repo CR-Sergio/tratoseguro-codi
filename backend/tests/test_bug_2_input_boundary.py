@@ -10,8 +10,8 @@ from conftest import SECRET, Env
 
 from trato.adapters.aws import PeySecretMissing, parse_pey_secret
 from trato.adapters.store import VersionConflict
-from trato.adapters.webauthn import WebAuthnError, _client_data  # pyright: ignore[reportPrivateUsage]
-from trato.adapters.webhooks import sign
+from trato.adapters.webauthn import WebAuthnError, _client_data
+from trato.adapters.webhooks import WebhookError, sign, verify
 from trato.domain.money import MoneyError, mxn_from_decimal
 from trato.handlers import api, pey_webhook
 
@@ -108,10 +108,15 @@ def test_malformed_signed_webhook_is_a_400(env: Env, body: bytes) -> None:
 
 
 # 5. the pey secret
-@pytest.mark.parametrize("hook", ["whsec_", "whsec_abc", "whsec_!!!!"])
-def test_a_bad_webhook_secret_is_refused(hook: str) -> None:
+@pytest.mark.parametrize("hook", ["whsec_", "whsec_!!!!"])
+def test_an_empty_webhook_key_is_refused(hook: str) -> None:
     with pytest.raises(PeySecretMissing):
         parse_pey_secret("n", json.dumps({"apiKey": "pk", "webhookSecret": hook}))
+
+
+def test_a_webhook_secret_with_bad_base64_is_a_401_not_a_crash() -> None:
+    with pytest.raises(WebhookError):
+        verify("whsec_abc", {"webhook-id": "m", "webhook-timestamp": "1", "webhook-signature": "v1,x"}, b"{}", 1)
 
 
 # 6. money never rounds silently
