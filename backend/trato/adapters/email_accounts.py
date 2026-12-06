@@ -243,11 +243,11 @@ class EmailStore:
         ones in `account`. The session epoch is not checked: a password holder rotating it cannot kill the link. Only
         the dropped entries are removed, each by its place and id; the kept ones are not written back, so a sign count
         bumped after `account` was read stays. AccountConflict otherwise."""
-        dropped = [(i, c) for i, c in enumerate(account.credentials) if c.id not in account.email_keeps]
-        removed = [c for _, c in dropped]
+        drop = [(i, c) for i, c in enumerate(account.credentials) if c.id not in account.email_keeps]
+        removed = [c for _, c in drop]
         same, values = epoch_is(link.recovery, "recovery")
-        drops = " REMOVE " + ", ".join(f"credentials[{i}]" for i, _ in dropped) if dropped else ""
-        ids = " AND ".join(["", *(f"credentials[{i}].id = :d{i}" for i, _ in dropped)])
+        drops = " REMOVE " + ", ".join(f"credentials[{i}]" for i, _ in drop) if drop else ""
+        ids = " AND ".join(["", *(f"credentials[{i}].id = :d{i}" for i, _ in drop)])
         ops: list[dict[str, Any]] = [
             {
                 "Update": {
@@ -269,7 +269,7 @@ class EmailStore:
                             ":mail": link.email,
                             ":n": len(account.credentials),
                             **values,
-                            **{f":d{i}": c.id for i, c in dropped},
+                            **{f":d{i}": c.id for i, c in drop},
                         }
                     ),
                 }

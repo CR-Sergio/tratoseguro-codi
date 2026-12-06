@@ -1386,3 +1386,15 @@ def test_a_dead_reset_link_does_not_clear_the_link_budget(env: Env) -> None:
     s = login(ANA, NEW_PW, ip="9.9.8.9")["session"]
     body = {"email": "nuevo@correo.com", "password": NEW_PW, "proof": pw_proof(NEW_PW)}
     assert call("POST", "/me/email/change", body, session=s, ip="9.9.8.9")["http"] == 429
+
+
+def test_a_reset_removes_every_planted_passkey(env: Env) -> None:
+    k1, t1, t2 = Authenticator(), Authenticator(), Authenticator()
+    owner_with_email(k1)
+    thief = login(ANA, PW, ip="6.6.6.6")["session"]
+    assert add_passkey(thief, t1, pw_proof())["http"] == 200
+    assert add_passkey(thief, t2, pw_proof())["http"] == 200
+    done = owner_resets()
+    assert [c["id"] for c in done["account"]["credentials"]] == [k1.id]
+    assert passkey_sign_in(t1)["http"] == 401 and passkey_sign_in(t2)["http"] == 401
+    assert passkey_sign_in(k1)["http"] == 200
