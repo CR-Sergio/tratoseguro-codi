@@ -201,7 +201,7 @@ def _upload_photo(body: dict[str, Any], ip: str) -> dict[str, Any]:
 def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str], party: Party | None) -> dict[str, Any]:
     deps = wiring.get()
     if party == "SELLER":  # the seller's own token or account: opening their own invite must not spend it
-        return _resp(403, {"error": "OWN_DEAL", "detail": "you are the seller of this deal; the invite is for the buyer"})
+        return _resp(403, {"error": "OWN_DEAL", "detail": "you sell this deal; the invite is for the buyer"})
     account_id = session_account(headers)
     if account_id is None and header(headers, "x-trato-session"):
         return _SESSION_INVALID

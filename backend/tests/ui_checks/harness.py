@@ -11,12 +11,13 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from playwright.sync_api import BrowserContext, Page, Playwright, expect, sync_playwright
+from playwright.sync_api import BrowserContext, Page, Playwright, expect, sync_playwright  # pyright: ignore[reportMissingImports]
 
 ROOT = Path(__file__).resolve().parents[3]
 OUT = Path(os.environ.get("OUT", ROOT / ".agents/runs/B-4-ui"))

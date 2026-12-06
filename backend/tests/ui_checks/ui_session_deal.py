@@ -6,7 +6,7 @@ import re
 import sys
 
 from harness import funded_deal, guest, run, session
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, expect  # pyright: ignore[reportMissingImports]
 
 
 def main() -> int:

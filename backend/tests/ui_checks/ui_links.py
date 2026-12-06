@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 from harness import create_deal, guest, run, session, stored
-from playwright.sync_api import expect
+from playwright.sync_api import expect  # pyright: ignore[reportMissingImports]
 
 
 def main() -> int:
