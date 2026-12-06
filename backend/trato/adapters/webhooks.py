@@ -7,7 +7,6 @@ Header `webhook-signature` holds space-separated `v1,<sig>` entries; any one may
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import hmac
 from collections.abc import Mapping
@@ -28,10 +27,7 @@ class VerifiedWebhook:
 
 
 def _key(secret: str) -> bytes:
-    try:
-        return base64.b64decode(secret.removeprefix("whsec_"))
-    except binascii.Error as e:
-        raise WebhookError("the webhook secret is not valid base64") from e
+    return base64.b64decode(secret.removeprefix("whsec_"))  # parse_pey_secret refuses bad base64 at load
 
 
 def sign(secret: str, webhook_id: str, timestamp: int, body: bytes) -> str:

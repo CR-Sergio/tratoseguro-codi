@@ -172,6 +172,7 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     deal = Deal(deps.new_id(), 0, now, terms, deps.policy, Draft())
     seller, invite = deps.new_token(), deps.new_token()
     deps.store.create(deal, _token_hash(seller), _token_hash(invite))
+    deps.photos.release(tuple(photos))
     proposed = apply(deps.store, deal.id, Propose(), "SELLER", now)
     if not isinstance(proposed, Applied):
         return _outcome(proposed, "SELLER")

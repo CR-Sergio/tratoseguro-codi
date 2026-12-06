@@ -77,7 +77,7 @@ def parse_pey_secret(name: str, raw: str) -> PeySecret:
     try:
         key = base64.b64decode(hook.removeprefix("whsec_"))
     except binascii.Error:
-        key = b"?"  # bad padding: not our call here, `webhooks.verify` answers 401 for it instead of crashing
+        raise PeySecretMissing(f"Secret {name}: webhookSecret key is not valid base64. {_fix(name)}") from None
     if not key:  # an empty HMAC key means anyone can sign
         raise PeySecretMissing(f"Secret {name}: webhookSecret must be whsec_ plus a non-empty key. {_fix(name)}")
     return PeySecret(api_key, hook)

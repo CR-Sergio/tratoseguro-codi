@@ -99,7 +99,11 @@ class FakePhotoStore:
         if any(sha not in self.pending for sha in sha256s):
             raise PhotoUnknown(sha256s)
         for sha in sha256s:
-            self.sealed[sha] = self.pending.pop(sha)  # an upload is sealed once: seeing a hash is not owning it
+            self.sealed[sha] = self.pending[sha]  # stays pending until `release`: the create may still fail
+
+    def release(self, sha256s: tuple[str, ...]) -> None:
+        for sha in sha256s:
+            self.pending.pop(sha, None)  # sealed once: seeing a hash is not owning it
 
     def url(self, sha256: str) -> str:
         return f"/dev/photos/{sha256}"

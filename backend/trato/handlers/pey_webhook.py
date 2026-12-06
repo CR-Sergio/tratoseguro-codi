@@ -29,9 +29,19 @@ def _ok(note: str) -> dict[str, Any]:
 
 def _text(payload: dict[str, Any], key: str) -> str:
     value = payload.get(key)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)  # pey's payload shape is unconfirmed: a numeric id is still an id
     if not isinstance(value, str) or not value:
         raise ValueError(f"{key} missing")
     return value
+
+
+def _amount(payload: dict[str, Any]) -> Any:
+    """The webhook's claim; anything unreadable is None, which the pey re-check then treats as a mismatch."""
+    try:
+        return mxn_from_decimal(Decimal(str(payload["amount"])))
+    except (KeyError, ArithmeticError, MoneyError, ValueError):
+        return None
 
 
 def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
@@ -50,9 +60,9 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
         if payload.get("type") != "codi.qr.payment_received":
             return _ok(f"ignored {payload.get('type')}")
         qr_id, tx_id = _text(payload, "codiQrId"), _text(payload, "transactionId")
-        Decimal(str(payload.get("amount")))
     except (ValueError, ArithmeticError, RecursionError) as e:  # a signed but malformed fact: retrying cannot fix it
         logger.warning("malformed pey webhook %s: %s", hook.webhook_id, type(e).__name__)
+        deps.store.record_unmatched(hook.webhook_id, "MALFORMED", hook.body.decode(errors="replace"))
         return {"statusCode": 400, "body": json.dumps({"error": "malformed webhook"})}
 
     found = deps.store.deal_for_charge(qr_id)
@@ -62,10 +72,7 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
 
     # The webhook is a hint. The amount we credit comes from pey's own record of the transaction.
     tx = deps.pey.get_transaction(tx_id)
-    try:
-        webhook_amount = mxn_from_decimal(Decimal(str(payload["amount"])))
-    except MoneyError:
-        webhook_amount = None
+    webhook_amount = _amount(payload)
     if tx.status != "PAID" or tx.payable_id not in (None, qr_id) or tx.amount != webhook_amount:
         deps.store.record_unmatched(tx_id, "RECHECK_MISMATCH", hook.body.decode())
         return _ok("recheck mismatch")
