@@ -1,3 +1,4 @@
+# pyright: reportMissingImports=false
 """B-4 defect 4: the price field reads "0,50" the Mexican way and asks before creating the deal."""
 
 from __future__ import annotations
@@ -5,7 +6,7 @@ from __future__ import annotations
 import sys
 
 from harness import guest, run, session, stored
-from playwright.sync_api import expect  # pyright: ignore[reportMissingImports]
+from playwright.sync_api import expect
 
 
 def main() -> int:

@@ -1,3 +1,4 @@
+# pyright: reportMissingImports=false
 """B-4 defects 5-8: ended session, stale handover QR, double tap, leaving a loading deal."""
 
 from __future__ import annotations
@@ -6,7 +7,7 @@ import re
 import sys
 
 from harness import funded_deal, guest, run, session
-from playwright.sync_api import Page, expect  # pyright: ignore[reportMissingImports]
+from playwright.sync_api import Page, expect
 
 
 def main() -> int:

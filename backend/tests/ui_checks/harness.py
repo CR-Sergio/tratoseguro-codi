@@ -1,3 +1,4 @@
+# pyright: reportMissingImports=false
 """Shared helpers for the ui_checks scripts: a dev server on a free port (moto + FakePey, empty table),
 a phone-sized Chromium, and PASS/FAIL printing. Not collected by pytest (no test_ prefix).
 Run one script:  python3 backend/tests/ui_checks/ui_links.py   (needs Python Playwright + Chromium)."""
@@ -17,7 +18,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from playwright.sync_api import BrowserContext, Page, Playwright, expect, sync_playwright  # pyright: ignore[reportMissingImports]
+from playwright.sync_api import BrowserContext, Page, Playwright, expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[3]
 OUT = Path(os.environ.get("OUT", ROOT / ".agents/runs/B-4-ui"))

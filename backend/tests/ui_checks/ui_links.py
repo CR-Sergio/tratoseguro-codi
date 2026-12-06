@@ -1,3 +1,4 @@
+# pyright: reportMissingImports=false
 """B-4 defects 1-3: crafted and own links. Prints PASS or FAIL per defect; exit 1 on any FAIL."""
 
 from __future__ import annotations
@@ -5,7 +6,7 @@ from __future__ import annotations
 import sys
 
 from harness import create_deal, guest, run, session, stored
-from playwright.sync_api import expect  # pyright: ignore[reportMissingImports]
+from playwright.sync_api import expect
 
 
 def main() -> int:
