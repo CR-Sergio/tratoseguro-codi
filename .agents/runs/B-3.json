@@ -1,31 +1,31 @@
 {
   "id": "B-3",
-  "sha": "47fcc448a373cb714d5e4b7c9be5df99d26d02e1",
+  "sha": "abcf0273d473c4141cdb6548b24a2234c7309208",
   "branch": "agent/B-3-account-recovery",
-  "createdAt": "2026-12-06T01:05:55.172Z",
+  "createdAt": "2026-12-06T01:59:25.143Z",
   "commands": [
     {
       "cmd": "pnpm check:fast",
       "exitCode": 0,
-      "outputSha256": "da36554c2556db125a08ab347765981448cd80b43ad54caa86a2498d5e2aadbe",
+      "outputSha256": "38cdd184892b9181409f73c59341d167f2a764f4eba069c970030b76353d626c",
       "log": ".agents/runs/B-3/cmd-0.log"
     },
     {
       "cmd": "pnpm check:full",
       "exitCode": 0,
-      "outputSha256": "ab1d8f4fdab4878a027dcec0b6809756055f78233c820e5816690708eb193945",
+      "outputSha256": "541788f87e20d7722dd3501d1de248fa43a9f0f1fc8c91c97c3e3f4fc02988c2",
       "log": ".agents/runs/B-3/cmd-1.log"
     },
     {
       "cmd": "python3 .claude/skills/verify/drive.py passkey --out .agents/runs/B-3-verify",
       "exitCode": 0,
-      "outputSha256": "45a408c6d7b2c9c6ceb0de3c6186c5e376bfc7e55bfa89dba965bcf8e8552641",
+      "outputSha256": "8b44abf3146c5925c57a2ab654ef96152ca63984435c8fba27941f18a8b6dab9",
       "log": ".agents/runs/B-3/cmd-2.log"
     },
     {
       "cmd": "python3 .claude/skills/verify/drive.py email --out .agents/runs/B-3-verify",
       "exitCode": 0,
-      "outputSha256": "f6c21770054f29e69f4cdc2c52b7cdb04358e559d62adfd18d656ef6a7f6bc66",
+      "outputSha256": "5ddcfca02397ca57258e2703acd6f40727a0565ca39aa8edd6ddb9294dc94da1",
       "log": ".agents/runs/B-3/cmd-3.log"
     }
   ],
@@ -33,21 +33,21 @@
     "test": "backend/tests/test_bug_3_account_recovery.py",
     "base": "521e4f4a03dd073508fa12f180c99cc98e724341",
     "before": {
-      "cmd": ".venv/bin/pytest backend/tests/test_bug_3_account_recovery.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-3-fail-1796519145015.xml\"",
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_3_account_recovery.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-3-fail-1796522344667.xml\"",
       "exitCode": 1,
-      "outputSha256": "5496fc628df1affe790a3a94f81502879adfbadc7e03a9642dfeef139045f46c",
+      "outputSha256": "92a7a63d701109d274ce96fa41bf9b7f95084aa23829f9386862f59de63ebaa1",
       "log": ".agents/runs/B-3/fail.log",
-      "failed": 15,
-      "passed": 1,
+      "failed": 33,
+      "passed": 0,
       "suitesNotLoaded": 0
     },
     "after": {
-      "cmd": ".venv/bin/pytest backend/tests/test_bug_3_account_recovery.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-3-pass-1796519149983.xml\"",
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_3_account_recovery.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-3-pass-1796522355205.xml\"",
       "exitCode": 0,
-      "outputSha256": "57ac2023cded5368036850f9a96bccbd37689ecad4a490ad1d52ea0979b8d76a",
+      "outputSha256": "1f3da993bceb4a43a5a16332db993220076fd6adaf6981f1fd6c0d214df551a4",
       "log": ".agents/runs/B-3/pass.log",
       "failed": 0,
-      "passed": 16,
+      "passed": 33,
       "suitesNotLoaded": 0
     }
   },
