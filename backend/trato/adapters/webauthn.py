@@ -281,7 +281,7 @@ def parse_auth_data(raw: bytes) -> AuthData:
 def _client_data(raw: bytes, kind: Literal["webauthn.create", "webauthn.get"], challenge: bytes, origin: str) -> None:
     try:
         data = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
+    except (ValueError, RecursionError) as e:  # ValueError: bad UTF-8, bad JSON, integer over 4300 digits
         raise WebAuthnError("clientDataJSON is not JSON") from e
     if not isinstance(data, dict):
         raise WebAuthnError("clientDataJSON is not an object")

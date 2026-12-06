@@ -48,6 +48,10 @@ class S3PhotoStore:
                 ServerSideEncryption="AES256",
             )
 
+    def release(self, sha256s: tuple[str, ...]) -> None:
+        for sha in sha256s:  # sealed once: seeing a hash is not owning it
+            self.s3.delete_object(Bucket=self.bucket, Key=f"pending/{sha}.jpg")
+
     def url(self, sha256: str) -> str:
         return self.s3.generate_presigned_url(
             "get_object", Params={"Bucket": self.bucket, "Key": f"sealed/{sha256}.jpg"}, ExpiresIn=URL_TTL_S

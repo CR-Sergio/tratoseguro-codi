@@ -74,6 +74,10 @@ class PhotoStore(Protocol):
         """Copy each pending photo to its permanent place. Raises PhotoUnknown, changing nothing, if any is missing."""
         ...
 
+    def release(self, sha256s: tuple[str, ...]) -> None:
+        """Delete the pending copies once the deal that sealed them is stored: a hash is sealed by one deal only."""
+        ...
+
     def url(self, sha256: str) -> str:
         """A link to a sealed photo that stops working after 10 minutes."""
         ...

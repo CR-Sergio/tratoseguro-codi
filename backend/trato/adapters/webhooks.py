@@ -27,7 +27,7 @@ class VerifiedWebhook:
 
 
 def _key(secret: str) -> bytes:
-    return base64.b64decode(secret.removeprefix("whsec_"))
+    return base64.b64decode(secret.removeprefix("whsec_"))  # parse_pey_secret refuses bad base64 at load
 
 
 def sign(secret: str, webhook_id: str, timestamp: int, body: bytes) -> str:
