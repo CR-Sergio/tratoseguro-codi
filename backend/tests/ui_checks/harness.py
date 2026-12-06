@@ -27,14 +27,20 @@ HEX32 = re.compile(r"#/trato/([0-9a-f]{32})$")
 
 
 class Server:
-    def __init__(self) -> None:
+    def __init__(self, script: str = "backend/tests/dev_server.py", extra_env: dict[str, str] | None = None) -> None:
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
         self.base = f"http://localhost:{self.port}"
-        env = {**os.environ, "PORT": str(self.port), "PYTHONUTF8": "1", "PYTHONPATH": str(ROOT / "backend")}
+        env = {
+            **os.environ,
+            "PORT": str(self.port),
+            "PYTHONUTF8": "1",
+            "PYTHONPATH": str(ROOT / "backend"),
+            **(extra_env or {}),
+        }
         self.proc = subprocess.Popen(  # noqa: S603
-            [str(ROOT / ".venv/bin/python"), str(ROOT / "backend/tests/dev_server.py")],
+            [str(ROOT / ".venv/bin/python"), str(ROOT / script)],
             cwd=ROOT,
             env=env,
             stdout=subprocess.DEVNULL,
@@ -90,15 +96,18 @@ class Ctx:
     def watch(self, page: Page) -> None:
         page.on("pageerror", lambda e: self.errors.append(str(e)))
 
+    def shot_path(self, name: str, ext: str = "png") -> Path:
+        return OUT / f"{name}.{ext}"
+
     def shot(self, page: Page, name: str) -> str:
-        path = OUT / f"{name}.png"
+        path = self.shot_path(name)
         page.screenshot(path=str(path), full_page=True)
         return str(path)
 
 
 @contextmanager
-def session() -> Iterator[Ctx]:
-    server = Server()
+def session(server: Server | None = None) -> Iterator[Ctx]:
+    server = server or Server()
     try:
         with sync_playwright() as pw:
             expect.set_options(timeout=15000)

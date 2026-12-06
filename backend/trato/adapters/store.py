@@ -106,6 +106,10 @@ class DealStore:
     def events(self, deal_id: str) -> list[str]:
         return [str(i["event"]) for i in self._query(deal_id, "EVENT#")]
 
+    def event_log(self, deal_id: str) -> list[tuple[str, str, int]]:
+        """(event, actor, epoch ms) in commit order: when each step really happened."""
+        return [(str(i["event"]), str(i["actor"]), int(i["at"])) for i in self._query(deal_id, "EVENT#")]
+
     def outbox_items(self, deal_id: str) -> list[dict[str, Any]]:
         return self._query(deal_id, "OUTBOX#")
 

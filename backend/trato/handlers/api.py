@@ -25,6 +25,7 @@ from trato.domain.model import (
     Deal,
     DealInput,
     Draft,
+    Expired,
     FundedInPerson,
     IssueHandoverPass,
     NoOp,
@@ -38,7 +39,7 @@ from trato.domain.model import (
     Terms,
 )
 from trato.domain.money import MoneyError, parse_mxn, to_decimal_string
-from trato.domain.transition import pass_hash
+from trato.domain.transition import pass_hash, terms_hash
 from trato.handlers import accounts_routes, wiring
 from trato.handlers.accounts_routes import header, resp, session_account
 from trato.ports import PhotoUnknown
@@ -139,7 +140,33 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
         }
     if isinstance(s, Settling):
         out["release"] = "SIMULATED (modelo C)"
+    if viewer is not None and isinstance(s, Closed | Expired):
+        out["receipt"] = _receipt(deal, s)
     return out
+
+
+def _receipt(deal: Deal, s: Closed | Expired) -> dict[str, Any]:
+    """The closing record, for the deal's parties only: who signed and when, what was paid and when, how it
+    ended. Only times, amounts and reasons: never tokens, account ids or pey identifiers."""
+    log = wiring.get().store.event_log(deal.id)
+    signatures = [{"party": actor, "at": at} for event, actor, at in log if event in ("Signed", "BothSigned")]
+    receipt: dict[str, Any] = {"termsHash": terms_hash(deal), "signatures": signatures, "paid": None}
+    funding = [at for event, _, at in log if event in ("PartiallyFunded", "Funded")]
+    match s:
+        case Closed():
+            st = s.settlement
+            receipt["paid"] = {"amount": to_decimal_string(st.to_seller + st.to_buyer + st.fee), "at": funding[-1]}
+            receipt["settlement"] = {
+                "toSeller": to_decimal_string(st.to_seller),
+                "toBuyer": to_decimal_string(st.to_buyer),
+                "fee": to_decimal_string(st.fee),
+                "reason": st.reason,
+            }
+            receipt["closedAt"] = s.closed_at
+        case Expired():
+            receipt["endedBy"] = log[-1][0]
+            receipt["closedAt"] = s.at
+    return receipt
 
 
 def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
