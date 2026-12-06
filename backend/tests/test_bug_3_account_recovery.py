@@ -1,7 +1,9 @@
 """B-3: account recovery locks a thief out, and a stranger cannot lock the owner out.
 Design: docs/design/account-recovery.md. Each test up to "round 3" failed on 521e4f4; each one in "round 3"
 failed on da44618 (the review of round 2); each one in "round 4" failed on 2e2c344 (the review of round 3, whose
-attacks are F1 to F3). No session, however new, changes how anyone gets in: every such step carries a proof."""
+attacks are F1 to F3); each one in "round 5" but M1 failed on 74d486e (the review of round 4; M1 guards
+`_remove_device` writing against the account read with its session). No session, however new, changes how anyone
+gets in: every such step carries a proof."""
 
 import re
 from typing import Any
@@ -83,6 +85,14 @@ def fresh_sign_in(phone: Authenticator) -> str:
     r = passkey_sign_in(phone)
     assert r["http"] == 200, r
     return str(r["session"])
+
+
+def owner_with_email(phone: Authenticator) -> str:
+    """A passkey-first account with ANA linked afterwards: `phone` is older than the email."""
+    owner = passkey_sign_up(phone, "Ana")["session"]
+    pending = call("POST", "/me/email", {"email": ANA, "password": PW, "proof": passkey_proof(phone)}, session=owner)
+    assert verify(ANA, pending["pendingId"])["http"] == 200
+    return fresh_sign_in(phone)
 
 
 def account_id(session: str) -> str:
@@ -317,15 +327,19 @@ def test_a_reset_still_removes_passkeys_added_after_the_email(env: Env) -> None:
 
 
 def test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in(env: Env) -> None:
-    session = verified_account(env)
-    other = login(ANA, PW, ip="2.2.2.2")["session"]
+    session = verified_account(env, "beto@correo.com")  # email first: every passkey it gets is newer
     last = call("POST", "/me/email/remove", {"proof": pw_proof()}, session=session)
     assert last["http"] == 409 and last["error"] == "LAST_ACCESS"
+    newer = Authenticator()
+    assert add_passkey(session, newer, pw_proof())["http"] == 200
+    still = call("POST", "/me/email/remove", {"proof": pw_proof()}, session=session)  # it would leave with the email
+    assert still["http"] == 409 and still["error"] == "LAST_ACCESS"
     phone = Authenticator()
-    assert add_passkey(session, phone, pw_proof())["http"] == 200
+    session = owner_with_email(phone)
+    other = login(ANA, PW, ip="2.2.2.2")["session"]
     bare = call("POST", "/me/email/remove", {}, session=session)
     assert bare["http"] == 403 and bare["error"] == "PROOF_REQUIRED"
-    asked = call("POST", "/me/email/remove", {"proof": passkey_proof(phone)}, session=session)  # newer than the email
+    asked = call("POST", "/me/email/remove", {"proof": pw_proof()}, session=session)  # the password is no older
     assert asked["http"] == 202 and login(ANA, PW)["http"] == 200  # nothing changes until the mailbox confirms
     mail = mailer().sent[-1]
     assert mail.to == ANA and f"http://localhost:8787/#/correo/{mail.code}" in mail.body
@@ -545,8 +559,7 @@ def test_removing_the_email_and_the_last_passkey_racing_leaves_one(
     env: Env, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
     phone, spare = Authenticator(), Authenticator()
-    session = verified_account(env)
-    assert add_passkey(session, phone, pw_proof())["http"] == 200
+    session = owner_with_email(phone)
     assert add_passkey(session, spare, pw_proof())["http"] == 200
     session = remove_passkey(session, spare.id, pw_proof())["session"]  # an epoch now
     stale = wiring.get().accounts.get(account_id(session))
@@ -557,7 +570,7 @@ def test_removing_the_email_and_the_last_passkey_racing_leaves_one(
     def cred_racing(self: AccountStore, *args: Any) -> None:
         if not fired:
             fired.append(True)
-            real_mail(store, stale.id, ANA, stale.epoch, "another-epoch")
+            real_mail(store, stale, ANA, stale.epoch, "another-epoch")
         real_cred(self, *args)
 
     def mail_racing(self: EmailStore, *args: Any) -> None:
@@ -571,7 +584,7 @@ def test_removing_the_email_and_the_last_passkey_racing_leaves_one(
         lost = remove_passkey(session, phone.id, pw_proof())
         assert lost["http"] == 409
     else:
-        asked = call("POST", "/me/email/remove", {"proof": passkey_proof(phone)}, session=session)
+        asked = call("POST", "/me/email/remove", {"proof": pw_proof()}, session=session)
         assert asked["http"] == 202
         monkeypatch.setattr(EmailStore, "remove_email", mail_racing)
         lost = confirm_link(ANA)
@@ -664,9 +677,7 @@ def test_only_a_passkey_older_than_the_email_skips_the_mailbox(env: Env) -> None
 
 
 def test_an_email_link_lasts_an_hour(env: Env) -> None:
-    session = verified_account(env)
-    phone = Authenticator()
-    assert add_passkey(session, phone, pw_proof())["http"] == 200
+    session = owner_with_email(Authenticator())
     assert call("POST", "/me/email/remove", {"proof": pw_proof()}, session=session)["http"] == 202
     env.clock[0] += 61 * MIN
     assert confirm_link(ANA)["http"] == 400
@@ -781,3 +792,139 @@ def test_F3d_an_email_removal_session_dies_when_the_epoch_moves_right_after_it(
     first = call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)
     assert fired and fired[0]["http"] == 200
     assert first["http"] != 200 or call("GET", "/me", session=first["session"])["http"] == 401
+
+
+# ---- round 5: the review of round 4 ----
+# N1. removing the email removes the passkeys newer than it, so none can become "older" than the next email
+def test_N1_dropping_the_email_with_an_older_passkey_removes_the_planted_one(env: Env) -> None:
+    owner_phone, thief_phone = Authenticator(), Authenticator()
+    owner_with_email(owner_phone)
+    assert add_passkey(login(ANA, PW, ip="6.6.6.6")["session"], thief_phone, pw_proof())["http"] == 200
+    owner = fresh_sign_in(owner_phone)
+    gone = call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)
+    assert gone["http"] == 200
+    assert [c["id"] for c in gone["account"]["credentials"]] == [owner_phone.id]
+    assert passkey_sign_in(thief_phone)["http"] == 401
+    p = call(
+        "POST",
+        "/me/email",
+        {"email": ANA, "password": PW, "proof": passkey_proof(owner_phone)},
+        session=gone["session"],
+    )
+    assert verify(ANA, p["pendingId"])["http"] == 200
+    owner_resets()
+    assert passkey_sign_in(thief_phone)["http"] == 401 and passkey_sign_in(owner_phone)["http"] == 200
+
+
+def test_N1b_after_the_owner_drops_the_email_the_planted_passkey_cannot_take_the_account(env: Env) -> None:
+    owner_phone, thief_phone = Authenticator(), Authenticator()
+    owner_with_email(owner_phone)
+    assert add_passkey(login(ANA, PW, ip="6.6.6.6")["session"], thief_phone, pw_proof())["http"] == 200
+    owner = fresh_sign_in(owner_phone)
+    assert call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)["http"] == 200
+    thief = passkey_sign_in(thief_phone)
+    assert thief["http"] == 401
+    assert passkey_sign_in(owner_phone)["http"] == 200
+
+
+def test_N1c_the_owner_drops_a_stolen_mailbox_and_keeps_her_account(env: Env) -> None:
+    """The thief reads her mailbox: he resets, signs in and plants his passkey. She drops the email with her older
+    passkey, without the mailbox. His passkey leaves with the email, so he cannot link his own and remove hers."""
+    owner_phone, thief_phone = Authenticator(), Authenticator()
+    owner_with_email(owner_phone)
+    assert forgot(ANA)["http"] == 202
+    stolen_pw = "clave del ladron 99"
+    assert reset(ANA, mailer().last_code(ANA), stolen_pw)["http"] == 200
+    thief = login(ANA, stolen_pw, ip="6.6.6.6")["session"]
+    assert add_passkey(thief, thief_phone, pw_proof(stolen_pw))["http"] == 200
+    owner = fresh_sign_in(owner_phone)
+    gone = call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)
+    assert gone["http"] == 200
+    assert passkey_sign_in(thief_phone)["http"] == 401
+    assert login(ANA, stolen_pw, ip="6.6.6.6")["http"] == 401
+    assert passkey_sign_in(owner_phone)["http"] == 200
+
+
+def test_dropping_the_email_through_its_mailbox_also_removes_the_newer_passkeys(env: Env) -> None:
+    owner_phone, thief_phone = Authenticator(), Authenticator()
+    owner = owner_with_email(owner_phone)
+    assert add_passkey(login(ANA, PW, ip="6.6.6.6")["session"], thief_phone, pw_proof())["http"] == 200
+    assert call("POST", "/me/email/remove", {"proof": pw_proof()}, session=owner)["http"] == 202
+    assert confirm_link(ANA)["http"] == 200
+    assert passkey_sign_in(thief_phone)["http"] == 401
+    owner = fresh_sign_in(owner_phone)
+    assert [d["id"] for d in call("GET", "/me/devices", session=owner)["devices"]] == [owner_phone.id]
+
+
+def test_a_passkey_added_while_the_email_is_dropped_is_not_left_half_removed(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A passkey that lands between the removal's read and its write: the removal loses, nothing is half done."""
+    owner_phone, late = Authenticator(), Authenticator()
+    owner_with_email(owner_phone)
+    real, fired = EmailStore.remove_email, []
+
+    def add_then_remove(self: EmailStore, *args: Any) -> None:
+        if not fired:
+            fired.append(add_passkey(login(ANA, PW, ip="6.6.6.6")["session"], late, pw_proof()))
+        real(self, *args)
+
+    monkeypatch.setattr(EmailStore, "remove_email", add_then_remove)
+    owner = fresh_sign_in(owner_phone)
+    lost = call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)
+    assert fired and fired[0]["http"] == 200
+    assert lost["http"] == 409
+    left = wiring.get().accounts.get(account_id(owner))
+    assert left is not None and left.email == ANA and {c.id for c in left.credentials} == {owner_phone.id, late.id}
+
+
+# N5. strangers registering her address cannot block the owner's change of email
+def test_N5_strangers_signing_up_the_address_do_not_block_the_owners_email_links(env: Env) -> None:
+    phone = Authenticator()
+    owner = owner_with_email(phone)
+    for i in range(12):  # four IPs spend the inbox's sign-up mails for the hour
+        register(ANA, "otra clave larga 1", ip=f"4.4.{i // 3}.1")
+    assert register(ANA, "otra clave larga 1", ip="4.4.9.1")["http"] == 429
+    body = {"email": "ana.nueva@correo.com", "password": NEW_PW, "proof": pw_proof()}
+    assert call("POST", "/me/email/change", body, session=owner, ip="9.9.9.9")["http"] == 202
+    assert call("POST", "/me/email/remove", {"proof": pw_proof()}, session=owner, ip="9.9.9.8")["http"] == 202
+    assert [m.to for m in mailer().sent[-2:]] == [ANA, ANA]
+
+
+def test_email_links_are_capped_per_account_and_per_ip(env: Env) -> None:
+    owner_with_email(Authenticator())
+
+    def ask(ip: str) -> int:  # a session of its own each time: password proofs count per session
+        return int(
+            call("POST", "/me/email/remove", {"proof": pw_proof()}, session=login(ANA, PW)["session"], ip=ip)["http"]
+        )
+
+    assert [ask(f"5.5.5.{i}") for i in range(10)] == [202] * 10
+    assert ask("7.7.7.7") == 429  # ten links to one account an hour, from any IP
+    env.clock[0] += 61 * MIN
+    for i in range(10):
+        register(f"otra{i}@correo.com", "otra clave larga 1", ip="8.8.8.8")
+    assert ask("8.8.8.8") == 429  # the caller's IP is still counted first
+
+
+# M1. a passkey removal writes against the account its session was checked with
+def test_M1_a_passkey_removal_racing_a_reset_issues_no_session_after_it(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner_phone, spare = Authenticator(), Authenticator()
+    owner = owner_with_email(owner_phone)
+    assert add_passkey(owner, spare, passkey_proof(owner_phone))["http"] == 200
+    thief = login(ANA, PW, ip="6.6.6.6")["session"]
+    real, fired = accounts_routes._proof, []
+
+    def proof_then_reset(*a: Any) -> Any:
+        r = real(*a)
+        if not fired:
+            fired.append(owner_resets())
+        return r
+
+    monkeypatch.setattr(accounts_routes, "_proof", proof_then_reset)
+    got = remove_passkey(thief, owner_phone.id, pw_proof())
+    assert fired
+    assert got["http"] != 200 or call("GET", "/me", session=got["session"])["http"] == 401
+    assert passkey_sign_in(owner_phone)["http"] == 200
