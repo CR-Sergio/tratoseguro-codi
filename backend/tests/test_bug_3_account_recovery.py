@@ -8,7 +8,10 @@ from authenticator import Authenticator
 from conftest import Env
 from test_accounts_api import ORIGIN, RP
 from test_email_accounts import PW, call, forgot, login, mailer, register, reset, verified_account
+from test_webauthn import login as assert_passkey
+from test_webauthn import stored_of
 
+from trato.adapters.webauthn import WebAuthnError
 from trato.handlers import accounts_routes
 
 ANA = "ana@correo.com"
@@ -158,6 +161,20 @@ def test_wrong_codes_are_still_capped_across_ips(env: Env) -> None:
     assert reset(ANA, code, NEW_PW)["http"] == 400  # the code is dead after ten wrong tries in total
 
 
+def test_strangers_cannot_block_the_owners_sign_up(env: Env) -> None:
+    for i in range(3):
+        assert register(ANA, "contraseña del intruso", "Intruso", ip=f"6.6.6.{i}")["http"] == 202
+    assert register(ANA, ip="1.2.3.4")["http"] == 202  # the owner's own sign-up still gets its mail
+    assert mailer().sent[-1].to == ANA
+
+
+def test_sign_up_mails_are_still_capped_per_inbox_and_ip(env: Env) -> None:
+    answers = [register(f"ana+{i}@correo.com", ip="6.6.6.6")["http"] for i in range(4)]
+    assert answers == [202] * 3 + [429]  # plus tags share the inbox's budget on one IP
+    answers = [register(ANA, ip=f"6.6.7.{i}")["http"] for i in range(8)]
+    assert answers == [202] * 7 + [429]  # ten sign-up mails per inbox an hour across IPs
+
+
 # ---- 4. a stranger blocks the owner's login ----
 def test_a_stranger_cannot_lock_the_owner_out_of_her_known_phone(env: Env) -> None:
     verified_account(env)
@@ -179,6 +196,14 @@ def test_a_device_token_does_not_outlive_a_reset(env: Env) -> None:
         assert login(ANA, f"adivinanza {i} xx", ip=f"7.7.7.{i}")["http"] == 401
     body = {"email": ANA, "password": NEW_PW, "device": thiefs}
     assert call("POST", "/auth/email/login", body, ip="6.6.6.6")["http"] == 429
+
+
+# ---- 5. a cloned authenticator ----
+def test_a_sign_count_back_to_zero_is_a_clone() -> None:
+    phone = Authenticator()
+    with pytest.raises(WebAuthnError, match="sign count"):
+        assert_passkey(phone, stored_of(phone, 5), count=0)
+    assert assert_passkey(phone, stored_of(phone, 0), count=0) == 0  # synced passkeys always report 0
 
 
 # ---- 6. common passwords with ñ ----
