@@ -15,7 +15,7 @@ python3 .claude/skills/verify/drive.py <journey>|all --out <evidence-dir>
 python3 .claude/skills/verify/drive.py list
 ```
 
-Journeys: `passkey`, `email`, `hide`, `photos`, `theme`, `pay-release`. Pick them from `features/README.md`. Exit 0 means every requested journey passed; any failed step or JS page error exits 1; missing tooling exits 2 with the fix printed.
+Journeys: `passkey`, `email`, `recovery`, `proof`, `email-change`, `hide`, `photos`, `theme`, `pay-release`. Pick them from `features/README.md`. Exit 0 means every requested journey passed; any failed step or JS page error exits 1; missing tooling exits 2 with the fix printed.
 
 ## Launch
 
