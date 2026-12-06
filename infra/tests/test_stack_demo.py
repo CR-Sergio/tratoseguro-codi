@@ -65,3 +65,31 @@ def config_json(tmp_path: Path, **context: str) -> dict[str, object]:
 def test_the_demo_flag_is_written_to_config_json(tmp_path: Path) -> None:
     assert config_json(tmp_path / "off")["demo"] is False
     assert config_json(tmp_path / "on", demo="true")["demo"] is True
+
+
+@pytest.mark.parametrize("bad", [0, 0.0, False, "0", 8000.01, "8000.01"])
+def test_a_falsy_or_out_of_range_cap_is_refused_not_ignored(bad: object) -> None:
+    with pytest.raises(ValueError, match="maxAmountMxn"):
+        Template.from_stack(TratoSeguroStack(App(context={"maxAmountMxn": bad}), "T"))
+
+
+@pytest.mark.parametrize("good", [100, "100"])
+def test_a_numeric_cap_reaches_the_lambdas(good: object) -> None:
+    t = Template.from_stack(TratoSeguroStack(App(context={"maxAmountMxn": good}), "T"))
+    assert all(v["MAX_AMOUNT_MXN"] == "100" for v in env_of(t) if "TABLE_NAME" in v)
+
+
+def test_config_json_carries_the_cap_from_the_same_context(tmp_path: Path) -> None:
+    assert config_json(tmp_path / "default")["maxAmount"] == "8000.00"
+    assert config_json(tmp_path / "set", maxAmountMxn="100")["maxAmount"] == "100.00"
+
+
+def test_the_stage_waits_for_the_webhook_route() -> None:
+    t = synth()
+    (route_id,) = [
+        k
+        for k, r in t.find_resources("AWS::ApiGatewayV2::Route").items()
+        if r["Properties"]["RouteKey"] == "POST /webhooks/pey"
+    ]
+    (stage,) = t.find_resources("AWS::ApiGatewayV2::Stage").values()
+    assert route_id in stage["DependsOn"]

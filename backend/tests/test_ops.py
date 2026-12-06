@@ -71,3 +71,32 @@ def test_usage_and_missing_table(monkeypatch: Any) -> None:
     monkeypatch.delenv("TABLE_NAME", raising=False)
     assert ops.main(["--all"], None, lines.append) == 2
     assert any("TABLE_NAME" in line for line in lines)
+
+
+def _put(env: Env, pk: str, sk: str, **extra: Any) -> None:
+    from boto3.dynamodb.types import TypeSerializer
+
+    ser = TypeSerializer()
+    item = {"pk": pk, "sk": sk, **extra}
+    env.store.db.put_item(TableName=env.store.table, Item={k: ser.serialize(v) for k, v in item.items()})
+
+
+def test_all_reads_only_deal_rows_not_accounts_emails_sessions_or_devices(env: Env) -> None:
+    deal_id, _, _ = sign_both(env)
+    _put(env, "ACCOUNT#acc-secret-1", "META", name="x")
+    _put(env, "EMAIL#someone@example.com", "META", account="acc-secret-1")
+    _put(env, "SESSION#sess-secret-2", "META", account="acc-secret-1")
+    _put(env, "DEVICE#dev-secret-3", "META", account="acc-secret-1")
+    text = "\n".join(run(env, "--all"))
+    assert f"deal {deal_id}" in text
+    for leaked in ("acc-secret-1", "someone@example.com", "sess-secret-2", "dev-secret-3", "not found"):
+        assert leaked not in text
+
+
+def test_all_reports_a_malformed_deal_row_and_goes_on(env: Env) -> None:
+    good, _, _ = sign_both(env)
+    _put(env, "DEAL#broken-1", "META", data="{not json", version=1, tokens={})
+    text = "\n".join(run(env, "--all"))
+    assert "deal broken-1  unreadable" in text
+    assert f"deal {good}  state=" in text
+    assert "UNMATCHED payments: 0" in text

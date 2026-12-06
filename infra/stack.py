@@ -25,6 +25,7 @@ from aws_cdk import aws_secretsmanager as secretsmanager
 from constructs import Construct
 
 from trato.config import parse_max_amount
+from trato.domain.money import to_decimal_string
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = lambda_.Runtime.PYTHON_3_13
@@ -62,8 +63,9 @@ class TratoSeguroStack(Stack):
         **kwargs: object,
     ) -> None:
         super().__init__(scope, cid, **kwargs)
-        max_amount = str(self.node.try_get_context("maxAmountMxn") or "")
-        parse_max_amount(max_amount)  # refuses a cap outside 1.00..8000.00 at synth, before anything deploys
+        raw_cap = self.node.try_get_context("maxAmountMxn")  # None means unset; 0 and False are values, and refused
+        cap = parse_max_amount(None if raw_cap is None else str(raw_cap))  # refuses 1.00..8000.00 breaches at synth
+        max_amount = None if raw_cap is None else str(raw_cap).strip()
 
         table = dynamodb.Table(
             self,
@@ -103,7 +105,7 @@ class TratoSeguroStack(Stack):
                     "PEY_SECRET_NAME": pey_secret_name,
                     "SCHEDULE_GROUP": group.ref,
                     "DEMO_HOUR_MS": str(demo_hour_ms),
-                    **({"MAX_AMOUNT_MXN": max_amount} if max_amount else {}),
+                    **({"MAX_AMOUNT_MXN": max_amount} if max_amount is not None else {}),
                 },
             )
             table.grant_read_write_data(f)
@@ -183,7 +185,7 @@ class TratoSeguroStack(Stack):
         for route in ("/auth/{proxy+}", "/me/{proxy+}"):
             api.add_routes(path=route, methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/me", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
-        api.add_routes(
+        (webhook_route,) = api.add_routes(
             path="/webhooks/pey",
             methods=[apigw.HttpMethod.POST],
             integration=integrations.HttpLambdaIntegration("PeyWebhookIntegration", webhook_fn),
@@ -203,6 +205,8 @@ class TratoSeguroStack(Stack):
         cfn_stage.route_settings = {
             WEBHOOK_ROUTE_KEY: {"ThrottlingRateLimit": hook_rate, "ThrottlingBurstLimit": hook_burst}
         }
+
+        cfn_stage.node.add_dependency(webhook_route)
 
         site = s3.Bucket(
             self,
@@ -231,7 +235,7 @@ class TratoSeguroStack(Stack):
             cache_control=no_cache,
             sources=[
                 s3deploy.Source.asset(str(ROOT / "web"), exclude=["manifest.webmanifest"]),
-                s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint, "demo": demo}),
+                s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint, "demo": demo, "maxAmount": to_decimal_string(cap)}),
             ],
         )
         manifest_deploy = s3deploy.BucketDeployment(

@@ -151,6 +151,8 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         amount = parse_mxn(str(body["amount"]))
     except (KeyError, MoneyError) as e:
         return _resp(400, {"error": f"bad request: {e}"})
+    if amount.centavos <= 0:
+        return _resp(400, {"error": "AMOUNT_INVALID", "detail": "amount: more than zero"})
     raw_title = body.get("title")
     title = raw_title.strip() if isinstance(raw_title, str) else ""
     if not title or len(title) > MAX_TITLE:

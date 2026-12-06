@@ -5,7 +5,7 @@ const KEY = "tratoseguro:v1";
 const config = fetch("config.json", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
   .catch(() => ({}))
-  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true }));
+  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true, maxAmount: typeof c.maxAmount === "string" ? c.maxAmount : null }));
 
 export const getConfig = () => config;
 

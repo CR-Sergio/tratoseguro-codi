@@ -5,7 +5,7 @@ import { api, sessions, account, passkeys, passkeysSupported, claimLocalDeals, g
 const app = document.getElementById("app");
 const POLL_MS = 3000;
 let installPrompt = null; // the browser's deferred "install app" offer, if any
-let maxAmount = null; // the API's own limit, learned from its AMOUNT_OVER_LIMIT answer; never a literal here
+let maxAmount = null; // the API's own limit: config.json at first, corrected by an AMOUNT_OVER_LIMIT answer; never a literal here
 
 // ---------- tiny DOM helper ----------
 function h(tag, props, ...kids) {
@@ -132,6 +132,7 @@ const MESSAGES = {
   INVITE_USED: "Esta invitación ya se usó. No pagues nada; pide un trato nuevo.",
   OWN_DEAL: "Este trato es tuyo: la invitación es para quien compra.",
   AMOUNT_OVER_LIMIT: "El precio pasa el límite por trato.",
+  AMOUNT_INVALID: "El precio tiene que ser mayor a cero, por ejemplo 4300 o 0.01.",
   NOT_ACCEPTED_IN_STATE: "Eso ya no se puede hacer en este paso del trato.",
   TERMS_CHANGED: "El trato cambió. Vuelve a leerlo antes de firmar.",
   UNKNOWN_CHARGE: "No reconocemos ese cobro. No pagues nada que no veas aquí.",
@@ -1369,7 +1370,14 @@ function create() {
     err, go);
   let confirmed = null; // the amount the person already confirmed after a comma was read
   const reads = form.querySelector("#monto-lee");
-  const readsDefault = reads.textContent;
+  const readsBase = reads.textContent;
+  let readsDefault = readsBase;
+  const showCap = () => {
+    if (!maxAmount) return;
+    readsDefault = `${readsBase} Máximo ${formatMxn(maxAmount)} por trato.`;
+    if (!amount.value.trim()) reads.textContent = readsDefault;
+  };
+  getConfig().then((c) => { maxAmount = maxAmount ?? c.maxAmount; showCap(); });
   amount.addEventListener("input", () => {
     form.querySelector("#confirma-precio")?.remove();
     confirmed = null;
@@ -1406,7 +1414,7 @@ function create() {
       sessions.save(r.dealId, { role: "SELLER", token: r.sellerToken, invite: r.invite, title: r.title, amount: r.amount, claimed: r.linked });
       location.hash = `#/trato/${r.dealId}`;
     } catch (ex) {
-      if (ex instanceof ApiError && ex.maxAmount) maxAmount = ex.maxAmount;
+      if (ex instanceof ApiError && ex.maxAmount) (maxAmount = ex.maxAmount), showCap();
       err.textContent = ex instanceof ApiError ? explain(ex) : "No pudimos crear el trato. Inténtalo de nuevo.";
       go.disabled = false;
     }

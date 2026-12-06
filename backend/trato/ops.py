@@ -34,6 +34,11 @@ def _scan(store: DealStore, sk: str) -> list[dict[str, Any]]:
     return items
 
 
+def deal_ids(store: DealStore) -> list[str]:
+    rows = _scan(store, "META")
+    return sorted(str(i["pk"]).removeprefix("DEAL#") for i in rows if str(i["pk"]).startswith("DEAL#"))
+
+
 def deal_lines(store: DealStore, deal: Deal) -> list[str]:
     balances = ledger.balances(store.ledger(deal.id))
     late = balances.get(ledger.late_funds(deal.id))
@@ -60,11 +65,14 @@ def unmatched_lines(store: DealStore) -> list[str]:
 
 
 def report(store: DealStore, target: str) -> list[str]:
-    ids = sorted(str(i["pk"]).removeprefix("DEAL#") for i in _scan(store, "META")) if target == "--all" else [target]
+    ids = deal_ids(store) if target == "--all" else [target]
     lines: list[str] = []
     for deal_id in ids:
-        loaded = store.load(deal_id)
-        lines += deal_lines(store, loaded[0]) if loaded else [f"deal {deal_id}  not found"]
+        try:
+            loaded = store.load(deal_id)
+            lines += deal_lines(store, loaded[0]) if loaded else [f"deal {deal_id}  not found"]
+        except Exception as e:  # noqa: BLE001 - one bad row must not hide the others
+            lines.append(f"deal {deal_id}  unreadable ({type(e).__name__})")
     if target == "--all" and not ids:
         lines.append("no deals")
     return lines + unmatched_lines(store)
