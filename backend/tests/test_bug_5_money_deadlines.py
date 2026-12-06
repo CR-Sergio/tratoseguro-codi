@@ -44,3 +44,11 @@ def test_a_deal_holding_late_funds_cannot_be_hidden(env: Env) -> None:
     assert deal["state"] == "Expired" and deal["ledger"][f"liability:late_funds:{d}"] == "-50.00"
     for session in (buyer_s, seller_s):
         assert call(env, "POST", f"/me/deals/{d}/hide", session=session)["http"] == 409
+
+
+def test_no_qr_is_made_when_less_than_peys_minimum_life_is_left(env: Env) -> None:
+    """pey stretches any QR to at least 360 s, so a QR made with less time left would outlive the deal."""
+    deal_id = signed_not_drained(env)
+    env.clock[0] += default_policy().funding_ttl_ms - 300_000  # the outbox runs with 5 minutes left
+    env.drain(deal_id)
+    assert env.pey.qrs == {}
