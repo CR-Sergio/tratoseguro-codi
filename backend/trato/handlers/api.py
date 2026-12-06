@@ -222,6 +222,11 @@ def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str], party: Part
     if not deps.store.redeem_invite(deal.id, _token_hash(str(body.get("invite", ""))), _token_hash(buyer)):
         detail = "this invite was already redeemed or is wrong. Do not pay anything for this deal; ask for a new one"
         return _resp(409, {"error": "INVITE_USED", "detail": detail})
+    # Redeeming does not look at the state, so a cancel can land between the load above and the redeem.
+    current = deps.store.load(deal.id)
+    if current is None or isinstance(current[0].state, Cancelled):
+        return _resp(409, {"error": "CANCELLED", "detail": "this deal was cancelled; nobody pays anything for it"})
+    deal = current[0]
     accounts_routes.resurface(deal.id)
     linked = False
     if account_id is not None and account_id not in deps.store.load_accounts(deal.id):
