@@ -71,7 +71,7 @@ def report(store: DealStore, target: str) -> list[str]:
         try:
             loaded = store.load(deal_id)
             lines += deal_lines(store, loaded[0]) if loaded else [f"deal {deal_id}  not found"]
-        except Exception as e:  # noqa: BLE001 - one bad row must not hide the others
+        except Exception as e:
             lines.append(f"deal {deal_id}  unreadable ({type(e).__name__})")
     if target == "--all" and not ids:
         lines.append("no deals")

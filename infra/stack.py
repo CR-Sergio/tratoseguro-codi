@@ -235,7 +235,9 @@ class TratoSeguroStack(Stack):
             cache_control=no_cache,
             sources=[
                 s3deploy.Source.asset(str(ROOT / "web"), exclude=["manifest.webmanifest"]),
-                s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint, "demo": demo, "maxAmount": to_decimal_string(cap)}),
+                s3deploy.Source.json_data(
+                    "config.json", {"apiUrl": api.api_endpoint, "demo": demo, "maxAmount": to_decimal_string(cap)}
+                ),
             ],
         )
         manifest_deploy = s3deploy.BucketDeployment(

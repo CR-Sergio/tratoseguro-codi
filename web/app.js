@@ -1414,7 +1414,10 @@ function create() {
       sessions.save(r.dealId, { role: "SELLER", token: r.sellerToken, invite: r.invite, title: r.title, amount: r.amount, claimed: r.linked });
       location.hash = `#/trato/${r.dealId}`;
     } catch (ex) {
-      if (ex instanceof ApiError && ex.maxAmount) (maxAmount = ex.maxAmount), showCap();
+      if (ex instanceof ApiError && ex.maxAmount) {
+        maxAmount = ex.maxAmount;
+        showCap();
+      }
       err.textContent = ex instanceof ApiError ? explain(ex) : "No pudimos crear el trato. Inténtalo de nuevo.";
       go.disabled = false;
     }
