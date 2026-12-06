@@ -39,8 +39,13 @@ def run_effect(deal_id: str, effect: OutboxEffect) -> None:
             if loaded is None or not isinstance(loaded[0].state, AwaitingFunds) or loaded[0].state.charge is not None:
                 return
             now = deps.now_ms()
-            qr = deps.pey.create_qr(effect.amount, effect.concept, effect.expires_in_s, {"dealId": deal_id})
-            charge = Charge(qr.qr_id, qr.qr_string, now + effect.expires_in_s * 1000)
+            # The QR never outlives the deal: cap its life at the funding deadline, whenever this outbox runs.
+            # Whole seconds, rounded down, so pey's expiry is never after the deadline.
+            expires_in_s = min(effect.expires_in_s, (loaded[0].state.funding_deadline - now) // 1000)
+            if expires_in_s <= 0:
+                return  # no time left to pay; the FUNDING timer expires the deal and no QR exists to pay late
+            qr = deps.pey.create_qr(effect.amount, effect.concept, expires_in_s, {"dealId": deal_id})
+            charge = Charge(qr.qr_id, qr.qr_string, now + expires_in_s * 1000)
             apply(deps.store, deal_id, ChargeIssued(charge, qr.qr_image), "SYSTEM", now)
         case ScheduleTimer():
             now = deps.now_ms()

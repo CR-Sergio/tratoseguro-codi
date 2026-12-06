@@ -317,7 +317,7 @@ function pay({ view, dealId }) {
           charge.qrImage
             ? h("img", { src: `data:image/png;base64,${charge.qrImage}`, alt: "Código QR de cobro CoDi" })
             : qrSvg(charge.qrString, "Código QR de cobro CoDi")),
-        h("p", { class: "chico" }, "Escanéalo con la app de tu banco. El QR expira en ", countdown(charge.expiresAt), "."),
+        h("p", { class: "chico" }, "Escanéalo con la app de tu banco. El QR vence con el trato, en ", countdown(view.deadline ?? charge.expiresAt), "."),
         h("p", { class: "mono suave" }, `REF CODI ${charge.qrId}`))
     : h("div", { class: "tarjeta pila centro" },
         h("p", { class: "cargando", role: "status", style: "padding:var(--esp-6) 0" },
