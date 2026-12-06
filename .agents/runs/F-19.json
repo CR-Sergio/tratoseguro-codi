@@ -1,0 +1,33 @@
+{
+  "id": "F-19",
+  "sha": "1a557535cfe88d69ae04f609f22f60433e0ca387",
+  "branch": "agent/F-19-demo-readiness",
+  "createdAt": "2026-12-06T22:36:16.291Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "1cf838e25a0a5faa7b97072c71a53ee529b724f1171d739f85ab08488c665d50",
+      "log": ".agents/runs/F-19/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "a13cf2d1155eea3d679827ec59f65cbcaac915e59e9028faf0bdd2e508d9d2b9",
+      "log": ".agents/runs/F-19/cmd-1.log"
+    },
+    {
+      "cmd": "pnpm synth",
+      "exitCode": 0,
+      "outputSha256": "b1760df59a2c16d8a8b3d55f7452e19c3aa88b46d810a37f3ebbb50ab2461f89",
+      "log": ".agents/runs/F-19/cmd-2.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py pay-release --out .agents/runs/F-19-verify",
+      "exitCode": 0,
+      "outputSha256": "5ff804cb7d7100828881e8d3a299c17bfdaec2648f013875f16078f031f525df",
+      "log": ".agents/runs/F-19/cmd-3.log"
+    }
+  ],
+  "ok": true
+}
