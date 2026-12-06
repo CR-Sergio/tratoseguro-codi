@@ -1170,12 +1170,13 @@ async function cuenta(id) {
     return b;
   };
   const since = (c) => (c.createdAt ? `Desde ${new Date(c.createdAt * 1000).toLocaleDateString("es-MX")}` : "Huella o cara");
-  const changeMail = h("button", { class: "enlace", type: "button" }, "Cambiar");
+  const changeMail = h("button", { class: "enlace", type: "button" }, "Cambiar correo");
   const confirmed = me.account.emailAt ? `Confirmado el ${new Date(me.account.emailAt).toLocaleDateString("es-MX")}` : "Confirmado";
   const mailCard = me.account.email
     ? h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"),
-        h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, confirmed),
-          changeMail, removeButton("Quitar", () => api.removeEmail(), "Listo. Quitamos tu correo y su contraseña, y cerramos tu sesión en los demás teléfonos."))),
+        h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, confirmed))),
+        h("div", { style: "display:flex;gap:var(--esp-6)" }, changeMail,
+          removeButton("Quitar correo", () => api.removeEmail(), "Listo. Quitamos tu correo y su contraseña, y cerramos tu sesión en los demás teléfonos.")),
         h("p", { class: "chico" }, "Si no reconoces este correo, quítalo: con él alguien podría cambiar tu contraseña."))
     : addEmailCard();
   changeMail.addEventListener("click", () => { changeMail.replaceWith(h("span")); mailCard.append(addEmailCard(true)); });
