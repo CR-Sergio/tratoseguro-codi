@@ -1,0 +1,27 @@
+{
+  "id": "F-18",
+  "sha": "f8a3f1632cb371565025e5f028dfb034d6b46b53",
+  "branch": "agent/F-18-cancel-before-paying",
+  "createdAt": "2026-12-06T22:45:26.351Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "d2a15acb20a1074d4242b0dddf6b3b27c08c9ea84c345e336ca01843c044b511",
+      "log": ".agents/runs/F-18/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "6116446351805d3d0294fee8abf7ee2c2ac837db8e82e2bc6b5d5d89afd01aea",
+      "log": ".agents/runs/F-18/cmd-1.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py pay-release --out .agents/runs/F-18-verify",
+      "exitCode": 0,
+      "outputSha256": "e5cb66b55eb901d9e4219b701dbc7da5f7bb19ec523072316e3defcd656f0d18",
+      "log": ".agents/runs/F-18/cmd-2.log"
+    }
+  ],
+  "ok": true
+}
