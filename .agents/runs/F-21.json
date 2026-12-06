@@ -1,0 +1,39 @@
+{
+  "id": "F-21",
+  "sha": "f184904796526a7a169a9a6fa488bb27d0107764",
+  "branch": "agent/F-21-verify-account-journeys",
+  "createdAt": "2026-12-06T22:25:55.255Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "b0d289e2775406926e3744cb582a6315aab7bfb651b517bd1e918b83f198ae59",
+      "log": ".agents/runs/F-21/cmd-0.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py all --out .agents/runs/F-21-verify",
+      "exitCode": 0,
+      "outputSha256": "44a932cbdca00609cb579085aaa0f5cb3e20867e152523218d44b16552f4f28e",
+      "log": ".agents/runs/F-21/cmd-1.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py recovery --out .agents/runs/F-21-verify",
+      "exitCode": 0,
+      "outputSha256": "9bd213a4a081f083b13b6772d69e4bcb88de93faa571ccb6faf36d62e08a0995",
+      "log": ".agents/runs/F-21/cmd-2.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py proof --out .agents/runs/F-21-verify",
+      "exitCode": 0,
+      "outputSha256": "dd7b9d33b4e8993be5bb6bbd4b1067fa0f1b6cfef5c0097d2578dd5d6beb7ed5",
+      "log": ".agents/runs/F-21/cmd-3.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py email-change --out .agents/runs/F-21-verify",
+      "exitCode": 0,
+      "outputSha256": "93d5f136db46fd6bee63fe7d31099b3fb18d02c076d9aa9fa3ef23636fbc93f0",
+      "log": ".agents/runs/F-21/cmd-4.log"
+    }
+  ],
+  "ok": true
+}
