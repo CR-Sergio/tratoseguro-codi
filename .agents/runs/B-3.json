@@ -1,0 +1,49 @@
+{
+  "id": "B-3",
+  "sha": "e3597dfd00724abbd18fb989f4b4358bc5e7a991",
+  "branch": "agent/B-3-account-recovery",
+  "createdAt": "2026-12-06T00:44:39.301Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "6611992dc12f236ef1de49ce9d453bf6ea1c532e852ada11ecada4dd11dabc9f",
+      "log": ".agents/runs/B-3/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "318e8e2781e5d19a813d492c3b4beb67beeebcbe4b4d51b8a2d62c254a2255bd",
+      "log": ".agents/runs/B-3/cmd-1.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py passkey email --out .agents/runs/B-3-verify",
+      "exitCode": 2,
+      "outputSha256": "8a6d7d5f61f531d0bb2dc35898d51046e46a373672562dbadc9288d63eb4325f",
+      "log": ".agents/runs/B-3/cmd-2.log"
+    }
+  ],
+  "bug": {
+    "test": "backend/tests/test_bug_3_account_recovery.py",
+    "base": "521e4f4a03dd073508fa12f180c99cc98e724341",
+    "before": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_3_account_recovery.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-3-fail-1796517870095.xml\"",
+      "exitCode": 1,
+      "outputSha256": "ec225b8ab59a3270dff518a75546f14ceeb3bde798f5df17f3f91e02b43dbfca",
+      "log": ".agents/runs/B-3/fail.log",
+      "failed": 12,
+      "passed": 1,
+      "suitesNotLoaded": 0
+    },
+    "after": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_3_account_recovery.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-3-pass-1796517874713.xml\"",
+      "exitCode": 0,
+      "outputSha256": "ff3db893fbd1829ae6a760e999a5a0327ef47890b117edbe34e9cbf55d4d2387",
+      "log": ".agents/runs/B-3/pass.log",
+      "failed": 0,
+      "passed": 13,
+      "suitesNotLoaded": 0
+    }
+  },
+  "ok": false
+}
