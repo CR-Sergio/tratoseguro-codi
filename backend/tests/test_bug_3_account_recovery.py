@@ -18,6 +18,7 @@ from test_webauthn import stored_of
 
 from trato.adapters.accounts import AccountStore
 from trato.adapters.email_accounts import EmailStore
+from trato.adapters.store import _item
 from trato.adapters.webauthn import WebAuthnError
 from trato.handlers import accounts_routes, wiring
 
@@ -948,3 +949,36 @@ def test_M1_a_passkey_removal_racing_a_reset_issues_no_session_after_it(
     assert fired
     assert got["http"] != 200 or call("GET", "/me", session=got["session"])["http"] == 401
     assert passkey_sign_in(owner_phone)["http"] == 200
+
+
+# guards the review's own reverts found untested
+def test_a_passkey_challenge_for_adding_a_device_is_not_a_proof(env: Env) -> None:
+    phone = Authenticator()
+    owner = passkey_sign_up(phone, "Ana")["session"]
+    opts = call("POST", "/me/devices/options", session=owner)
+    proof = {"challengeId": opts["challengeId"], "credential": phone.get(opts["publicKey"]["challenge"], ORIGIN, RP)}
+    refused = call("POST", "/me/email", {"email": THIEF, "password": PW, "proof": proof}, session=owner)
+    assert refused["http"] == 403 and refused["error"] == "PROOF_INVALID"
+
+
+def test_a_password_proof_is_checked_against_this_accounts_own_email(env: Env) -> None:
+    verified_account(env, THIEF)  # the thief's own account, password PW
+    stolen = passkey_sign_up(Authenticator(), "Ana")["session"]  # hers has no email, so no password
+    proof = {"password": PW, "email": THIEF}
+    refused = add_passkey(stolen, Authenticator(), proof)
+    assert refused["http"] == 403 and refused["error"] == "PROOF_INVALID"
+
+
+def test_dropping_the_email_never_deletes_an_email_row_of_another_account(env: Env) -> None:
+    owner_phone = Authenticator()
+    owner = owner_with_email(owner_phone)
+    store = wiring.get().email
+    store.db.update_item(  # a row out of step with its account: the removal must not touch it
+        TableName=store.table,
+        Key=_item({"pk": f"EMAIL#{ANA}", "sk": "META"}),
+        UpdateExpression="SET accountId = :b",
+        ExpressionAttributeValues=_item({":b": "another-account"}),
+    )
+    assert call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)["http"] == 409
+    row = store.get(ANA)
+    assert row is not None and row.account_id == "another-account"
