@@ -106,7 +106,8 @@ def test_sign_count_may_not_go_backwards_but_zero_is_allowed() -> None:
         login(a, stored_of(a, 5), count=4)
     with pytest.raises(WebAuthnError, match="sign count"):
         login(a, stored_of(a, 5), count=5)
-    assert login(a, stored_of(a, 5), count=0) == 5  # synced passkeys always report 0
+    with pytest.raises(WebAuthnError, match="sign count"):
+        login(a, stored_of(a, 5), count=0)  # back to 0 from a nonzero count is a clone signal
     assert login(a, stored_of(a, 0), count=0) == 0
 
 

@@ -402,7 +402,7 @@ def test_a_pending_record_for_an_owned_email_verifies_to_409(env: Env, monkeypat
 def test_strangers_registering_the_owners_email_do_not_block_the_owners_reset(env: Env) -> None:
     verified_account(env)
     env.clock[0] += 3600 * 1000  # a fresh hour, all of it for the strangers
-    assert [register(ANA, ATTACKER_PW, "Intruso", ip=f"6.6.6.{i}")["http"] for i in range(4)] == [202] * 3 + [429]
+    assert [register(ANA, ATTACKER_PW, "Intruso", ip=f"6.6.6.{i}")["http"] for i in range(11)] == [202] * 10 + [429]
     assert forgot(ANA)["http"] == 202
     assert mailer().sent[-1].code != ""
     assert reset(ANA, mailer().last_code(ANA), VICTIM_PW)["http"] == 200
@@ -412,7 +412,7 @@ def test_plus_tags_share_their_inboxs_mail_limit(env: Env) -> None:
     for i in range(30):
         register(f"ana+{i}@correo.com", ip=f"5.5.{i}.1")
     into_ana = [m.to for m in mailer().sent if m.to.startswith("ana+") and m.to.endswith("@correo.com")]
-    assert into_ana == ["ana+0@correo.com", "ana+1@correo.com", "ana+2@correo.com"]  # sent as typed
+    assert into_ana == [f"ana+{i}@correo.com" for i in range(10)]  # sent as typed
     assert register(" ANA@Correo.com ", ip="5.5.99.1")["http"] == 429
     env.clock[0] += 3600 * 1000
     assert register("ana+30@correo.com", ip="5.5.99.1")["http"] == 202

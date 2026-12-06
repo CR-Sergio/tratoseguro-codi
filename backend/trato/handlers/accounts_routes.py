@@ -267,7 +267,7 @@ def _login_verify(body: Body) -> Response:
 LOGIN_WINDOW_S, MAIL_WINDOW_S = 15 * 60, 3600
 LOGIN_PER_EMAIL, LOGIN_PER_IP, MAILS_PER_INBOX, MAILS_PER_IP = 5, 20, 3, 10
 LOGIN_PER_DEVICE = 5
-RESET_MAILS_PER_INBOX, RESET_TRIES_PER_IP, RESET_FAILS_PER_EMAIL = 10, 5, 20
+MAILS_PER_INBOX_ALL_IPS, RESET_TRIES_PER_IP, RESET_FAILS_PER_EMAIL = 10, 5, 20
 REAUTH_S, MAX_PASSKEYS = 5 * 60, 20
 _SENT = resp(202, {"sent": True})
 _TOO_MANY = resp(429, {"error": "RATE_LIMITED", "detail": "Demasiados intentos. Espera un rato e inténtalo de nuevo."})
@@ -311,16 +311,14 @@ def _inbox(email: str) -> str:
 def _may_mail(budget: MailBudget, email: str, ip: str) -> bool:
     """Sign-up and reset mails have separate budgets per inbox, so strangers registering an owner's email cannot
     block the owner's reset. The IP is counted first, so a caller over its own limit burns no inbox's budget.
-    Reset mails count per inbox and IP, then under a higher cap per inbox, so a few strangers cannot spend the
-    owner's (docs/design/account-recovery.md)."""
+    Each budget counts per inbox and IP, then under a higher cap per inbox, so a few strangers on other IPs
+    cannot spend the owner's (docs/design/account-recovery.md)."""
     deps = wiring.get()
     now_s, who, inbox = deps.now_ms() // 1000, ip or "unknown", _inbox(email)
     if not deps.email.take("mail-ip", who, MAILS_PER_IP, MAIL_WINDOW_S, now_s):
         return False
-    if budget == "signup":
-        return deps.email.take("mail-signup", inbox, MAILS_PER_INBOX, MAIL_WINDOW_S, now_s)
-    return deps.email.take("mail-reset", f"{inbox}#{who}", MAILS_PER_INBOX, MAIL_WINDOW_S, now_s) and (
-        deps.email.take("mail-reset-all", inbox, RESET_MAILS_PER_INBOX, MAIL_WINDOW_S, now_s)
+    return deps.email.take(f"mail-{budget}", f"{inbox}#{who}", MAILS_PER_INBOX, MAIL_WINDOW_S, now_s) and (
+        deps.email.take(f"mail-{budget}-all", inbox, MAILS_PER_INBOX_ALL_IPS, MAIL_WINDOW_S, now_s)
     )
 
 

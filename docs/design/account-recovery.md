@@ -34,11 +34,12 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   account is counted on that device (5 failures / 15 min), not on the email, so strangers' failures
   never lock out the owner's known phone. Without one, the existing 5 per email and 20 per IP apply.
 - **Reset codes per IP.** Wrong codes count per (email, IP) (5 / 15 min), per code (10 total) and per
-  email (20 / hour). Reset mails count per IP (10), per (inbox, IP) (3) and per inbox (10) an hour.
+  email (20 / hour). Reset mails and sign-up mails each count per IP (10, shared), per (inbox, IP) (3)
+  and per inbox (10) an hour, in separate budgets.
   A stranger now needs several IPs and dozens of requests to deny an hour, and brute force stays near
   today's rate (about 20 guesses an hour on one account).
-- **Sign count** (not yet in force: `backend/tests/test_webauthn.py` still encodes the old rule). A count
-  that does not increase is a clone signal unless both counts are 0.
+- **Sign count.** A count that does not increase is a clone signal and the sign-in is refused, a drop
+  from nonzero back to 0 included. Only 0 then 0 passes (synced passkeys never count).
 - **Common passwords** are compared after lowercasing and removing accents (`ñ` becomes `n`).
 
 ## Data shape (changes)
@@ -48,7 +49,7 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
 | `ACCOUNT#<id>` | `META` | `epoch`; each credential gains `createdAt` |
 | `SESSION#<sha256>` | `META` | `issuedAt`, `epoch` |
 | `DEVICE#<sha256>` | `META` | `accountId`, `epoch`, `ttl` (180 days) |
-| `RATE#…` | | `mail-reset` keyed by inbox and IP, `mail-reset-all`, `reset-try`, `reset-try-all` |
+| `RATE#…` | | `mail-reset`, `mail-signup` keyed by inbox and IP, `mail-reset-all`, `mail-signup-all`, `reset-try`, `reset-try-all` |
 
 A missing `epoch` reads as `""`, so rows written before this change stay valid.
 
@@ -68,5 +69,6 @@ Cuenta lists each passkey with "Quitar", and on `REAUTH_REQUIRED` sends the pers
 ## Left as is
 
 A stranger with many IPs can still spend the per-inbox caps for an hour; the owner's known phone still
-signs in. Sign-up mails stay 3 per inbox per hour across IPs, so three strangers still delay a new
-owner's sign-up by an hour: `backend/tests/test_email_accounts.py` encodes that limit.
+signs in. A phone that never signed in has no device token, so 5 wrong passwords from anyone still hold
+its correct password at `429` for 15 minutes (the per-email limit stays as the brute-force stop); the
+owner can still recover by mail, and once signed in that phone is counted on its own token.
