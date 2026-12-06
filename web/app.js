@@ -1105,7 +1105,7 @@ async function cuenta(id) {
     b.addEventListener("click", async () => {
       if (!armed) {
         armed = true;
-        b.textContent = "Toca otra vez para quitarlo";
+        b.textContent = "Sí, quitar";
         return;
       }
       b.disabled = true;
