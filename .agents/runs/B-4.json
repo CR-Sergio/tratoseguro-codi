@@ -1,0 +1,49 @@
+{
+  "id": "B-4",
+  "sha": "5b30031258d88cceec41dbbe61c22bc39e2fa3b1",
+  "branch": "agent/B-4-web-links-and-price",
+  "createdAt": "2026-12-06T00:44:40.231Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "ad752e66d05548e0f31d9c3499923d44b869a4d50c647c792bc18d1c3d5dc269",
+      "log": ".agents/runs/B-4/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "05bcef19e0e78239e54e41bb41af892594846789ba6a4831c93cd0c737d00c24",
+      "log": ".agents/runs/B-4/cmd-1.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py all --out .agents/runs/B-4-verify",
+      "exitCode": 0,
+      "outputSha256": "0816590d49247ff01ba219c524b0a00c6ac734afd1a3b42819b7f3e32dcd9fff",
+      "log": ".agents/runs/B-4/cmd-2.log"
+    }
+  ],
+  "bug": {
+    "test": "backend/tests/test_bug_4_seller_own_invite.py",
+    "base": "521e4f4a03dd073508fa12f180c99cc98e724341",
+    "before": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_4_seller_own_invite.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-4-fail-1796517878112.xml\"",
+      "exitCode": 1,
+      "outputSha256": "a74a10b8be9740c61beba9ed887377ed9e0d6477ec9db045b50e7d1aea9ea3a7",
+      "log": ".agents/runs/B-4/fail.log",
+      "failed": 1,
+      "passed": 0,
+      "suitesNotLoaded": 0
+    },
+    "after": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_4_seller_own_invite.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-4-pass-1796517879162.xml\"",
+      "exitCode": 0,
+      "outputSha256": "c08ccc35b012047ae960f6aaf9ff891ac1b39585fb6738a65bb33716647f80b5",
+      "log": ".agents/runs/B-4/pass.log",
+      "failed": 0,
+      "passed": 1,
+      "suitesNotLoaded": 0
+    }
+  },
+  "ok": true
+}
