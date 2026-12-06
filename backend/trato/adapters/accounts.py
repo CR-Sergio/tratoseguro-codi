@@ -1,19 +1,24 @@
 """Accounts on the deal table (same table, new key families; see docs/design/accounts.md).
 
 pk                  sk                  what
-ACCOUNT#<id>        META                displayName, createdAt, credentials [{id, alg, publicKey, signCount}]
+ACCOUNT#<id>        META                displayName, createdAt, epoch, credentials [{id, alg, publicKey, signCount,
+                                        createdAt}]
 ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?, hiddenAtVersion?
 CRED#<credentialId> META                accountId
 CHALLENGE#<id>      META                kind, challenge, accountId, displayName, ttl (one use)
-SESSION#<sha256>    META                accountId, ttl
+SESSION#<sha256>    META                accountId, issuedAt, epoch, ttl
 ACCOUNT#<id>        SESSION#<sha256>    ttl (index: a password reset revokes every session of the account)
 DEAL#<id>           META                accounts {accountId: party}, linked {party: accountId}
+DEVICE#<sha256>     META                accountId, epoch, ttl (a phone that signed in with the password)
 
-Session tokens are stored only as SHA-256. DynamoDB TTL deletes lazily, so every read also checks `ttl`."""
+Session and device tokens are stored only as SHA-256. DynamoDB TTL deletes lazily, so every read also checks
+`ttl`. A session or device whose `epoch` is not the account's is dead: a reset or a removed passkey rotates it
+(docs/design/account-recovery.md). A missing `epoch` reads as ""."""
 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -24,6 +29,7 @@ from trato.domain.model import Party
 
 CHALLENGE_TTL_S = 5 * 60
 SESSION_TTL_S = 30 * 24 * 3600
+DEVICE_TTL_S = 180 * 24 * 3600
 
 ChallengeKind = Literal["register", "device", "login"]
 
@@ -38,6 +44,7 @@ class Credential:
     alg: int
     public_key: str
     sign_count: int
+    created_at: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +54,13 @@ class Account:
     created_at: int
     credentials: tuple[Credential, ...]
     email: str | None = None
+    epoch: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    account_id: str
+    issued_at: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +90,7 @@ def _code(e: ClientError) -> str:
 
 
 def _cred_item(c: Credential) -> dict[str, Any]:
-    return {"id": c.id, "alg": c.alg, "publicKey": c.public_key, "signCount": c.sign_count}
+    return {"id": c.id, "alg": c.alg, "publicKey": c.public_key, "signCount": c.sign_count, "createdAt": c.created_at}
 
 
 class AccountStore:
@@ -92,11 +106,19 @@ class AccountStore:
             return None
         it = _plain(r["Item"])
         creds = tuple(
-            Credential(str(c["id"]), int(c["alg"]), str(c["publicKey"]), int(c["signCount"])) for c in it["credentials"]
+            Credential(
+                str(c["id"]), int(c["alg"]), str(c["publicKey"]), int(c["signCount"]), int(c.get("createdAt", 0))
+            )
+            for c in it["credentials"]
         )
         email = it.get("email")
         return Account(
-            account_id, str(it["displayName"]), int(it["createdAt"]), creds, None if email is None else str(email)
+            account_id,
+            str(it["displayName"]),
+            int(it["createdAt"]),
+            creds,
+            None if email is None else str(email),
+            str(it.get("epoch", "")),
         )
 
     def account_for_credential(self, credential_id: str) -> str | None:
@@ -124,6 +146,26 @@ class AccountStore:
                 }
             },
             self._put({"pk": f"CRED#{cred.id}", "sk": "META", "accountId": account_id}),
+        ]
+        self._transact(ops)
+
+    def remove_credential(self, account: Account, credential_id: str, epoch: str) -> None:
+        """Remove one passkey and rotate the epoch, so every session and device of the account dies with it.
+        AccountConflict when the list changed since `account` was read."""
+        index = next(i for i, c in enumerate(account.credentials) if c.id == credential_id)
+        ops = [
+            {
+                "Update": {
+                    "TableName": self.table,
+                    "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
+                    "UpdateExpression": f"REMOVE credentials[{index}] SET epoch = :e",
+                    "ConditionExpression": f"credentials[{index}].id = :id AND size(credentials) = :n",
+                    "ExpressionAttributeValues": _item(
+                        {":e": epoch, ":id": credential_id, ":n": len(account.credentials)}
+                    ),
+                }
+            },
+            {"Delete": {"TableName": self.table, "Key": _item({"pk": f"CRED#{credential_id}", "sk": "META"})}},
         ]
         self._transact(ops)
 
@@ -189,16 +231,25 @@ class AccountStore:
         return Challenge(str(it["challenge"]), str(it["accountId"]), str(it["displayName"]))
 
     # ---- sessions ----
-    def put_session(self, token: str, account_id: str, now_s: int) -> None:
+    def put_session(
+        self, token: str, account_id: str, now_s: int, epoch: str = "", checks: Sequence[dict[str, Any]] = ()
+    ) -> None:
+        """`epoch` is the account's as the sign-in read it before checking the proof. `checks` are extra
+        conditions of the same transaction (the password still being the one checked). AccountConflict if any
+        fails."""
         digest, ttl = sha256_hex(token), now_s + SESSION_TTL_S
+        row = {"pk": f"SESSION#{digest}", "sk": "META", "accountId": account_id, "issuedAt": now_s, "epoch": epoch,
+               "ttl": ttl}  # fmt: skip
         self._transact(
-            [
-                self._put({"pk": f"SESSION#{digest}", "sk": "META", "accountId": account_id, "ttl": ttl}),
-                self._put({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{digest}", "ttl": ttl}),
-            ]
+            [self._put(row), self._put({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{digest}", "ttl": ttl}), *checks]
         )
 
     def session_account(self, token: str, now_s: int) -> str | None:
+        found = self.session(token, now_s)
+        return None if found is None else found.account_id
+
+    def session(self, token: str, now_s: int) -> Session | None:
+        """A live session: not expired, still indexed, and of the account's current epoch."""
         if not token:
             return None
         r = self.db.get_item(
@@ -215,7 +266,37 @@ class AccountStore:
             Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{digest}"}),
             ConsistentRead=True,
         )
-        return account_id if "Item" in indexed else None  # no index row: a reset could not reach it, so refuse
+        if "Item" not in indexed:
+            return None  # no index row: a reset could not reach it, so refuse
+        if str(it.get("epoch", "")) != self._epoch(account_id):
+            return None  # signed in before a reset or a passkey removal
+        return Session(account_id, int(it.get("issuedAt", 0)))
+
+    def _epoch(self, account_id: str) -> str | None:
+        r = self.db.get_item(
+            TableName=self.table,
+            Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+            ConsistentRead=True,
+            ProjectionExpression="#e, pk",
+            ExpressionAttributeNames={"#e": "epoch"},
+        )
+        return None if "Item" not in r else str(_plain(r["Item"]).get("epoch", ""))
+
+    # ---- devices: a phone that signed in with the password gets its own login limit ----
+    def put_device(self, token: str, account_id: str, epoch: str, now_s: int) -> None:
+        row = {"pk": f"DEVICE#{sha256_hex(token)}", "sk": "META", "accountId": account_id, "epoch": epoch,
+               "ttl": now_s + DEVICE_TTL_S}  # fmt: skip
+        self.db.put_item(TableName=self.table, Item=_item(row))
+
+    def device(self, token: str, now_s: int) -> tuple[str, str] | None:
+        """(accountId, epoch) of a live device token, or None."""
+        r = self.db.get_item(
+            TableName=self.table, Key=_item({"pk": f"DEVICE#{sha256_hex(token)}", "sk": "META"}), ConsistentRead=True
+        )
+        if "Item" not in r:
+            return None
+        it = _plain(r["Item"])
+        return None if int(it["ttl"]) <= now_s else (str(it["accountId"]), str(it.get("epoch", "")))
 
     def end_session(self, token: str) -> None:
         gone = self.db.delete_item(

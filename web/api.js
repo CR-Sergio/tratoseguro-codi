@@ -40,6 +40,7 @@ async function call(method, path, { body, token } = {}) {
     throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail);
   }
   if (data.noop) return null; // a repeated action changed nothing; the caller re-reads the deal
+  if (typeof data.device === "string") device.save(data.device);
   return data;
 }
 
@@ -102,6 +103,26 @@ export const account = {
   clear: () => writeAccount({ guest: readAccount().guest === true }),
 };
 
+// ---- this phone's device token: a phone that signed in with the password before keeps its own login limit,
+// so strangers typing wrong passwords cannot lock it out. It outlives sign-out on purpose. ----
+const DEVICE_KEY = "tratoseguro:device";
+const device = {
+  get: () => {
+    try {
+      return localStorage.getItem(DEVICE_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  },
+  save: (token) => {
+    try {
+      localStorage.setItem(DEVICE_KEY, token);
+    } catch {
+      /* private mode: this phone just has no device limit of its own */
+    }
+  },
+};
+
 // ---- API ----
 export const api = {
   create: (title, amount, photos = []) => call("POST", "/deals", { body: { title, amount, photos } }),
@@ -126,10 +147,12 @@ export const api = {
   emailRegister: (email, password, displayName) => call("POST", "/auth/email/register", { body: { email, password, displayName } }),
   emailVerify: (email, pendingId, code) => call("POST", "/auth/email/verify", { body: { email, pendingId, code } }),
   emailResend: (email, pendingId) => call("POST", "/auth/email/resend", { body: { email, pendingId } }),
-  emailLogin: (email, password) => call("POST", "/auth/email/login", { body: { email, password } }),
+  emailLogin: (email, password) => call("POST", "/auth/email/login", { body: { email, password, ...(device.get() ? { device: device.get() } : {}) } }),
   passwordForgot: (email) => call("POST", "/auth/password/forgot", { body: { email } }),
   passwordReset: (email, code, password) => call("POST", "/auth/password/reset", { body: { email, code, password } }),
   addEmail: (email, password) => call("POST", "/me/email", { body: { email, password } }),
+  devices: () => call("GET", "/me/devices"),
+  removeDevice: (id) => call("POST", "/me/devices/remove", { body: { id } }),
   deviceOptions: () => call("POST", "/me/devices/options", { body: {} }),
   deviceVerify: (challengeId, credential) => call("POST", "/me/devices/verify", { body: { challengeId, credential } }),
 };

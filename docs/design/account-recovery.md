@@ -37,7 +37,8 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   email (20 / hour). Reset mails count per IP (10), per (inbox, IP) (3) and per inbox (10) an hour.
   A stranger now needs several IPs and dozens of requests to deny an hour, and brute force stays near
   today's rate (about 20 guesses an hour on one account).
-- **Sign count.** A count that does not increase is a clone signal unless both counts are 0.
+- **Sign count** (not yet in force: `backend/tests/test_webauthn.py` still encodes the old rule). A count
+  that does not increase is a clone signal unless both counts are 0.
 - **Common passwords** are compared after lowercasing and removing accents (`ñ` becomes `n`).
 
 ## Data shape (changes)
@@ -67,4 +68,5 @@ Cuenta lists each passkey with "Quitar", and on `REAUTH_REQUIRED` sends the pers
 ## Left as is
 
 A stranger with many IPs can still spend the per-inbox caps for an hour; the owner's known phone still
-signs in. Sign-up mails stay 3 per inbox per hour (existing tests encode it).
+signs in. Sign-up mails stay 3 per inbox per hour across IPs, so three strangers still delay a new
+owner's sign-up by an hour: `backend/tests/test_email_accounts.py` encodes that limit.

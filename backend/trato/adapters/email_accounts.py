@@ -3,7 +3,8 @@
 pk                          sk              what
 EMAIL#<email>               META            accountId, passwordHash, verifiedAt; written only by a right verify
 PENDING#<sha256(email)>     <pendingId>     passwordHash, displayName | accountId, codeHash, tries, expires, ttl
-CODE#<sha256(email)>        RESET           codeHash, tries, expires, ttl (only for an email with an owner)
+CODE#<sha256(email)>        RESET           codeHash, tries, expires, ttl (only for an email with an owner; the
+                                            wrong tries are also limited per IP by the routes)
 RATE#<kind>#<key>           <window start>  count, ttl
 
 Only a verified email owns an address: a registration is a pending record until someone types the code
@@ -17,13 +18,14 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from trato.adapters.accounts import AccountConflict, _code, sha256_hex
+from trato.adapters.accounts import Account, AccountConflict, _code, sha256_hex
 from trato.adapters.passwords import code_hash
 from trato.adapters.store import _item, _plain
 
 CODE_TTL_S = 10 * 60
 PENDING_TTL_S = 24 * 3600
 MAX_TRIES = 5
+RESET_MAX_TRIES = 10  # in total; the routes allow 5 per IP, so one stranger cannot burn the owner's code
 CONDITION_FAILED = "ConditionalCheckFailedException"
 
 
@@ -91,14 +93,46 @@ class EmailStore:
                 }
         self._transact([self._put(row), second])
 
-    def set_password(self, email: str, password_hash: str) -> None:
-        self.db.update_item(
-            TableName=self.table,
-            Key=_item({"pk": f"EMAIL#{email}", "sk": "META"}),
-            UpdateExpression="SET passwordHash = :h",
-            ConditionExpression="attribute_exists(pk)",
-            ExpressionAttributeValues=_item({":h": password_hash}),
-        )
+    def password_unchanged(self, email: str, password_hash: str) -> dict[str, Any]:
+        """A condition for another transaction: the password is still the one a sign-in just checked."""
+        return {
+            "ConditionCheck": {
+                "TableName": self.table,
+                "Key": _item({"pk": f"EMAIL#{email}", "sk": "META"}),
+                "ConditionExpression": "passwordHash = :h",
+                "ExpressionAttributeValues": _item({":h": password_hash}),
+            }
+        }
+
+    def reset(self, email: str, password_hash: str, account: Account, epoch: str) -> None:
+        """A reset proves the mailbox: the new password, a new epoch and no passkeys, together or not at all.
+        AccountConflict when a passkey was added since `account` was read."""
+        account_key = _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"})
+        ops: list[dict[str, Any]] = [
+            {
+                "Update": {
+                    "TableName": self.table,
+                    "Key": _item({"pk": f"EMAIL#{email}", "sk": "META"}),
+                    "UpdateExpression": "SET passwordHash = :h",
+                    "ConditionExpression": "attribute_exists(pk)",
+                    "ExpressionAttributeValues": _item({":h": password_hash}),
+                }
+            },
+            {
+                "Update": {
+                    "TableName": self.table,
+                    "Key": account_key,
+                    "UpdateExpression": "SET epoch = :e, credentials = :none",
+                    "ConditionExpression": "attribute_exists(pk) AND size(credentials) = :n",
+                    "ExpressionAttributeValues": _item({":e": epoch, ":none": [], ":n": len(account.credentials)}),
+                }
+            },
+            *(
+                {"Delete": {"TableName": self.table, "Key": _item({"pk": f"CRED#{c.id}", "sk": "META"})}}
+                for c in account.credentials
+            ),
+        ]
+        self._transact(ops)
 
     # ---- pending registrations: one per register or /me/email, never blocking another ----
     def put_pending(self, email: str, pending_id: str, pending: Pending, code: str, now_s: int) -> None:
@@ -139,7 +173,7 @@ class EmailStore:
 
     def take_pending(self, email: str, pending_id: str, code: object, now_s: int) -> Pending | None:
         """The pending record, consumed, when `code` is the one mailed for it; None otherwise."""
-        it = self._take({"pk": f"PENDING#{_digest(email)}", "sk": pending_id}, email, code, now_s)
+        it = self._take({"pk": f"PENDING#{_digest(email)}", "sk": pending_id}, email, code, now_s, MAX_TRIES)
         if it is None:
             return None
         claim: Claim = (
@@ -147,7 +181,7 @@ class EmailStore:
         )
         return Pending(str(it["passwordHash"]), claim)
 
-    # ---- reset codes: hashed, short-lived, five tries, one use ----
+    # ---- reset codes: hashed, short-lived, ten tries in total, one use ----
     def put_reset_code(self, email: str, code: str, now_s: int) -> None:
         """A new code replaces the old one and resets its tries."""
         ttl = now_s + CODE_TTL_S
@@ -155,9 +189,10 @@ class EmailStore:
         self.db.put_item(TableName=self.table, Item=_item(row))
 
     def take_reset_code(self, email: str, code: object, now_s: int) -> bool:
-        return self._take({"pk": f"CODE#{_digest(email)}", "sk": "RESET"}, email, code, now_s) is not None
+        key = {"pk": f"CODE#{_digest(email)}", "sk": "RESET"}
+        return self._take(key, email, code, now_s, RESET_MAX_TRIES) is not None
 
-    def _take(self, key: dict[str, str], email: str, code: object, now_s: int) -> dict[str, Any] | None:
+    def _take(self, key: dict[str, str], email: str, code: object, now_s: int, most: int) -> dict[str, Any] | None:
         """The try is counted before the code is compared, in one conditional write, so parallel guesses cannot
         beat the limit. A right code is deleted in the same breath it is accepted: it works once. A row past its
         `ttl` is dead even while DynamoDB has not deleted it yet."""
@@ -168,7 +203,7 @@ class EmailStore:
                 UpdateExpression="SET tries = tries + :one",
                 ConditionExpression="attribute_exists(pk) AND tries < :max AND expires > :now AND #t > :now",
                 ExpressionAttributeNames={"#t": "ttl"},
-                ExpressionAttributeValues=_item({":one": 1, ":max": MAX_TRIES, ":now": now_s}),
+                ExpressionAttributeValues=_item({":one": 1, ":max": most, ":now": now_s}),
                 ReturnValues="ALL_NEW",
             )
         except ClientError as e:

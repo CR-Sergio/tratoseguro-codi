@@ -119,6 +119,9 @@ function explain(e) {
     NO_HANDOVER_PASS: "Todavía no hay pase. Quien compra lo genera al revisar el artículo.",
     WRONG_ACTOR: "Esta acción le toca a la otra persona del trato.",
     INVITE_USED: "Esta invitación ya se usó. No pagues nada; pide un trato nuevo.",
+    LAST_ACCESS: e.message,
+    TOO_MANY_PASSKEYS: e.message,
+    RETRY: e.message,
   };
   return known[e.code] ?? (e.status === 409 ? "El trato cambió mientras tanto. Ya lo actualizamos." : e.message);
 }
@@ -611,6 +614,18 @@ const passkeyNote = (e) => {
 };
 const authMessage = (e) => (e instanceof ApiError ? explain(e) : "Algo falló. Revisa tu conexión e inténtalo de nuevo.");
 
+// Adding or removing a way in needs a sign-in from the last 5 minutes. If it is older, sign in again and
+// come back to Cuenta. True when it handled the error.
+async function confirmIdentity(e) {
+  if (!(e instanceof ApiError && e.code === "REAUTH_REQUIRED")) return false;
+  toast(e.message);
+  await api.logout().catch(() => {});
+  account.clear();
+  returnTo = "#/cuenta";
+  go("#/bienvenida");
+  return true;
+}
+
 // What every way of signing in does next: tie this phone's deals to the account, then go where the person was.
 async function finishSignIn() {
   await claimLocalDeals();
@@ -1024,6 +1039,7 @@ function addEmailCard() {
       sent.hidden = false;
       boxes.focus();
     } catch (e) {
+      if (await confirmIdentity(e)) return;
       err.textContent = authMessage(e);
     }
     send.disabled = false;
@@ -1046,9 +1062,9 @@ function addEmailCard() {
 async function cuenta(id) {
   if (!account.signedIn()) return show(id, gate("Tu cuenta", "Crea una cuenta para ver tus tratos en cualquier teléfono."));
   loading("Abriendo tu cuenta");
-  let me, deals;
+  let me, deals, devices;
   try {
-    [me, { deals }] = await Promise.all([api.me(), api.myDeals()]);
+    [me, { deals }, { devices }] = await Promise.all([api.me(), api.myDeals(), api.devices()]);
   } catch (e) {
     return pageError(id, e);
   }
@@ -1078,10 +1094,35 @@ async function cuenta(id) {
       route();
       toast("Listo. Este teléfono ya puede entrar a tu cuenta.");
     } catch (e) {
+      if (await confirmIdentity(e)) return;
       toast(passkeyMessage(e) + (passkeyNote(e)?.textContent ?? ""));
       addPhone.disabled = false;
     }
   });
+  const removeButton = (c) => {
+    const b = h("button", { class: "enlace", type: "button" }, "Quitar");
+    let armed = false;
+    b.addEventListener("click", async () => {
+      if (!armed) {
+        armed = true;
+        b.textContent = "Toca otra vez para quitarlo";
+        return;
+      }
+      b.disabled = true;
+      try {
+        const r = await api.removeDevice(c.id);
+        account.signIn(r.session, r.account.displayName);
+        toast("Listo. Quitamos ese acceso y cerramos tu sesión en los demás teléfonos.");
+        route();
+      } catch (e) {
+        if (await confirmIdentity(e)) return;
+        toast(authMessage(e));
+        b.disabled = false;
+      }
+    });
+    return b;
+  };
+  const since = (c) => (c.createdAt ? `Desde ${new Date(c.createdAt * 1000).toLocaleDateString("es-MX")}` : "Huella o cara");
   const mailCard = me.account.email
     ? h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"),
         h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, "Confirmado"))))
@@ -1105,8 +1146,9 @@ async function cuenta(id) {
     mailCard,
     h("div", { class: "tarjeta pila" },
       h("h2", {}, "Accesos con huella"),
-      h("ul", { class: "movimientos" }, me.account.credentials.map((c, i) =>
-        h("li", {}, h("span", {}, `Acceso ${i + 1}`), h("span", { class: "suave" }, "Huella o cara")))),
+      h("p", { class: "chico" }, "Si ves un acceso que no reconoces, quítalo. Cambiar tu contraseña también quita todos."),
+      h("ul", { class: "movimientos" }, devices.map((c, i) =>
+        h("li", {}, h("span", {}, `Acceso ${i + 1}`), h("span", { class: "suave" }, since(c)), removeButton(c)))),
       passkeysSupported() ? addPhone : h("p", { class: "chico suave" }, "Este navegador no puede agregar accesos.")),
     h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Dinero simulado. "),
       "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie."),
