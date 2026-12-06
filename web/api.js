@@ -17,6 +17,22 @@ export class ApiError extends Error {
   }
 }
 
+// Ids and invites that come from a link or the page are checked before they reach a URL: a crafted
+// link must never steer the browser (and the session it carries) to another route.
+const DEAL_ID = /^[0-9a-f]{32}$/;
+const INVITE = /^[A-Za-z0-9_-]{16,64}$/;
+export const isDealId = (v) => typeof v === "string" && DEAL_ID.test(v);
+export const isInvite = (v) => typeof v === "string" && INVITE.test(v);
+const checked = (dealId) => {
+  if (!isDealId(dealId)) throw new ApiError(0, "BAD_LINK", "Ese enlace no es válido.");
+  return dealId;
+};
+const dealPath = (dealId, tail = "") => `/deals/${checked(dealId)}${tail}`;
+
+// The session ended on the server: the app listens and sends the person to sign in, visibly.
+let onSessionEnded = () => {};
+export const whenSessionEnds = (fn) => { onSessionEnded = fn; };
+
 async function call(method, path, { body, token } = {}) {
   const { apiUrl } = await config;
   const session = account.session();
@@ -36,7 +52,10 @@ async function call(method, path, { body, token } = {}) {
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    if (data.error === "SESSION_INVALID") account.clear(); // expired or revoked: the app falls back to Bienvenida
+    if (data.error === "SESSION_INVALID" && session && account.session() === session) {
+      account.clear(); // expired or revoked
+      onSessionEnded();
+    }
     throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail);
   }
   if (data.noop) return null; // a repeated action changed nothing; the caller re-reads the deal
@@ -106,17 +125,17 @@ export const account = {
 export const api = {
   create: (title, amount, photos = []) => call("POST", "/deals", { body: { title, amount, photos } }),
   uploadPhoto: (data) => call("POST", "/photos", { body: { data } }), // base64 JPEG -> { sha256 }
-  join: (dealId, invite) => call("POST", `/deals/${dealId}/join`, { body: { invite } }),
-  get: (dealId, token) => call("GET", `/deals/${dealId}`, { token }),
-  sign: (dealId, token, termsHash) => call("POST", `/deals/${dealId}/sign`, { token, body: { termsHash } }),
-  issuePass: (dealId, token) => call("POST", `/deals/${dealId}/handover-pass`, { token, body: {} }),
-  confirmHandover: (dealId, token, pass) => call("POST", `/deals/${dealId}/handover`, { token, body: { pass } }),
-  devPay: (dealId) => call("POST", `/dev/pay/${dealId}`),
+  join: (dealId, invite, token) => call("POST", dealPath(dealId, "/join"), { token, body: { invite } }),
+  get: (dealId, token) => call("GET", dealPath(dealId), { token }),
+  sign: (dealId, token, termsHash) => call("POST", dealPath(dealId, "/sign"), { token, body: { termsHash } }),
+  issuePass: (dealId, token) => call("POST", dealPath(dealId, "/handover-pass"), { token, body: {} }),
+  confirmHandover: (dealId, token, pass) => call("POST", dealPath(dealId, "/handover"), { token, body: { pass } }),
+  devPay: (dealId) => call("POST", `/dev/pay/${checked(dealId)}`),
   me: () => call("GET", "/me"),
   rename: (displayName) => call("POST", "/me", { body: { displayName } }),
   myDeals: (hidden = false) => call("GET", hidden ? "/me/deals?hidden=1" : "/me/deals"),
-  hideDeal: (dealId) => call("POST", `/me/deals/${dealId}/hide`, { body: {} }),
-  unhideDeal: (dealId) => call("POST", `/me/deals/${dealId}/unhide`, { body: {} }),
+  hideDeal: (dealId) => call("POST", `/me/deals/${checked(dealId)}/hide`, { body: {} }),
+  unhideDeal: (dealId) => call("POST", `/me/deals/${checked(dealId)}/unhide`, { body: {} }),
   claim: (dealId, token) => call("POST", "/me/deals/claim", { body: { dealId, token } }),
   logout: () => call("POST", "/auth/logout", { body: {} }),
   registerOptions: (displayName) => call("POST", "/auth/register/options", { body: { displayName } }),
@@ -192,9 +211,17 @@ export async function claimLocalDeals() {
 }
 
 // ---- money: the API speaks decimal strings ("1234.50"); never parse them as floats for math ----
+// Reads a price the way people type it in Mexico. Returns { amount: "1234.50" } or { hint: "..." }.
+// A comma followed by one or two digits at the end is the decimal separator ("0,50"); a comma before
+// exactly three digits is a thousands separator ("1,500"). Anything else that mixes them is refused.
 export function parseAmount(input) {
-  const clean = String(input).replace(/[$,\s]/g, "");
-  return /^\d{1,7}(\.\d{1,2})?$/.test(clean) ? clean : null;
+  const clean = String(input).replace(/[$\s]/g, "");
+  const pad = (v) => (/\.\d$/.test(v) ? `${v}0` : v);
+  if (/^\d{1,7}(\.\d{1,2})?$/.test(clean)) return { amount: pad(clean), typed: clean };
+  if (/^\d{1,7},\d{1,2}$/.test(clean)) return { amount: pad(clean.replace(",", ".")), typed: clean, comma: true };
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d{1,2})?$/.test(clean) && clean.replace(/,/g, "").split(".")[0].length <= 7)
+    return { amount: pad(clean.replace(/,/g, "")), typed: clean, comma: true };
+  return { hint: "No entendimos ese precio. Escríbelo solo con números, por ejemplo 4300 o 4300.50 (con punto para los centavos)." };
 }
 export function formatMxn(decimal) {
   const [pesos, cts = "00"] = String(decimal).split(".");

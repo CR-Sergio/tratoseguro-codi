@@ -198,8 +198,10 @@ def _upload_photo(body: dict[str, Any], ip: str) -> dict[str, Any]:
     return _resp(201, {"sha256": deps.photos.put_pending(data)})
 
 
-def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
+def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str], party: Party | None) -> dict[str, Any]:
     deps = wiring.get()
+    if party == "SELLER":  # the seller's own token or account: opening their own invite must not spend it
+        return _resp(403, {"error": "OWN_DEAL", "detail": "you are the seller of this deal; the invite is for the buyer"})
     account_id = session_account(headers)
     if account_id is None and header(headers, "x-trato-session"):
         return _SESSION_INVALID
@@ -282,7 +284,7 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
     if method == "GET" and action is None:
         return _resp(200, view(deal, party))
     if method == "POST" and action == "join":
-        return _join(deal, body, headers)
+        return _join(deal, body, headers, party)
     if method != "POST" or party is None:
         return _resp(401, {"error": "send the party token as Authorization: Bearer <token>"})
     inp: DealInput
