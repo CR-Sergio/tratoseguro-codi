@@ -2,9 +2,8 @@
 Design: docs/design/account-recovery.md. Each test up to "round 3" failed on 521e4f4; each one after it failed
 on da44618 (the adversarial review of round 2)."""
 
-from typing import Any
-
 import re
+from typing import Any
 
 import pytest
 from authenticator import Authenticator
@@ -364,7 +363,10 @@ def test_strangers_guesses_burn_nothing(env: Env) -> None:
     assert forgot(ANA)["http"] == 202
     link = mailer().last_code(ANA)
     for i in range(60):
-        for body in ({"token": f"{i:x}" * 43, "password": NEW_PW}, {"email": ANA, "code": f"{i:06d}", "password": NEW_PW}):
+        for body in (
+            {"token": f"{i:x}" * 43, "password": NEW_PW},
+            {"email": ANA, "code": f"{i:06d}", "password": NEW_PW},
+        ):
             assert call("POST", "/auth/password/reset", body, ip=f"9.9.{i % 6}.1")["http"] == 400
     assert reset(ANA, link, NEW_PW)["http"] == 200
 
@@ -438,9 +440,10 @@ def test_a_reset_retries_when_a_passkey_lands_between_its_read_and_its_write(
 def test_two_removals_racing_cannot_leave_an_account_without_a_way_in(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    first, second = Authenticator(), Authenticator()
+    first, second, third = Authenticator(), Authenticator(), Authenticator()
     owner = passkey_sign_up(first, "Ana")["session"]
-    assert add_passkey(owner, second)["http"] == 200
+    assert add_passkey(owner, second)["http"] == 200 and add_passkey(owner, third)["http"] == 200
+    owner = call("POST", "/me/devices/remove", {"id": third.id}, session=owner)["session"]  # the account has an epoch
     stale = wiring.get().accounts.get(account_id(owner))
     assert stale is not None
     real, fired = AccountStore.remove_credential, []
@@ -461,9 +464,10 @@ def test_two_removals_racing_cannot_leave_an_account_without_a_way_in(
 def test_removing_the_email_and_the_last_passkey_racing_leaves_one(
     env: Env, monkeypatch: pytest.MonkeyPatch, first: str
 ) -> None:
-    phone = Authenticator()
+    phone, spare = Authenticator(), Authenticator()
     session = verified_account(env)
-    assert add_passkey(session, phone)["http"] == 200
+    assert add_passkey(session, phone)["http"] == 200 and add_passkey(session, spare)["http"] == 200
+    session = call("POST", "/me/devices/remove", {"id": spare.id}, session=session)["session"]  # an epoch now
     stale = wiring.get().accounts.get(account_id(session))
     assert stale is not None
     store, fired = wiring.get().email, []

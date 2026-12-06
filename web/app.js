@@ -717,7 +717,7 @@ function crearCuenta(id) {
     submit.disabled = true;
     try {
       const { pendingId } = await api.emailRegister(val(mail), pass.querySelector("input").value, val(name));
-      revisaCorreo(id, { email: val(mail), mode: "verify", pendingId });
+      revisaCorreo(id, { email: val(mail), pendingId });
     } catch (e) {
       err.textContent = authMessage(e);
       submit.disabled = false;
@@ -736,7 +736,7 @@ function olvide(id, email = "") {
   drawTabs(null);
   const mail = field("correo", "Correo de tu cuenta", { type: "email", autocomplete: "email", inputmode: "email", value: email });
   const err = h("p", { class: "error", role: "alert" });
-  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Mandar código");
+  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Mandar enlace");
   const form = h("form", { class: "pila", novalidate: true }, mail, err, submit);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -745,7 +745,7 @@ function olvide(id, email = "") {
     submit.disabled = true;
     try {
       await api.passwordForgot(addr);
-      revisaCorreo(id, { email: addr, mode: "reset" });
+      revisaEnlace(id, addr);
     } catch (e) {
       err.textContent = authMessage(e);
       submit.disabled = false;
@@ -753,9 +753,59 @@ function olvide(id, email = "") {
   });
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("h1", {}, "Nueva contraseña"),
-    h("p", { class: "chico" }, "Escribe el correo de tu cuenta. Si existe, te mandamos un código para elegir otra contraseña."),
+    h("p", { class: "chico" }, "Escribe el correo de tu cuenta. Si existe, te mandamos un enlace para elegir otra contraseña."),
     form, h("div", { class: "centro" }, h("button", { class: "enlace", type: "button", onClick: () => entrar(id, mail.querySelector("input").value.trim()) }, "Volver a Entrar"))));
   mail.querySelector("input").focus();
+}
+
+// The reset mail carries a link, not a code: this screen only says where to look.
+function revisaEnlace(id, email) {
+  drawTabs(null);
+  const err = h("p", { class: "error", role: "alert" });
+  const again = h("button", { class: "enlace", type: "button" }, "Mandar otro enlace");
+  again.addEventListener("click", async () => {
+    again.disabled = true;
+    try {
+      await api.passwordForgot(email);
+      toast("Listo. Cualquier enlace que te llegó sigue sirviendo hasta que uses uno.");
+    } catch (e) {
+      err.textContent = authMessage(e);
+    }
+    again.disabled = false;
+  });
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Revisa tu correo"),
+    h("p", { class: "chico" }, `Si ${email} tiene cuenta, te mandamos un enlace para elegir otra contraseña. Vale 1 hora. Si no lo ves, mira en spam.`),
+    err, h("div", { class: "centro pila" }, again, backLink(id, "Volver al inicio"))));
+}
+
+// The page the reset link opens. The token leaves the address bar at once, so it stays out of the history.
+function restablecer(id, token) {
+  drawTabs(null);
+  const pass = field("clave", "Contraseña nueva", { type: "password", autocomplete: "new-password" });
+  const err = h("p", { class: "error", role: "alert" });
+  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Cambiar contraseña");
+  const form = h("form", { class: "pila", novalidate: true }, pass,
+    h("p", { class: "ayuda" }, "Mínimo 10 caracteres. Se cierra tu sesión en los demás teléfonos."), err, submit);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.replaceChildren();
+    submit.disabled = true;
+    try {
+      const r = await api.passwordReset(token, pass.querySelector("input").value);
+      account.signIn(r.session, r.account.displayName);
+      returnTo = "#/cuenta"; // where she can check her accesses and her email
+      await finishSignIn();
+    } catch (e) {
+      err.replaceChildren(authMessage(e));
+      if (e instanceof ApiError && e.code === "LINK_INVALID")
+        err.append(" ", h("button", { class: "enlace", type: "button", onClick: () => olvide(id) }, "Pedir otro enlace"));
+      submit.disabled = false;
+    }
+  });
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Elige tu contraseña nueva"), form, h("div", { class: "centro" }, backLink(id))));
+  pass.querySelector("input").focus();
 }
 
 // Six boxes, one digit each; typing moves on, backspace goes back, pasting a code fills them all.
@@ -781,13 +831,11 @@ function codeBoxes() {
 }
 
 // `pendingId` names this browser's own registration: only its code confirms the email.
-function revisaCorreo(id, { email, mode, pendingId = "" }) {
+function revisaCorreo(id, { email, pendingId = "" }) {
   drawTabs(null);
-  const reset = mode === "reset";
   const boxes = codeBoxes();
-  const pass = field("clave", "Contraseña nueva", { type: "password", autocomplete: "new-password" });
   const err = h("p", { class: "error", role: "alert" });
-  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, reset ? "Cambiar contraseña" : "Confirmar correo");
+  const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Confirmar correo");
   const again = h("button", { class: "enlace", type: "button", disabled: true }, "Reenviar");
   let wait = 60;
   const tick = () => {
@@ -798,7 +846,7 @@ function revisaCorreo(id, { email, mode, pendingId = "" }) {
   again.addEventListener("click", async () => {
     again.disabled = true;
     try {
-      await (reset ? api.passwordForgot(email) : api.emailResend(email, pendingId));
+      await api.emailResend(email, pendingId);
       toast("Listo, te mandamos otro código.");
       wait = 60;
       tick();
@@ -806,7 +854,7 @@ function revisaCorreo(id, { email, mode, pendingId = "" }) {
       err.textContent = authMessage(e);
     }
   });
-  const form = h("form", { class: "pila", novalidate: true }, boxes.el, reset ? pass : null, err, submit);
+  const form = h("form", { class: "pila", novalidate: true }, boxes.el, err, submit);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     err.textContent = "";
@@ -814,9 +862,7 @@ function revisaCorreo(id, { email, mode, pendingId = "" }) {
     if (code.length !== 6) return (err.textContent = "Escribe los 6 números del código.");
     submit.disabled = true;
     try {
-      const r = reset
-        ? await api.passwordReset(email, code, pass.querySelector("input").value)
-        : await api.emailVerify(email, pendingId, code);
+      const r = await api.emailVerify(email, pendingId, code);
       account.signIn(r.session, r.account.displayName);
       await finishSignIn();
     } catch (e) {
@@ -1017,25 +1063,26 @@ function hiddenDeals() {
 }
 
 // ---- Cuenta ----
-// A passkey account adds an email and a password: send the code, then confirm it with the same boxes as sign-up.
-function addEmailCard() {
+// A passkey account adds an email and a password, or an account replaces its email (`change`): send the code,
+// then confirm it with the same boxes as sign-up.
+function addEmailCard(change = false) {
   const mail = field("correo", "Correo", { type: "email", autocomplete: "email", inputmode: "email" });
   const pass = field("clave", "Contraseña", { type: "password", autocomplete: "new-password" });
   const err = h("p", { class: "error", role: "alert" });
   const boxes = codeBoxes();
-  const send = h("button", { class: "btn btn-ancho", type: "submit" }, "Agregar correo");
+  const send = h("button", { class: "btn btn-ancho", type: "submit" }, change ? "Cambiar correo" : "Agregar correo");
   const confirm = h("button", { class: "btn btn-principal btn-ancho", type: "button" }, "Confirmar correo");
   const sent = h("div", { class: "pila", hidden: true }, h("p", { class: "chico" }, "Te mandamos un código de 6 números. Escríbelo aquí."), boxes.el, confirm);
   const addr = () => mail.querySelector("input").value.trim();
   let pendingId = "";
   const form = h("form", { class: "pila", novalidate: true }, mail, pass,
-    h("p", { class: "ayuda" }, "Para entrar sin huella. Mínimo 10 caracteres."), err, send);
+    h("p", { class: "ayuda" }, change ? "Tu correo y contraseña de ahora dejan de servir al confirmar el nuevo." : "Para entrar sin huella. Mínimo 10 caracteres."), err, send);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     err.textContent = "";
     send.disabled = true;
     try {
-      ({ pendingId } = await api.addEmail(addr(), pass.querySelector("input").value));
+      ({ pendingId } = await (change ? api.changeEmail : api.addEmail)(addr(), pass.querySelector("input").value));
       sent.hidden = false;
       boxes.focus();
     } catch (e) {
@@ -1049,14 +1096,14 @@ function addEmailCard() {
     try {
       const r = await api.emailVerify(addr(), pendingId, boxes.value());
       account.signIn(r.session, r.account.displayName);
-      toast("Listo. Ya puedes entrar con tu correo.");
+      toast(change ? "Listo. Tu correo nuevo ya quedó." : "Listo. Ya puedes entrar con tu correo.");
       route();
     } catch (e) {
       err.textContent = authMessage(e);
       confirm.disabled = false;
     }
   });
-  return h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"), form, sent);
+  return h("div", { class: change ? "pila" : "tarjeta pila" }, change ? null : h("h2", {}, "Correo y contraseña"), form, sent);
 }
 
 async function cuenta(id) {
@@ -1099,8 +1146,8 @@ async function cuenta(id) {
       addPhone.disabled = false;
     }
   });
-  const removeButton = (c) => {
-    const b = h("button", { class: "enlace", type: "button" }, "Quitar");
+  const removeButton = (label, remove, done) => {
+    const b = h("button", { class: "enlace", type: "button" }, label);
     let armed = false;
     b.addEventListener("click", async () => {
       if (!armed) {
@@ -1110,9 +1157,9 @@ async function cuenta(id) {
       }
       b.disabled = true;
       try {
-        const r = await api.removeDevice(c.id);
+        const r = await remove();
         account.signIn(r.session, r.account.displayName);
-        toast("Listo. Quitamos ese acceso y cerramos tu sesión en los demás teléfonos.");
+        toast(done);
         route();
       } catch (e) {
         if (await confirmIdentity(e)) return;
@@ -1123,10 +1170,15 @@ async function cuenta(id) {
     return b;
   };
   const since = (c) => (c.createdAt ? `Desde ${new Date(c.createdAt * 1000).toLocaleDateString("es-MX")}` : "Huella o cara");
+  const changeMail = h("button", { class: "enlace", type: "button" }, "Cambiar");
+  const confirmed = me.account.emailAt ? `Confirmado el ${new Date(me.account.emailAt).toLocaleDateString("es-MX")}` : "Confirmado";
   const mailCard = me.account.email
     ? h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"),
-        h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, "Confirmado"))))
+        h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, confirmed),
+          changeMail, removeButton("Quitar", () => api.removeEmail(), "Listo. Quitamos tu correo y su contraseña, y cerramos tu sesión en los demás teléfonos."))),
+        h("p", { class: "chico" }, "Si no reconoces este correo, quítalo: con él alguien podría cambiar tu contraseña."))
     : addEmailCard();
+  changeMail.addEventListener("click", () => { changeMail.replaceWith(h("span")); mailCard.append(addEmailCard(true)); });
   const out = h("button", { class: "btn btn-ancho" }, "Cerrar sesión");
   out.addEventListener("click", async () => {
     out.disabled = true;
@@ -1146,9 +1198,10 @@ async function cuenta(id) {
     mailCard,
     h("div", { class: "tarjeta pila" },
       h("h2", {}, "Accesos con huella"),
-      h("p", { class: "chico" }, "Si ves un acceso que no reconoces, quítalo. Cambiar tu contraseña también quita todos."),
+      h("p", { class: "chico" }, "Si ves un acceso que no reconoces, quítalo. Cambiar tu contraseña por correo quita los que se agregaron después de ese correo."),
       h("ul", { class: "movimientos" }, devices.map((c, i) =>
-        h("li", {}, h("span", {}, `Acceso ${i + 1}`), h("span", { class: "suave" }, since(c)), removeButton(c)))),
+        h("li", {}, h("span", {}, `Acceso ${i + 1}`), h("span", { class: "suave" }, since(c)),
+          removeButton("Quitar", () => api.removeDevice(c.id), "Listo. Quitamos ese acceso y cerramos tu sesión en los demás teléfonos.")))),
       passkeysSupported() ? addPhone : h("p", { class: "chico suave" }, "Este navegador no puede agregar accesos.")),
     h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Dinero simulado. "),
       "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie."),
@@ -1251,6 +1304,12 @@ async function route() {
   }
   const m = hash.match(/^\/trato\/([0-9a-f]{32})$/);
   if (m) return openDeal(m[1]);
+  const link = hash.match(/^\/restablecer\/([A-Za-z0-9_-]{20,128})$/);
+  if (link) {
+    window.history.replaceState(null, "", "#/restablecer"); // no hashchange: the token stays only in this page
+    return restablecer(stamp, link[1]);
+  }
+  if (hash === "/restablecer") return olvide(stamp); // reloaded without the token: ask for a new link
   const key = hash.replace(/^\//, "");
   const page = Object.hasOwn(PAGES, key) ? key : "";
   drawTabs(page);

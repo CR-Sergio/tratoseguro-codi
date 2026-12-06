@@ -2,18 +2,19 @@
 
 pk                  sk                  what
 ACCOUNT#<id>        META                displayName, createdAt, epoch, credentials [{id, alg, publicKey, signCount,
-                                        createdAt}]
+                                        createdAt}], email?, emailAt?, emailKeeps? (passkey ids when it was linked)
 ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?, hiddenAtVersion?
 CRED#<credentialId> META                accountId
-CHALLENGE#<id>      META                kind, challenge, accountId, displayName, ttl (one use)
+CHALLENGE#<id>      META                kind, challenge, accountId, displayName, epoch, ttl (one use)
 SESSION#<sha256>    META                accountId, issuedAt, epoch, ttl
 ACCOUNT#<id>        SESSION#<sha256>    ttl (index: a password reset revokes every session of the account)
 DEAL#<id>           META                accounts {accountId: party}, linked {party: accountId}
 DEVICE#<sha256>     META                accountId, epoch, ttl (a phone that signed in with the password)
 
 Session and device tokens are stored only as SHA-256. DynamoDB TTL deletes lazily, so every read also checks
-`ttl`. A session or device whose `epoch` is not the account's is dead: a reset or a removed passkey rotates it
-(docs/design/account-recovery.md). A missing `epoch` reads as ""."""
+`ttl`. A session, device, challenge or pending email whose `epoch` is not the account's is dead: a reset, a
+removed passkey or a removed or changed email rotates it (docs/design/account-recovery.md). A missing `epoch`
+reads as ""."""
 
 from __future__ import annotations
 
@@ -55,12 +56,15 @@ class Account:
     credentials: tuple[Credential, ...]
     email: str | None = None
     epoch: str = ""
+    email_at: int | None = None
+    email_keeps: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Session:
     account_id: str
     issued_at: int
+    epoch: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +72,7 @@ class Challenge:
     challenge: str
     account_id: str
     display_name: str
+    epoch: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +92,13 @@ class AccountConflict(Exception):
 
 def _code(e: ClientError) -> str:
     return str(e.response.get("Error", {}).get("Code", ""))
+
+
+def epoch_is(epoch: str, path: str = "epoch") -> tuple[str, dict[str, Any]]:
+    """A condition: the account's epoch is still `epoch` (rows written before epochs have none)."""
+    if not epoch:
+        return f"attribute_not_exists({path})", {}
+    return f"{path} = :epoch", {":epoch": epoch}
 
 
 def _cred_item(c: Credential) -> dict[str, Any]:
@@ -111,7 +123,7 @@ class AccountStore:
             )
             for c in it["credentials"]
         )
-        email = it.get("email")
+        email, email_at = it.get("email"), it.get("emailAt")
         return Account(
             account_id,
             str(it["displayName"]),
@@ -119,6 +131,8 @@ class AccountStore:
             creds,
             None if email is None else str(email),
             str(it.get("epoch", "")),
+            None if email_at is None else int(email_at),
+            tuple(str(i) for i in it.get("emailKeeps", [])),
         )
 
     def account_for_credential(self, credential_id: str) -> str | None:
@@ -134,15 +148,18 @@ class AccountStore:
         ]  # fmt: skip
         self._transact(ops)
 
-    def add_credential(self, account_id: str, cred: Credential) -> None:
+    def add_credential(self, account_id: str, cred: Credential, epoch: str) -> None:
+        """Only while the account's epoch is still `epoch`, the one the request's session was checked against: an
+        add racing a reset loses. AccountConflict otherwise, or when the credential belongs to an account."""
+        same, values = epoch_is(epoch)
         ops = [
             {
                 "Update": {
                     "TableName": self.table,
                     "Key": _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
                     "UpdateExpression": "SET credentials = list_append(credentials, :c)",
-                    "ConditionExpression": "attribute_exists(pk)",
-                    "ExpressionAttributeValues": _item({":c": [_cred_item(cred)]}),
+                    "ConditionExpression": f"attribute_exists(pk) AND {same}",
+                    "ExpressionAttributeValues": _item({":c": [_cred_item(cred)], **values}),
                 }
             },
             self._put({"pk": f"CRED#{cred.id}", "sk": "META", "accountId": account_id}),
@@ -150,19 +167,18 @@ class AccountStore:
         self._transact(ops)
 
     def remove_credential(self, account: Account, credential_id: str, epoch: str) -> None:
-        """Remove one passkey and rotate the epoch, so every session and device of the account dies with it.
-        AccountConflict when the list changed since `account` was read."""
+        """Remove one passkey and rotate the epoch, so every session, device and pending work of the account dies
+        with it. AccountConflict when the epoch moved since `account` was read (another removal won)."""
         index = next(i for i, c in enumerate(account.credentials) if c.id == credential_id)
+        same, values = epoch_is(account.epoch)
         ops = [
             {
                 "Update": {
                     "TableName": self.table,
                     "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
                     "UpdateExpression": f"REMOVE credentials[{index}] SET epoch = :e",
-                    "ConditionExpression": f"credentials[{index}].id = :id AND size(credentials) = :n",
-                    "ExpressionAttributeValues": _item(
-                        {":e": epoch, ":id": credential_id, ":n": len(account.credentials)}
-                    ),
+                    "ConditionExpression": f"credentials[{index}].id = :id AND {same}",
+                    "ExpressionAttributeValues": _item({":e": epoch, ":id": credential_id, **values}),
                 }
             },
             {"Delete": {"TableName": self.table, "Key": _item({"pk": f"CRED#{credential_id}", "sk": "META"})}},
@@ -199,8 +215,16 @@ class AccountStore:
 
     # ---- challenges: one use ----
     def put_challenge(
-        self, challenge_id: str, kind: ChallengeKind, challenge_b64: str, account_id: str, name: str, now_s: int
+        self,
+        challenge_id: str,
+        kind: ChallengeKind,
+        challenge_b64: str,
+        account_id: str,
+        name: str,
+        now_s: int,
+        epoch: str = "",
     ) -> None:
+        """`epoch` is the one of the session that asked for it (adding a passkey); verify refuses it once it moved."""
         row = {
             "pk": f"CHALLENGE#{challenge_id}",
             "sk": "META",
@@ -208,6 +232,7 @@ class AccountStore:
             "challenge": challenge_b64,
             "accountId": account_id,
             "displayName": name,
+            "epoch": epoch,
             "ttl": now_s + CHALLENGE_TTL_S,
         }
         self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
@@ -228,7 +253,7 @@ class AccountStore:
                 raise
             return None
         it = _plain(r["Attributes"])
-        return Challenge(str(it["challenge"]), str(it["accountId"]), str(it["displayName"]))
+        return Challenge(str(it["challenge"]), str(it["accountId"]), str(it["displayName"]), str(it.get("epoch", "")))
 
     # ---- sessions ----
     def put_session(
@@ -268,9 +293,10 @@ class AccountStore:
         )
         if "Item" not in indexed:
             return None  # no index row: a reset could not reach it, so refuse
-        if str(it.get("epoch", "")) != self._epoch(account_id):
+        epoch = str(it.get("epoch", ""))
+        if epoch != self._epoch(account_id):
             return None  # signed in before a reset or a passkey removal
-        return Session(account_id, int(it.get("issuedAt", 0)))
+        return Session(account_id, int(it.get("issuedAt", 0)), epoch)
 
     def _epoch(self, account_id: str) -> str | None:
         r = self.db.get_item(
