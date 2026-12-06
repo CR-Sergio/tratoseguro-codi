@@ -240,9 +240,9 @@ class EmailStore:
         generation (so the link works once), and the passkeys registered after this email was linked removed, together
         or not at all. The older ones stay: a thief who links his own email cannot reset the owner's passkeys away.
         Only while the account still holds the link's email at the link's recovery generation and the passkeys are the
-        ones in `account`, each checked at its place. The session epoch is not checked: a password holder rotating it cannot kill the link. Only
-        the dropped entries are removed, each by its place and id; the kept ones are not written back, so a sign count
-        bumped after `account` was read stays. AccountConflict otherwise."""
+        ones in `account`, each checked at its place. The session epoch is not checked: a password holder rotating it
+        cannot kill the link. Only the dropped entries are removed, each by its place and id; the kept ones are not
+        written back, so a sign count bumped after `account` was read stays. AccountConflict otherwise."""
         drop = [(i, c) for i, c in enumerate(account.credentials) if c.id not in account.email_keeps]
         removed = [c for _, c in drop]
         same, values = epoch_is(link.recovery, "recovery")
