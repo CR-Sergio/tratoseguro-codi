@@ -12,14 +12,23 @@ from trato.adapters.aws import PeySecret, PeySecretMissing, load_pey_secret, par
 NAME = "tratoseguro/pey"
 
 
+GOOD_KEY = "whsec_YWJjZA=="  # base64 of "abcd"
+
+
 def test_a_good_secret_parses() -> None:
-    raw = json.dumps({"apiKey": "pk_live_x", "webhookSecret": "whsec_abc"})
-    assert parse_pey_secret(NAME, raw) == PeySecret("pk_live_x", "whsec_abc")
+    raw = json.dumps({"apiKey": "pk_live_x", "webhookSecret": GOOD_KEY})
+    assert parse_pey_secret(NAME, raw) == PeySecret("pk_live_x", GOOD_KEY)
 
 
 @pytest.mark.parametrize(
     "raw",
-    ["not json", "[]", json.dumps({"apiKey": "pk"}), json.dumps({"apiKey": "pk", "webhookSecret": "plain"})],
+    [
+        "not json",
+        "[]",
+        json.dumps({"apiKey": "pk"}),
+        json.dumps({"apiKey": "pk", "webhookSecret": "plain"}),
+        json.dumps({"apiKey": "pk", "webhookSecret": "whsec_abc"}),  # not valid base64: refused at load
+    ],
 )
 def test_a_malformed_secret_names_the_fix(raw: str) -> None:
     with pytest.raises(PeySecretMissing, match="create-secret --name tratoseguro/pey"):
@@ -33,7 +42,7 @@ def test_a_missing_secret_names_the_fix() -> None:
         with pytest.raises(PeySecretMissing, match=r"does not exist.*create-secret"):
             load_pey_secret(NAME)
         boto3.client("secretsmanager").create_secret(
-            Name=NAME, SecretString=json.dumps({"apiKey": "pk", "webhookSecret": "whsec_x"})
+            Name=NAME, SecretString=json.dumps({"apiKey": "pk", "webhookSecret": GOOD_KEY})
         )
-        assert load_pey_secret(NAME).webhook_secret == "whsec_x"
+        assert load_pey_secret(NAME).webhook_secret == GOOD_KEY
     load_pey_secret.cache_clear()
