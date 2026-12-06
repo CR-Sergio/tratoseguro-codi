@@ -355,6 +355,8 @@ def verify_assertion(
         raise WebAuthnError("stored key does not match its algorithm")
     if not verify_signature(key, authenticator_data + hashlib.sha256(client_data_json).digest(), signature):
         raise WebAuthnError("signature is not valid")
-    if auth.sign_count != 0 and auth.sign_count <= stored.sign_count:
-        raise WebAuthnError("sign count went backwards: the passkey may be cloned")
-    return max(auth.sign_count, stored.sign_count)
+    if auth.sign_count <= stored.sign_count and stored.sign_count != 0:
+        # A counter that does not increase is a clone signal, back to 0 included; only 0 then 0 (a synced
+        # passkey that never counts) is fine.
+        raise WebAuthnError("sign count did not increase: the passkey may be cloned")
+    return auth.sign_count

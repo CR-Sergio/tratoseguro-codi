@@ -8,8 +8,8 @@ from authenticator import Authenticator
 from conftest import Env
 from test_accounts_api import ORIGIN, RP, sign_up
 
+from trato.adapters.accounts import sha256_hex
 from trato.adapters.fakes import FakeMailer
-from trato.adapters.passwords import code_hash
 from trato.adapters.store import _plain
 from trato.handlers import api, wiring
 
@@ -53,12 +53,19 @@ def forgot(email: str) -> dict[str, Any]:
     return call("POST", "/auth/password/forgot", {"email": email})
 
 
-def reset(email: str, code: str, password: str) -> dict[str, Any]:
-    return call("POST", "/auth/password/reset", {"email": email, "code": code, "password": password})
+def reset(email: str, token: str, password: str) -> dict[str, Any]:
+    """`token` is the one in the mailed link (FakeMailer keeps it as the mail's code)."""
+    return call("POST", "/auth/password/reset", {"token": token, "password": password})
 
 
 def login(email: str = ANA, password: str = PW, ip: str = "1.1.1.1") -> dict[str, Any]:
     return call("POST", "/auth/email/login", {"email": email, "password": password}, ip=ip)
+
+
+def passkey_proof(phone: Authenticator) -> dict[str, Any]:
+    """Adding an email needs a passkey the account already holds, asserted over a sign-in challenge."""
+    opts = call("POST", "/auth/login/options")
+    return {"challengeId": opts["challengeId"], "credential": phone.get(opts["publicKey"]["challenge"], ORIGIN, RP)}
 
 
 def verified_account(env: Env, email: str = ANA, password: str = PW) -> str:
@@ -198,17 +205,17 @@ def test_forgot_and_reset_revoke_older_sessions_and_sign_in_here(env: Env) -> No
     assert login()["http"] == 401 and login(password=new_pw)["http"] == 200
 
 
-def test_a_reset_code_cannot_be_reused_or_guessed(env: Env) -> None:
+def test_a_reset_link_cannot_be_reused_or_guessed(env: Env) -> None:
     verified_account(env)
     call("POST", "/auth/password/forgot", {"email": ANA})
-    code = mailer().last_code(ANA)
-    body = {"email": ANA, "code": code, "password": "una contraseña nueva"}
+    token = mailer().last_code(ANA)
+    body = {"token": token, "password": "una contraseña nueva"}
     assert call("POST", "/auth/password/reset", body)["http"] == 200
     assert call("POST", "/auth/password/reset", {**body, "password": "otra contraseña nueva"})["http"] == 400
     call("POST", "/auth/password/forgot", {"email": ANA})
     for _ in range(5):
-        assert call("POST", "/auth/password/reset", {**body, "code": "000000x"})["http"] == 400
-    assert call("POST", "/auth/password/reset", {**body, "code": mailer().last_code(ANA)})["http"] == 400
+        assert call("POST", "/auth/password/reset", {**body, "token": token[:-1] + "x"})["http"] == 400
+    assert call("POST", "/auth/password/reset", {**body, "token": mailer().last_code(ANA)})["http"] == 200
 
 
 def test_a_verify_code_does_not_open_a_reset(env: Env) -> None:
@@ -226,7 +233,7 @@ def test_the_table_holds_no_secret_in_clear(env: Env) -> None:
     assert PW not in dump and session not in dump
     values = {str(v) for r in rows for v in r.values()}
     assert not {code_a, code_b} & values  # a code is only there as its hash
-    assert {code_hash(ANA, code_b)} <= values
+    assert f"RESET#{sha256_hex(code_b)}" in values
     hashes = [r["passwordHash"] for r in rows if "passwordHash" in r]
     assert len(hashes) == 1 and hashes[0].startswith("scrypt$")
 
@@ -236,7 +243,7 @@ def test_a_passkey_account_adds_email_and_password_and_signs_in_either_way(env: 
     made = sign_up(env, phone, "Beto")
     session = made["session"]
     assert made["account"]["email"] is None
-    body = {"email": "beto@correo.com", "password": PW}
+    body = {"email": "beto@correo.com", "password": PW, "proof": passkey_proof(phone)}
     pending = call("POST", "/me/email", body, session=session)
     assert pending["http"] == 202 and pending["sent"] is True
     assert login("beto@correo.com")["http"] == 401  # not confirmed yet
@@ -255,10 +262,10 @@ def test_a_passkey_account_adds_email_and_password_and_signs_in_either_way(env: 
 
 def test_adding_a_taken_email_to_a_passkey_account_looks_the_same(env: Env) -> None:
     verified_account(env)
-    session = sign_up(env, Authenticator(), "Beto")["session"]
-    assert (
-        call("POST", "/me/email", {"email": ANA, "password": "otra contraseña larga"}, session=session)["http"] == 202
-    )
+    phone = Authenticator()
+    session = sign_up(env, phone, "Beto")["session"]
+    body = {"email": ANA, "password": "otra contraseña larga", "proof": passkey_proof(phone)}
+    assert call("POST", "/me/email", body, session=session)["http"] == 202
     assert login(password="otra contraseña larga")["http"] == 401
 
 
@@ -322,7 +329,8 @@ def test_re_registering_between_register_and_verify_does_not_swap_the_password(e
 def test_an_email_attached_to_an_attackers_passkey_account_is_not_the_victims_way_in(env: Env) -> None:
     phone = Authenticator()
     attacker = sign_up(env, phone, "Intruso")
-    attached = call("POST", "/me/email", {"email": VIC, "password": ATTACKER_PW}, session=attacker["session"])
+    body = {"email": VIC, "password": ATTACKER_PW, "proof": passkey_proof(phone)}
+    attached = call("POST", "/me/email", body, session=attacker["session"])
     assert attached["http"] == 202  # never verified
     assert forgot(VIC)["http"] == 202
     assert reset(VIC, mailer().last_code(VIC), VICTIM_PW)["http"] == 400  # nothing owns the email: no reset
@@ -402,7 +410,7 @@ def test_a_pending_record_for_an_owned_email_verifies_to_409(env: Env, monkeypat
 def test_strangers_registering_the_owners_email_do_not_block_the_owners_reset(env: Env) -> None:
     verified_account(env)
     env.clock[0] += 3600 * 1000  # a fresh hour, all of it for the strangers
-    assert [register(ANA, ATTACKER_PW, "Intruso", ip=f"6.6.6.{i}")["http"] for i in range(4)] == [202] * 3 + [429]
+    assert [register(ANA, ATTACKER_PW, "Intruso", ip=f"6.6.6.{i}")["http"] for i in range(11)] == [202] * 10 + [429]
     assert forgot(ANA)["http"] == 202
     assert mailer().sent[-1].code != ""
     assert reset(ANA, mailer().last_code(ANA), VICTIM_PW)["http"] == 200
@@ -412,7 +420,7 @@ def test_plus_tags_share_their_inboxs_mail_limit(env: Env) -> None:
     for i in range(30):
         register(f"ana+{i}@correo.com", ip=f"5.5.{i}.1")
     into_ana = [m.to for m in mailer().sent if m.to.startswith("ana+") and m.to.endswith("@correo.com")]
-    assert into_ana == ["ana+0@correo.com", "ana+1@correo.com", "ana+2@correo.com"]  # sent as typed
+    assert into_ana == [f"ana+{i}@correo.com" for i in range(10)]  # sent as typed
     assert register(" ANA@Correo.com ", ip="5.5.99.1")["http"] == 429
     env.clock[0] += 3600 * 1000
     assert register("ana+30@correo.com", ip="5.5.99.1")["http"] == 202

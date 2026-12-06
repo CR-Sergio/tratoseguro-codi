@@ -1,0 +1,71 @@
+# B-3 round 7 mutation runs against 9c9e582
+
+## mutate_r7.out
+email-remove-keeps-all                   KILLED  test_N1_dropping_the_email_with_an_older_passkey_removes_the_planted_one
+email-remove-size-cond                   KILLED  test_a_passkey_added_while_the_email_is_dropped_is_not_left_half_removed
+email-remove-epoch-cond                  KILLED  test_a_removal_link_confirmed_while_a_reset_lands_removes_nothing
+email-remove-no-email-cond               KILLED  test_dropping_the_email_refuses_when_the_accounts_email_is_not_the_one_read
+email-remove-rotates                     KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+email-remove-deletes-kept-rows           KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+email-remove-keeps-not-cleared           KILLED  test_dropping_the_email_clears_which_passkeys_were_older
+email-remove-id-conds                    KILLED  test_dropping_the_email_removes_each_passkey_only_where_it_was_read
+email-remove-writes-back (S1)            KILLED  test_S1_dropping_the_email_with_a_passkey_keeps_the_count_its_proof_wrote
+add-cred-refuses-listed-id               KILLED  test_an_id_still_listed_as_older_than_the_email_cannot_be_registered_again
+remove-cred-unlists-id                   KILLED  test_removing_a_passkey_also_removes_its_id_from_the_keys_older_than_the_email
+remove-cred-listed-place-cond            KILLED  test_removing_a_passkey_takes_its_own_id_out_of_the_older_ones
+remove-cred-unlisted-cond                KILLED  test_a_passkey_removal_racing_the_first_email_leaves_no_removed_id_listed
+reset-clears-link-budget                 KILLED  test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset
+reset-clears-other-kind                  KILLED  test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset
+last-access-copy                         KILLED  test_S11b_an_older_id_listed_for_a_removed_passkey_does_not_let_the_email_go
+R4-reset-link-bound-to-epoch (old rule)  KILLED  test_R4_a_password_thief_rotating_the_epoch_does_not_kill_her_reset_link
+reset-no-recovery-cond                   KILLED  test_strangers_spending_the_reset_mails_never_strand_the_owner
+reset-no-email-cond                      KILLED  test_a_reset_link_dies_when_its_email_leaves_the_account
+reset-no-size-cond                       KILLED  test_a_reset_retries_when_a_passkey_lands_between_its_read_and_its_write
+reset-no-id-conds                        KILLED  test_a_reset_removes_each_passkey_only_where_it_was_read
+reset-does-not-rotate-recovery           KILLED  test_strangers_spending_the_reset_mails_never_strand_the_owner
+reset-keeps-all                          KILLED  test_a_reset_removes_a_passkey_the_thief_planted
+reset-drops-only-last                    KILLED  test_a_reset_removes_every_planted_passkey
+R3-reset-writes-back                     KILLED  test_R3_a_reset_keeps_a_sign_count_written_after_its_read
+reset-retry-ignores-email                KILLED  test_a_reset_link_dies_when_its_email_leaves_the_account
+reset-retry-ignores-recovery             KILLED  test_strangers_spending_the_reset_mails_never_strand_the_owner
+change-email-keeps-recovery              KILLED  test_a_reset_link_dies_when_the_email_is_changed_and_changed_back
+remove-email-keeps-recovery              KILLED  test_a_reset_link_dies_when_the_email_is_dropped_and_linked_again
+reset-link-reads-no-recovery             KILLED  test_F2_a_change_of_email_inherits_which_passkeys_are_older
+
+## mutate_r7_s1.out
+email-remove-writes-back (S1)    KILLED
+  test_S1_dropping_the_email_with_a_passkey_keeps_the_count_its_proof_wrote
+  test_dropping_the_email_removes_each_passkey_only_where_it_was_read
+
+## mutate_mine_r6.out
+remove-cred-round5 (no keeps touch)  KILLED  test_removing_a_passkey_also_removes_its_id_from_the_keys_older_than_the_email
+both-id-guards-off                   KILLED  test_S2_a_key_planted_under_a_removed_older_passkeys_id_does_not_survive_her_reset
+clear-wrong-window                   KILLED  test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset
+clear-before-reset-write             KILLED  test_a_dead_reset_link_does_not_clear_the_link_budget
+remove-email-drop-only-last          KILLED  test_R6_dropping_the_email_removes_every_planted_passkey
+remove-email-cond-ids-off-by-one     KILLED  test_dropping_the_email_removes_each_passkey_only_where_it_was_read
+
+## mutate_r6_orig.out
+email-remove-keeps-all           KILLED  test_N1_dropping_the_email_with_an_older_passkey_removes_the_planted_one
+email-remove-size-cond           KILLED  test_a_passkey_added_while_the_email_is_dropped_is_not_left_half_removed
+email-remove-epoch-cond          KILLED  test_a_removal_link_confirmed_while_a_reset_lands_removes_nothing
+email-remove-no-email-cond       KILLED  test_dropping_the_email_refuses_when_the_accounts_email_is_not_the_one_read
+email-remove-rotates             ANCHOR-MISSING (0)
+email-remove-deletes-kept-rows   KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+email-remove-keeps-not-cleared   KILLED  test_dropping_the_email_clears_which_passkeys_were_older
+email-remove-id-conds            KILLED  test_dropping_the_email_removes_each_passkey_only_where_it_was_read
+email-remove-writes-back (S1)    ANCHOR-MISSING (0)
+add-cred-refuses-listed-id       KILLED  test_an_id_still_listed_as_older_than_the_email_cannot_be_registered_again
+remove-cred-unlists-id           KILLED  test_removing_a_passkey_also_removes_its_id_from_the_keys_older_than_the_email
+remove-cred-listed-place-cond    KILLED  test_removing_a_passkey_takes_its_own_id_out_of_the_older_ones
+remove-cred-unlisted-cond        KILLED  test_a_passkey_removal_racing_the_first_email_leaves_no_removed_id_listed
+reset-clears-link-budget         KILLED  test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset
+reset-clears-other-kind          KILLED  test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset
+last-access-copy                 KILLED  test_S11b_an_older_id_listed_for_a_removed_passkey_does_not_let_the_email_go
+
+## mutate_r6_s1_orig.out
+Traceback (most recent call last):
+  File "/tmp/b3r6/mutate_r6_s1.py", line 11, in <module>
+    assert m.count(a) == 1, a
+           ^^^^^^^^^^^^^^^
+AssertionError: "UpdateExpression": f"{update} SET epoch = :new",

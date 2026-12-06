@@ -1,0 +1,25 @@
+# B-3 round 5: new and changed tests at 74d486e (before the fix)
+E       assert (202 == 409)
+E           TypeError: Unsupported type "<class 'trato.adapters.accounts.Account'>" for value "Account(id='tGj4_peyivm1ezIOmrbPNw', display_name='Ana', created_at=1765000000000, credentials=(Credential(id='3_GQmsSiRB5uoj_lWQt5LhEXXvt0xQ3S3tGyfHF4tO4', alg=-7, public_key='pQECAyYgASFYIOCMEdJexPkZh_Yr3mvFC4_1kvRaWla3l5-DJoapNmTEIlggba1J5x6RqsH8vXk64DSWsVRl8aDavg5FlOl0BaG29aw', sign_count=2, created_at=1765000000),), email='ana@correo.com', epoch='kCIkUmx4LTAjc3JG', email_at=1765000000000, email_keeps=('3_GQmsSiRB5uoj_lWQt5LhEXXvt0xQ3S3tGyfHF4tO4',))"
+E       AssertionError: assert ['LL3ow966D9v...i4sQlS06Ut70'] == ['LL3ow966D9v...RuAn4VAIikZA']
+E         
+E         Left contains one more item: 'HOMm3RBwTNx4gvRaNkc90evws9hVKoqi4sQlS06Ut70'
+E         Use -v to get more diff
+E       assert 200 == 401
+E       assert 200 == 401
+E       assert 200 == 401
+E       assert 200 == 409
+E       assert 429 == 202
+E       assert [202, 202, 20...202, 202, ...] == [202, 202, 20...202, 202, ...]
+E         
+E         At index 9 diff: 429 != 202
+E         Use -v to get more diff
+FAILED backend/tests/test_bug_3_account_recovery.py::test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+FAILED backend/tests/test_bug_3_account_recovery.py::test_removing_the_email_and_the_last_passkey_racing_leaves_one[email]
+FAILED backend/tests/test_bug_3_account_recovery.py::test_N1_dropping_the_email_with_an_older_passkey_removes_the_planted_one
+FAILED backend/tests/test_bug_3_account_recovery.py::test_N1b_after_the_owner_drops_the_email_the_planted_passkey_cannot_take_the_account
+FAILED backend/tests/test_bug_3_account_recovery.py::test_N1c_the_owner_drops_a_stolen_mailbox_and_keeps_her_account
+FAILED backend/tests/test_bug_3_account_recovery.py::test_dropping_the_email_through_its_mailbox_also_removes_the_newer_passkeys
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_passkey_added_while_the_email_is_dropped_is_not_left_half_removed
+FAILED backend/tests/test_bug_3_account_recovery.py::test_N5_strangers_signing_up_the_address_do_not_block_the_owners_email_links
+FAILED backend/tests/test_bug_3_account_recovery.py::test_email_links_are_capped_per_account_and_per_ip

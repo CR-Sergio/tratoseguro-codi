@@ -1,0 +1,48 @@
+# B-3 round 6 mutation runs on the fix (tree of 46bf832). KILLED = the suite went red.
+# ANCHOR-MISSING rows in the older scripts target the round-5 remove_email; each is retargeted in mutate_r6.
+== mutate_r5.py
+email-remove-keeps-all           ANCHOR-MISSING (0)
+email-remove-no-cred-rows        KILLED  test_dropping_the_email_through_its_mailbox_also_removes_the_newer_passkeys
+email-remove-size-cond           ANCHOR-MISSING (0)
+email-remove-epoch-cond          ANCHOR-MISSING (0)
+email-remove-rotates             ANCHOR-MISSING (0)
+email-last-access-older          KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+link-budget-is-inbox             KILLED  test_N5_strangers_signing_up_the_address_do_not_block_the_owners_email_links
+link-budget-no-ip                KILLED  test_email_links_are_capped_per_account_and_per_ip
+link-budget-no-account           KILLED  test_email_links_are_capped_per_account_and_per_ip
+== mutate_r5b.py
+reset-keeps-older-passkeys       KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+reset-removes-newer              KILLED  test_a_reset_removes_a_passkey_the_thief_planted
+mail-ip (_may_mail)              KILLED  test_email_links_are_capped_per_account_and_per_ip
+proof-any-challenge-kind         KILLED  test_a_passkey_challenge_for_adding_a_device_is_not_a_proof
+email-delete-account-cond        KILLED  test_dropping_the_email_never_deletes_an_email_row_of_another_account
+proof-pw-wrong-row               KILLED  test_a_password_proof_is_checked_against_this_accounts_own_email
+== mutate_mine.py
+last-access-keeps-nonempty       KILLED  test_S11b_an_older_id_listed_for_a_removed_passkey_does_not_let_the_email_go
+last-access-gone                 KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+remove-email-no-email-cond       ANCHOR-MISSING (0)
+remove-email-deletes-kept-rows   ANCHOR-MISSING (2)
+remove-email-keeps-not-cleared   ANCHOR-MISSING (0)
+confirm-no-epoch-check           KILLED  test_a_thief_with_the_password_cannot_move_or_drop_the_email_and_a_reset_evicts_
+direct-removal-without-older     KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+== mutate_r6 (round 6 guards and retargeted anchors)
+email-remove-keeps-all           KILLED  test_N1_dropping_the_email_with_an_older_passkey_removes_the_planted_one
+email-remove-size-cond           KILLED  test_a_passkey_added_while_the_email_is_dropped_is_not_left_half_removed
+email-remove-epoch-cond          KILLED  test_a_removal_link_confirmed_while_a_reset_lands_removes_nothing
+email-remove-no-email-cond       KILLED  test_dropping_the_email_refuses_when_the_accounts_email_is_not_the_one_read
+email-remove-rotates             KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+email-remove-deletes-kept-rows   KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+email-remove-keeps-not-cleared   KILLED  test_dropping_the_email_clears_which_passkeys_were_older
+email-remove-id-conds            KILLED  test_dropping_the_email_removes_each_passkey_only_where_it_was_read
+email-remove-writes-back (S1)    KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+add-cred-refuses-listed-id       KILLED  test_an_id_still_listed_as_older_than_the_email_cannot_be_registered_again
+remove-cred-unlists-id           KILLED  test_removing_a_passkey_also_removes_its_id_from_the_keys_older_than_the_email
+remove-cred-listed-place-cond    KILLED  test_removing_a_passkey_takes_its_own_id_out_of_the_older_ones
+remove-cred-unlisted-cond        KILLED  test_a_passkey_removal_racing_the_first_email_leaves_no_removed_id_listed
+reset-clears-link-budget         KILLED  test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset
+reset-clears-other-kind          KILLED  test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset
+last-access-copy                 KILLED  test_S11b_an_older_id_listed_for_a_removed_passkey_does_not_let_the_email_go
+== mutate_r6_s1 (the round-5 write-back, applied in full)
+email-remove-writes-back (S1)    KILLED
+  test_S1_dropping_the_email_with_a_passkey_keeps_the_count_its_proof_wrote
+  test_dropping_the_email_removes_each_passkey_only_where_it_was_read
