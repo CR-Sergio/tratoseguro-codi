@@ -1121,3 +1121,93 @@ def test_S11b_an_older_id_listed_for_a_removed_passkey_does_not_let_the_email_go
     r = call("POST", "/me/email/remove", {"proof": pw_proof()}, session=s)
     assert r["http"] == 409 and r["error"] == "LAST_ACCESS"
     assert "Cambiar correo" in r["detail"]
+
+
+# each condition of these writes checks what the request read; the rows are put out of step between read and write
+def _set_on_account(aid: str, expression: str, values: dict[str, Any]) -> None:
+    store = wiring.get().accounts
+    store.db.update_item(
+        TableName=store.table,
+        Key=_item({"pk": f"ACCOUNT#{aid}", "sk": "META"}),
+        UpdateExpression=expression,
+        ExpressionAttributeValues=_item(values),
+    )
+
+
+def test_dropping_the_email_refuses_when_the_accounts_email_is_not_the_one_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    k1 = Authenticator()
+    s = owner_with_email(k1)
+    aid, real = account_id(s), EmailStore.remove_email
+
+    def move_then_remove(self: EmailStore, *args: Any) -> None:
+        _set_on_account(aid, "SET email = :e", {":e": "otra@correo.com"})
+        real(self, *args)
+
+    monkeypatch.setattr(EmailStore, "remove_email", move_then_remove)
+    assert call("POST", "/me/email/remove", {"proof": passkey_proof(k1)}, session=s)["http"] == 409
+    assert (wiring.get().accounts.get(aid) or pytest.fail()).email == "otra@correo.com"
+
+
+def test_dropping_the_email_removes_each_passkey_only_where_it_was_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    k1, k2 = Authenticator(), Authenticator()
+    s = owner_with_email(k1)
+    assert add_passkey(s, k2, passkey_proof(k1))["http"] == 200
+    aid, real = account_id(s), EmailStore.remove_email
+
+    def swap_then_remove(self: EmailStore, *args: Any) -> None:
+        now = wiring.get().accounts.get(aid) or pytest.fail()
+        swapped = [{"id": c.id, "alg": c.alg, "publicKey": c.public_key, "signCount": c.sign_count,
+                    "createdAt": c.created_at} for c in reversed(now.credentials)]  # fmt: skip
+        _set_on_account(aid, "SET credentials = :c", {":c": swapped})
+        real(self, *args)
+
+    monkeypatch.setattr(EmailStore, "remove_email", swap_then_remove)
+    s = fresh_sign_in(k1)
+    assert call("POST", "/me/email/remove", {"proof": passkey_proof(k1)}, session=s)["http"] == 409
+    assert {c.id for c in (wiring.get().accounts.get(aid) or pytest.fail()).credentials} == {k1.id, k2.id}
+
+
+def test_removing_a_passkey_takes_its_own_id_out_of_the_older_ones(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    k1, k2 = Authenticator(), Authenticator()
+    owner = passkey_sign_up(k1, "Ana")["session"]
+    assert add_passkey(owner, k2, passkey_proof(k1))["http"] == 200
+    owner = fresh_sign_in(k1)
+    p = call("POST", "/me/email", {"email": ANA, "password": PW, "proof": passkey_proof(k1)}, session=owner)
+    assert verify(ANA, p["pendingId"])["http"] == 200
+    aid, real = account_id(owner), AccountStore.remove_credential
+    assert set(_keeps(aid)) == {k1.id, k2.id}
+
+    def reorder_then_remove(self: AccountStore, *args: Any) -> None:
+        _set_on_account(aid, "SET emailKeeps = :k", {":k": list(reversed(_keeps(aid)))})
+        real(self, *args)
+
+    monkeypatch.setattr(AccountStore, "remove_credential", reorder_then_remove)
+    remove_passkey(fresh_sign_in(k2), k1.id, passkey_proof(k2))
+    left = wiring.get().accounts.get(aid) or pytest.fail()
+    assert set(left.email_keeps) <= {c.id for c in left.credentials} and k2.id in left.email_keeps
+
+
+def test_a_passkey_removal_racing_the_first_email_leaves_no_removed_id_listed(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    k1, k2 = Authenticator(), Authenticator()
+    owner = passkey_sign_up(k1, "Ana")["session"]
+    assert add_passkey(owner, k2, passkey_proof(k1))["http"] == 200
+    owner = fresh_sign_in(k1)
+    p = call("POST", "/me/email", {"email": ANA, "password": PW, "proof": passkey_proof(k1)}, session=owner)
+    aid, real, fired = account_id(owner), AccountStore.remove_credential, []
+
+    def link_then_remove(self: AccountStore, *args: Any) -> None:
+        if not fired:
+            fired.append(verify(ANA, p["pendingId"]))  # the first email lands; it does not move the epoch
+        real(self, *args)
+
+    monkeypatch.setattr(AccountStore, "remove_credential", link_then_remove)
+    got = remove_passkey(owner, k1.id, passkey_proof(k1))
+    assert fired and fired[0]["http"] == 200
+    left = wiring.get().accounts.get(aid) or pytest.fail()
+    assert set(left.email_keeps) <= {c.id for c in left.credentials}, got
