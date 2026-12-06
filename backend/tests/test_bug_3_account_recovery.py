@@ -625,9 +625,7 @@ def test_F1b_a_stolen_session_cannot_plant_a_passkey_or_drop_the_email(env: Env)
 
 def test_F1c_a_stolen_passkey_session_cannot_move_the_email_or_her_passkey(env: Env) -> None:
     owner_phone = Authenticator()
-    s = verified_account(env)
-    assert add_passkey(s, owner_phone, pw_proof())["http"] == 200
-    stolen = fresh_sign_in(owner_phone)  # held for a moment
+    stolen = owner_with_email(owner_phone)  # held for a moment
     moved = call("POST", "/me/email/change", {"email": THIEF, "password": "clave del ladron 99"}, session=stolen)
     assert moved["http"] == 403
     assert remove_passkey(stolen, owner_phone.id)["http"] == 403
@@ -636,7 +634,7 @@ def test_F1c_a_stolen_passkey_session_cannot_move_the_email_or_her_passkey(env: 
 
 
 def test_a_thief_with_the_password_cannot_move_or_drop_the_email_and_a_reset_evicts_him(env: Env) -> None:
-    verified_account(env)
+    owner_with_email(Authenticator())  # an older passkey, so the email may go at all
     thief = login(ANA, PW, ip="6.6.6.6")["session"]
     body = {"email": THIEF, "password": "clave del ladron 99", "proof": pw_proof()}
     assert call("POST", "/me/email/change", body, session=thief, ip="6.6.6.6")["http"] == 202
