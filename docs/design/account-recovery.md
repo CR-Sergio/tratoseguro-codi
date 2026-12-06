@@ -11,6 +11,11 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
 3. A stranger who only knows the email spent the shared budgets: 3 `forgot` plus 5 wrong codes killed
    the code in the owner's inbox and gave her `429`; 5 wrong passwords gave her right password `429`.
 4. A cloned authenticator could reset its sign count to 0; `contraseña123` passed as uncommon.
+5. (review of round 2) A thief with a fresh session on a passkey-only account linked his own email and reset
+   through his own mailbox: the reset removed every passkey and the owner was out for good. His pending
+   `/me/email` record outlived her cleanup; his `/me/devices/verify` racing her reset appended his passkey
+   after the reset cleared the list; and two to four IPs still burned the 6-digit reset code, the reset mail
+   budget and the global wrong-code cap before her right code was compared.
 
 ## Rules
 
@@ -23,9 +28,23 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   account's is refused, so a sign-in that started before a reset dies even if it is written after.
   A password sign-in also writes its session with a condition that `passwordHash` is still the hash
   it checked.
-- **Reset is recovery.** It proves the mailbox, so in one transaction it sets the new password, a new
-  epoch, and removes every passkey (`credentials` and their `CRED#` rows). Every session ends; the
-  resetting device signs in and may add its passkey again at once (its session is fresh).
+- **Reset is recovery, through a link.** `forgot` mails a one-time link `#/restablecer/<token>` (32 random
+  bytes; only its SHA-256 is stored, 1 hour, one use). Nothing to guess, so there is no wrong-code limit and a
+  stranger has nothing to burn: every link he triggers lands in the owner's inbox and stays valid. A link is
+  bound to the account's epoch and email: once any link is used, or a passkey or the email is removed or
+  changed, every other link is dead. The reset sets the new password, a new epoch, ends every session, and
+  removes **only the passkeys registered after this email was linked** (`emailKeeps` lists the passkeys the
+  account had at that moment). A thief who links his own email and resets through it cannot remove the
+  owner's older passkeys.
+- **Epoch-bound work.** Every pending `/me/email` record and every `/me/devices` challenge stores the epoch of
+  the session that made it; verify refuses it once the epoch moved (a reset, a removed passkey or email
+  cancels them). `/me/devices/verify` adds the passkey only while the epoch is still the one its session was
+  checked against, so an add racing a reset loses. Removing a passkey or the email is conditional on the
+  epoch it read and rotates it, so two removals racing cannot both pass the last-way-in check.
+- **Email in Cuenta.** Cuenta shows the linked email (masked) and when it was confirmed.
+  `POST /me/email/remove` (fresh) removes the email and its password (`409 LAST_ACCESS` with no passkey);
+  `POST /me/email/change {email, password}` (fresh) mails a code to the new address and replaces the old one
+  on verify. Both rotate the epoch and mail a notice to the old address.
 - **List and remove.** `GET /me/devices` lists passkeys; `POST /me/devices/remove {id}` (fresh proof)
   removes one, rotates the epoch (every other device is signed out) and returns a new session for
   this device. The last way in (the only passkey of an account without email) cannot be removed (`409`).
@@ -33,11 +52,14 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   SHA-256 in `DEVICE#`, bound to the account and its epoch). A login that sends a valid one for that
   account is counted on that device (5 failures / 15 min), not on the email, so strangers' failures
   never lock out the owner's known phone. Without one, the existing 5 per email and 20 per IP apply.
-- **Reset codes per IP.** Wrong codes count per (email, IP) (5 / 15 min), per code (10 total) and per
-  email (20 / hour). Reset mails and sign-up mails each count per IP (10, shared), per (inbox, IP) (3)
-  and per inbox (10) an hour, in separate budgets.
-  A stranger now needs several IPs and dozens of requests to deny an hour, and brute force stays near
-  today's rate (about 20 guesses an hour on one account).
+- **Mail budgets.** Reset and sign-up mails each count per IP (10, shared) and per (inbox, IP) (3) an hour:
+  over those the caller gets `429`. Per inbox across IPs (10 an hour) a reset answers the same `202` and
+  sends nothing, since the inbox already holds valid links; sign-up answers `429`. Known and unknown emails
+  spend the same budgets and get the same answers.
+- **What a stranger can still do to sign-up.** With four IPs he can spend an inbox's 10 sign-up mails for an
+  hour, so the owner's email sign-up (and `/me/email`) gets `429` until the hour ends. He cannot burn her
+  code: it belongs to her own `pendingId`, which only her browser knows. She can still create the account
+  with a passkey, which needs no mail, and add the email later. Acceptable for a demo; nothing is lost.
 - **Sign count.** A count that does not increase is a clone signal and the sign-in is refused, a drop
   from nonzero back to 0 included. Only 0 then 0 passes (synced passkeys never count).
 - **Common passwords** are compared after lowercasing and removing accents (`ñ` becomes `n`).
@@ -46,10 +68,12 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
 
 | pk | sk | adds |
 |---|---|---|
-| `ACCOUNT#<id>` | `META` | `epoch`; each credential gains `createdAt` |
+| `ACCOUNT#<id>` | `META` | `epoch`, `emailAt`, `emailKeeps` (passkey ids when the email was linked); each credential gains `createdAt` |
+| `RESET#<sha256(token)>` | `META` | `email`, `accountId`, `epoch`, `ttl` (1 hour); replaces `CODE#…/RESET` |
+| `PENDING#…`, `CHALLENGE#…` | | `epoch` when made by a signed-in account; `replaces` on a change of email |
 | `SESSION#<sha256>` | `META` | `issuedAt`, `epoch` |
 | `DEVICE#<sha256>` | `META` | `accountId`, `epoch`, `ttl` (180 days) |
-| `RATE#…` | | `mail-reset`, `mail-signup` keyed by inbox and IP, `mail-reset-all`, `mail-signup-all`, `reset-try`, `reset-try-all` |
+| `RATE#…` | | `mail-reset`, `mail-signup` keyed by inbox and IP, `mail-reset-all`, `mail-signup-all` |
 
 A missing `epoch` reads as `""`, so rows written before this change stay valid.
 
@@ -59,16 +83,21 @@ A missing `epoch` reads as `""`, so rows written before this change stay valid.
 |---|---|
 | `POST /auth/email/login` | body may carry `device`; answer carries a new `device` |
 | `POST /auth/email/verify`, `POST /auth/password/reset` | answer carries `device` |
-| `POST /auth/password/reset` | removes every passkey, rotates the epoch, ends every session |
+| `POST /auth/password/forgot` | mails a link instead of a code |
+| `POST /auth/password/reset` | `{token, password}`; removes the passkeys newer than the email, rotates the epoch, ends every session; `400 LINK_INVALID` |
 | `GET /me/devices` | `{devices: [{id, alg, createdAt}]}` |
 | `POST /me/devices/options`, `POST /me/email` | `403 REAUTH_REQUIRED` with a session older than 5 min |
 | `POST /me/devices/remove` | `{id}`, fresh: `{session, account}`; `404` unknown id, `409 LAST_ACCESS` |
+| `POST /me/email/remove`, `POST /me/email/change` | fresh; see Email in Cuenta |
+| `GET /me` | `account.emailAt` |
 
-Cuenta lists each passkey with "Quitar", and on `REAUTH_REQUIRED` sends the person to sign in again.
+Cuenta lists each passkey with "Quitar" and the email with "Cambiar" and "Quitar"; on `REAUTH_REQUIRED` it sends
+the person to sign in again. `#/restablecer/<token>` asks for the new password (the token leaves the address bar).
 
 ## Left as is
 
-A stranger with many IPs can still spend the per-inbox caps for an hour; the owner's known phone still
-signs in. A phone that never signed in has no device token, so 5 wrong passwords from anyone still hold
-its correct password at `429` for 15 minutes (the per-email limit stays as the brute-force stop); the
-owner can still recover by mail, and once signed in that phone is counted on its own token.
+A stranger with many IPs can still spend the per-inbox caps for an hour: the reset ones cost the owner
+nothing, the sign-up ones are above. A phone that never signed in has no device token, so 5 wrong passwords
+from anyone still hold its correct password at `429` for 15 minutes; the owner can still recover by mail.
+Someone with the password and a fresh sign-in can change the email of an account; the old address gets a
+notice, and an account with passkeys keeps them through any later reset.
