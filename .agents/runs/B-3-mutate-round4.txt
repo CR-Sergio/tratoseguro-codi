@@ -1,0 +1,86 @@
+# B-3 round 4 mutation run: each line reverts one guard; KILLED = the suite fails without it.
+# script: /tmp/mut4/mutate_r4.py (round 3 list minus the fresh-* guards, plus round 4 guards)
+session-epoch-check          KILLED  test_a_reset_removes_a_passkey_the_thief_planted
+passkey-login-epoch          KILLED  test_a_synced_passkey_sign_in_in_flight_during_a_reset_does_not_survive_it
+pw-unchanged-check           KILLED  test_a_password_login_in_flight_during_a_reset_does_not_survive_it
+remove-rotates-epoch         KILLED  test_devices_are_listed_and_the_owner_removes_the_planted_one
+remove-epoch-cond            KILLED  test_two_removals_racing_cannot_leave_an_account_without_a_way_in
+remove-epoch-cond-values     KILLED  test_two_removals_racing_cannot_leave_an_account_without_a_way_in
+add-cred-epoch-cond          KILLED  test_a_passkey_added_in_flight_during_a_reset_does_not_survive_it
+challenge-epoch              KILLED  test_a_passkey_challenge_from_before_the_epoch_moved_is_refused
+pending-epoch-cond           KILLED  test_a_pending_email_from_before_a_passkey_removal_cannot_be_verified
+pending-email-had            KILLED  test_linking_an_email_needs_a_free_email_and_an_account_without_one
+change-rotates-epoch         KILLED  test_the_email_is_replaced_through_both_mailboxes
+stale-claim-answer           KILLED  test_a_pending_email_from_before_a_passkey_removal_cannot_be_verified
+email-last-access            KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+email-remove-epoch-cond      KILLED  test_removing_the_email_and_the_last_passkey_racing_leaves_one[passkey]
+email-remove-rotates         KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+email-link-ttl               KILLED  test_an_email_link_lasts_an_hour
+confirm-epoch-read           KILLED  test_a_thief_with_the_password_cannot_move_or_drop_the_email_and_a_reset_evicts_
+older-any-passkey            KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+older-never                  KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+change-always-direct         KILLED  test_the_email_is_replaced_through_both_mailboxes
+remove-always-direct         KILLED  test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+keeps-inherit                KILLED  test_F2_a_change_of_email_inherits_which_passkeys_are_older
+keeps-first-link             KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+proof-device-add             KILLED  test_a_session_alone_cannot_add_a_passkey_or_an_email
+proof-device-remove          KILLED  test_devices_are_listed_and_the_owner_removes_the_planted_one
+proof-email-add              KILLED  test_a_session_alone_cannot_add_a_passkey_or_an_email
+proof-email-change           KILLED  test_F1a_a_stolen_session_cannot_change_the_email
+proof-email-remove           KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+proof-required               KILLED  test_a_session_alone_cannot_add_a_passkey_or_an_email
+proof-password-check         KILLED  test_password_proofs_are_counted_per_session
+proof-password-count         KILLED  test_password_proofs_are_counted_per_session
+proof-password-per-session   KILLED  test_password_proofs_are_counted_per_session
+proof-signcount-bump         KILLED  test_a_proof_moves_the_sign_count_like_a_sign_in
+reset-session-epoch          KILLED  test_F3a_a_reset_session_dies_when_the_epoch_moves_right_after_the_reset
+verify-session-epoch         KILLED  test_F3b_a_verify_session_dies_when_the_epoch_moves_right_after_the_link
+verify-change-epoch          KILLED  test_the_email_is_replaced_through_both_mailboxes
+remove-device-session-epoch  KILLED  test_F3c_a_removal_session_dies_when_the_epoch_moves_right_after_the_removal
+remove-email-session-epoch   SURVIVED  (first run; killed after F3d, below)
+reset-keeps-older-passkeys   KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+reset-removes-newer          KILLED  test_a_reset_removes_a_passkey_the_thief_planted
+keeps-recorded               KILLED  test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+reset-rotates-epoch          KILLED  test_a_reset_removes_a_passkey_the_thief_planted
+reset-size-cond              KILLED  test_a_reset_retries_when_a_passkey_lands_between_its_read_and_its_write
+reset-link-epoch-cond        KILLED  test_the_email_is_replaced_through_both_mailboxes
+reset-retry-loop             KILLED  test_the_email_is_replaced_through_both_mailboxes
+reset-link-peek-ttl          KILLED  test_the_reset_mail_carries_a_one_hour_link_and_no_code
+reset-link-only-owner        KILLED  test_strangers_spending_the_reset_mails_never_strand_the_owner
+reset-inbox-silent           KILLED  test_strangers_spending_the_reset_mails_never_strand_the_owner
+last-access                  KILLED  test_devices_are_listed_and_the_owner_removes_the_planted_one
+max-passkeys                 KILLED  test_an_account_holds_at_most_twenty_passkeys
+device-limit                 KILLED  test_a_stranger_cannot_lock_the_owner_out_of_her_known_phone
+device-epoch-bind            KILLED  test_a_device_token_does_not_outlive_a_reset
+device-account-bind          KILLED  test_another_accounts_device_token_does_not_lift_the_email_limit
+login-per-email              KILLED  test_a_stranger_cannot_lock_the_owner_out_of_her_known_phone
+login-per-ip                 KILLED  test_per_ip_login_limit - assert...
+login-refund                 KILLED  test_a_stranger_cannot_lock_the_owner_out_of_her_known_phone
+mail-ip                      KILLED  test_one_ip_sends_at_most_ten_mails_an_hour
+mail-pair                    KILLED  test_sign_up_mails_are_still_capped_per_inbox_and_ip
+mail-pair-is-pair            KILLED  test_a_stranger_cannot_spend_the_owners_reset_mails
+mail-all                     KILLED  test_sign_up_mails_are_still_capped_per_inbox_and_ip
+signup-inbox-429             KILLED  test_sign_up_mails_are_still_capped_per_inbox_and_ip
+signcount                    KILLED  test_a_sign_count_back_to_zero_is_a_clone
+signcount-zero-zero          KILLED  test_a_sign_count_back_to_zero_is_a_clone
+fold                         KILLED  test_common_spanish_passwords_with_enye_are_refused[contrase\xf1a123]
+remove-email-session-epoch   KILLED  test_F3d_an_email_removal_session_dies_when_the_epoch_moves_right_after_it (rerun with F3d)
+
+# the review's /home/claude/review/attacks-r3/mutate_r3.py
+reset-ignores-keeps        KILLED test_a_reset_through_a_newer_mailbox_keeps_the_owners_older_passkeys
+reset-no-link-epoch        KILLED test_the_email_is_replaced_through_both_mailboxes
+link-keeps-empty           NOT-APPLIED (0 matches)
+link-no-epoch              KILLED test_a_pending_email_from_before_a_passkey_removal_cannot_be_verified
+change-no-rotate           KILLED test_the_email_is_replaced_through_both_mailboxes
+rm-email-no-cred-check     NOT-APPLIED (0 matches)
+rm-email-no-epoch-cond     NOT-APPLIED (0 matches)
+link-ttl-ignored           KILLED test_the_reset_mail_carries_a_one_hour_link_and_no_code
+add-cred-no-epoch          KILLED test_a_passkey_added_in_flight_during_a_reset_does_not_survive_it
+challenge-no-epoch         KILLED test_a_passkey_challenge_from_before_the_epoch_moved_is_refused
+forgot-inbox-over-429      KILLED test_strangers_spending_the_reset_mails_never_strand_the_owner
+device-no-epoch            KILLED test_a_device_token_does_not_outlive_a_reset
+rm-email-not-fresh         NOT-APPLIED (0 matches)
+rm-email-last-access       KILLED test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+session-epoch              KILLED test_a_reset_removes_a_passkey_the_thief_planted
+# NOT-APPLIED anchors: link-keeps-empty -> keeps-first-link (KILLED above); rm-email-no-epoch-cond -> email-remove-epoch-cond (KILLED above);
+# rm-email-not-fresh -> proof-email-remove (KILLED above); rm-email-no-cred-check -> guard deleted as redundant: every write that drops a passkey rotates the epoch the removal is conditioned on.

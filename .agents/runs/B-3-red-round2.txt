@@ -1,0 +1,43 @@
+........FF..F...                                                         [100%]
+=================================== FAILURES ===================================
+________________ test_strangers_cannot_block_the_owners_sign_up ________________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7fe9ebab3950>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7fe9eb2f7060>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_strangers_cannot_block_the_owners_sign_up(env: Env) -> None:
+        for i in range(3):
+            assert register(ANA, "contraseña del intruso", "Intruso", ip=f"6.6.6.{i}")["http"] == 202
+>       assert register(ANA, ip="1.2.3.4")["http"] == 202  # the owner's own sign-up still gets its mail
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert 429 == 202
+
+backend/tests/test_bug_3_account_recovery.py:167: AssertionError
+_____________ test_sign_up_mails_are_still_capped_per_inbox_and_ip _____________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7fe9ea6f6850>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7fe9ea604180>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_sign_up_mails_are_still_capped_per_inbox_and_ip(env: Env) -> None:
+        answers = [register(f"ana+{i}@correo.com", ip="6.6.6.6")["http"] for i in range(4)]
+        assert answers == [202] * 3 + [429]  # plus tags share the inbox's budget on one IP
+        answers = [register(ANA, ip=f"6.6.7.{i}")["http"] for i in range(8)]
+>       assert answers == [202] * 7 + [429]  # ten sign-up mails per inbox an hour across IPs
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert [429, 429, 42...429, 429, ...] == [202, 202, 20...202, 202, ...]
+E         
+E         At index 0 diff: 429 != 202
+E         Use -v to get more diff
+
+backend/tests/test_bug_3_account_recovery.py:175: AssertionError
+__________________ test_a_sign_count_back_to_zero_is_a_clone ___________________
+
+    def test_a_sign_count_back_to_zero_is_a_clone() -> None:
+        phone = Authenticator()
+>       with pytest.raises(WebAuthnError, match="sign count"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE WebAuthnError
+
+backend/tests/test_bug_3_account_recovery.py:204: Failed
+=========================== short test summary info ============================
+FAILED backend/tests/test_bug_3_account_recovery.py::test_strangers_cannot_block_the_owners_sign_up
+FAILED backend/tests/test_bug_3_account_recovery.py::test_sign_up_mails_are_still_capped_per_inbox_and_ip
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_sign_count_back_to_zero_is_a_clone

@@ -1,0 +1,112 @@
+........................................................................ [ 86%]
+.FFFF.F....                                                              [100%]
+=================================== FAILURES ===================================
+___ test_R4_a_password_thief_rotating_the_epoch_does_not_kill_her_reset_link ___
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f649a017e90>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f6494b11f80>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_R4_a_password_thief_rotating_the_epoch_does_not_kill_her_reset_link(env: Env) -> None:
+        verified_account(env)  # email-first: no passkey of hers is older than the email
+        assert call("POST", "/auth/password/forgot", {"email": ANA}, ip="9.9.9.9")["http"] == 202
+        token = mailer().last_code(ANA)
+        _thief_rotates_epoch()
+        assert passkey_sign_in(Authenticator())["http"] == 401  # a sign-in of anyone moves nothing either
+        done = reset(ANA, token, NEW_PW)
+>       assert done["http"] == 200, done
+E       AssertionError: {'error': 'LINK_INVALID', 'detail': 'Ese enlace ya no sirve. Pide uno nuevo en “¿Olvidaste tu contraseña?”.', 'http': 400}
+E       assert 400 == 200
+
+backend/tests/test_bug_3_account_recovery.py:1237: AssertionError
+____ test_R5_a_password_thief_cannot_strand_her_with_the_reset_mails_spent _____
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f64973d7fb0>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f6496b88220>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_R5_a_password_thief_cannot_strand_her_with_the_reset_mails_spent(env: Env) -> None:
+        verified_account(env)
+        for ip in ("6.6.6.1", "6.6.6.2", "6.6.6.3", "6.6.6.4"):  # the inbox's 10 reset mails, 3 per IP
+            for _ in range(3):
+                call("POST", "/auth/password/forgot", {"email": ANA}, ip=ip)
+        inbox = _reset_links_to_ana()
+        assert len(inbox) == 10
+        _thief_rotates_epoch()
+        _thief_rotates_epoch("6.6.6.5")
+>       assert reset(ANA, inbox[3], NEW_PW)["http"] == 200
+E       assert 400 == 200
+
+backend/tests/test_bug_3_account_recovery.py:1251: AssertionError
+___ test_R5b_a_password_thief_spending_every_budget_still_cannot_strand_her ____
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f64987f19d0>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f6496fa4220>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_R5b_a_password_thief_spending_every_budget_still_cannot_strand_her(env: Env) -> None:
+        verified_account(env)
+        for i in range(4):
+            for _ in range(3):
+                call("POST", "/auth/password/forgot", {"email": ANA}, ip=f"6.6.6.{i + 1}")
+        for i in range(5):  # the account's 10 change links, 2 per session (5 password proofs each), own IPs
+            s = login(ANA, PW, ip=f"6.6.7.{i}")["session"]
+            for _ in range(2):
+                body = {"email": f"x{i}@ladron.com", "password": "clave del ladron 99", "proof": pw_proof()}
+                call("POST", "/me/email/change", body, session=s, ip=f"6.6.7.{i}")
+        inbox = _reset_links_to_ana()
+        _thief_rotates_epoch()
+        before = len(mailer().sent)
+        assert call("POST", "/auth/password/forgot", {"email": ANA}, ip="9.9.9.9")["http"] == 202
+        assert len(mailer().sent) == before  # the inbox already holds its ten links
+>       assert reset(ANA, inbox[0], NEW_PW)["http"] == 200
+E       assert 400 == 200
+
+backend/tests/test_bug_3_account_recovery.py:1272: AssertionError
+__________ test_R3_a_reset_keeps_a_sign_count_written_after_its_read ___________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f64987c8830>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f6496ba6840>, scheduled={}), clock=[1765000000000], seen=set())
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f649a1499b0>
+
+    def test_R3_a_reset_keeps_a_sign_count_written_after_its_read(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+        k1 = Authenticator()
+        s = owner_with_email(k1)
+        aid, real, fired = account_id(s), EmailStore.reset, []
+    
+        def sign_in_then_reset(self: EmailStore, *args: Any) -> None:
+            if not fired:
+                fired.append(passkey_sign_in(k1)["http"])
+            real(self, *args)
+    
+        monkeypatch.setattr(EmailStore, "reset", sign_in_then_reset)
+        owner_resets()
+        assert fired == [200]
+        stored = (wiring.get().accounts.get(aid) or pytest.fail()).credentials
+>       assert [c.id for c in stored] == [k1.id] and stored[0].sign_count == k1.sign_count
+E       AssertionError: assert (['XemX3nBKMmg...rNb28kY9LhXA'] == ['XemX3nBKMmg...rNb28kY9LhXA']
+E         
+E         Use -v to get more diff and 2 == 3)
+E        +  where 2 = Credential(id='XemX3nBKMmgmvbkuk-ycbgS3_rkqyV7rNb28kY9LhXA', alg=-7, public_key='pQECAyYgASFYIDToJ9CEB87SkEfkyWgIM9VIWgCWL8da63KFPNoAom0hIlggS9z49bxD0M_vgkWhjMylLKbYjdryyBdrbcWlVz4X4fU', sign_count=2, created_at=1765000000).sign_count
+E        +  and   3 = <authenticator.Authenticator object at 0x7f649781baf0>.sign_count
+
+backend/tests/test_bug_3_account_recovery.py:1291: AssertionError
+___________ test_a_reset_link_dies_when_its_email_leaves_the_account ___________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f649988cb30>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f6493e620c0>, scheduled={}), clock=[1765000000000], seen=set())
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f6497819b70>
+
+    def test_a_reset_link_dies_when_its_email_leaves_the_account(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+        owner_with_email(Authenticator())
+        assert forgot(ANA)["http"] == 202
+        token, real = mailer().last_code(ANA), EmailStore.reset
+        aid = (wiring.get().email.get(ANA) or pytest.fail()).account_id
+    
+        def move_then_reset(self: EmailStore, *args: Any) -> None:
+            _set_on_account(aid, "SET email = :e", {":e": "otra@correo.com"})
+            real(self, *args)
+    
+        monkeypatch.setattr(EmailStore, "reset", move_then_reset)
+>       assert reset(ANA, token, NEW_PW)["http"] == 400
+E       assert 200 == 400
+
+backend/tests/test_bug_3_account_recovery.py:1327: AssertionError
+=========================== short test summary info ============================
+FAILED backend/tests/test_bug_3_account_recovery.py::test_R4_a_password_thief_rotating_the_epoch_does_not_kill_her_reset_link
+FAILED backend/tests/test_bug_3_account_recovery.py::test_R5_a_password_thief_cannot_strand_her_with_the_reset_mails_spent
+FAILED backend/tests/test_bug_3_account_recovery.py::test_R5b_a_password_thief_spending_every_budget_still_cannot_strand_her
+FAILED backend/tests/test_bug_3_account_recovery.py::test_R3_a_reset_keeps_a_sign_count_written_after_its_read
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_reset_link_dies_when_its_email_leaves_the_account

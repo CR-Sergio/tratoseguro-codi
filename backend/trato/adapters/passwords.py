@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import unicodedata
 
 SCRYPT_N, SCRYPT_R, SCRYPT_P, SALT_BYTES, KEY_BYTES = 2**14, 8, 1, 16, 32
 MIN_LEN, MAX_LEN = 10, 128
@@ -84,6 +85,11 @@ def verify_password(password: str, stored: str) -> bool:
 DUMMY_HASH = hash_password("not-a-real-password", bytes(SALT_BYTES))
 
 
+def _folded(password: str) -> str:
+    """Lowercase without accents, so `Contraseña123` meets the list's `contrasena123`."""
+    return "".join(c for c in unicodedata.normalize("NFKD", password.lower()) if not unicodedata.combining(c))
+
+
 def password_problem(password: object, email: str) -> str | None:
     """Why this password is refused, in words for the person, or None."""
     if not isinstance(password, str):
@@ -94,7 +100,7 @@ def password_problem(password: object, email: str) -> str | None:
         return f"La contraseña puede tener máximo {MAX_LEN} caracteres."
     if password.strip().lower() == email.strip().lower():
         return "La contraseña no puede ser tu correo."
-    if password.lower() in _COMMON or len(set(password)) == 1:
+    if _folded(password) in _COMMON or len(set(password)) == 1:
         return "Esa contraseña es muy común. Elige otra."
     return None
 

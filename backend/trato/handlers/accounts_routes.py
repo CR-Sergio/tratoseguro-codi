@@ -8,12 +8,13 @@ import json
 import re
 import secrets
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlparse
 
-from trato.adapters.accounts import Account, AccountConflict, ChallengeKind, Credential
-from trato.adapters.email_accounts import ExistingAccount, NewAccount, Pending
+from trato.adapters.accounts import Account, AccountConflict, ChallengeKind, Credential, Session, sha256_hex
+from trato.adapters.email_accounts import EmailLink, ExistingAccount, NewAccount, NewEmail, Pending, StaleClaim
 from trato.adapters.passwords import (
     DUMMY_HASH,
     hash_password,
@@ -55,14 +56,20 @@ def header(headers: dict[str, str], name: str) -> str:
 
 
 def session_account(headers: dict[str, str]) -> str | None:
+    found = _session(headers)
+    return None if found is None else found.account_id
+
+
+def _session(headers: dict[str, str]) -> Session | None:
     deps = wiring.get()
-    return deps.accounts.session_account(header(headers, "x-trato-session"), deps.now_ms() // 1000)
+    return deps.accounts.session(header(headers, "x-trato-session"), deps.now_ms() // 1000)
 
 
 def _account_json(a: Account) -> Body:
     creds = [{"id": c.id, "alg": c.alg, "signCount": c.sign_count} for c in a.credentials]
     email = None if a.email is None else mask_email(a.email)
-    return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds, "email": email}
+    return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds, "email": email,
+            "emailAt": a.email_at}  # fmt: skip
 
 
 def _display_name(body: Body) -> str | None:
@@ -121,18 +128,20 @@ _NO_ORIGIN = resp(500, {"error": "WEB_ORIGIN is not configured", "detail": "set 
 _BAD_CHALLENGE = resp(400, {"error": "CHALLENGE_INVALID", "detail": "expired or already used; start again"})
 
 
-def _issue(kind: ChallengeKind, account_id: str, name: str) -> tuple[str, str]:
+def _issue(kind: ChallengeKind, account_id: str, name: str, epoch: str = "") -> tuple[str, str]:
     deps = wiring.get()
     challenge, challenge_id = b64url_encode(secrets.token_bytes(32)), secrets.token_urlsafe(16)
-    deps.accounts.put_challenge(challenge_id, kind, challenge, account_id, name, deps.now_ms() // 1000)
+    deps.accounts.put_challenge(challenge_id, kind, challenge, account_id, name, deps.now_ms() // 1000, epoch)
     return challenge_id, challenge
 
 
-def _creation_options(kind: ChallengeKind, account_id: str, name: str, exclude: list[Credential]) -> Response:
+def _creation_options(
+    kind: ChallengeKind, account_id: str, name: str, exclude: list[Credential], epoch: str = ""
+) -> Response:
     rp = _rp()
     if rp is None:
         return _NO_ORIGIN
-    challenge_id, challenge = _issue(kind, account_id, name)
+    challenge_id, challenge = _issue(kind, account_id, name, epoch)
     public_key = {
         "rp": {"id": rp[1], "name": "TratoSeguro"},
         "user": {"id": b64url_encode(account_id.encode()), "name": name, "displayName": name},
@@ -158,30 +167,45 @@ def _register_options(body: Body) -> Response:
 
 
 def _new_credential(
-    body: Body, kind: ChallengeKind, expected_account: str | None
+    body: Body, kind: ChallengeKind, expected_account: str | None, epoch: str = ""
 ) -> tuple[str, str, Credential] | Response:
-    """Verify a registration. Returns (accountId, displayName, credential) or an error response."""
+    """Verify a registration. Returns (accountId, displayName, credential) or an error response. A challenge made
+    for a signed-in account must come from the epoch of the session finishing it."""
     deps, rp = wiring.get(), _rp()
     if rp is None:
         return _NO_ORIGIN
     try:
         cred = _parse_credential(body.get("credential"))
         ch = deps.accounts.take_challenge(str(body.get("challengeId", "")), kind, deps.now_ms() // 1000)
-        if ch is None or (expected_account is not None and ch.account_id != expected_account):
+        if ch is None or (expected_account is not None and (ch.account_id, ch.epoch) != (expected_account, epoch)):
             return _BAD_CHALLENGE
         new = verify_registration(cred.client_data, cred.attestation_object, b64url_decode(ch.challenge), *rp)
         if b64url_encode(new.credential_id) != cred.id:
             raise WebAuthnError("credential id does not match the attestation")
     except WebAuthnError as e:
         return resp(400, {"error": "PASSKEY_REJECTED", "detail": e.reason})
-    return ch.account_id, ch.display_name, Credential(cred.id, new.alg, b64url_encode(new.cose_key), new.sign_count)
+    created = deps.now_ms() // 1000
+    return (
+        ch.account_id,
+        ch.display_name,
+        Credential(cred.id, new.alg, b64url_encode(new.cose_key), new.sign_count, created),
+    )
 
 
-def _start_session(account: Account) -> Response:
+def _start_session(
+    account: Account, epoch: str | None = None, checks: Sequence[dict[str, Any]] = (), device: bool = False
+) -> Response:
+    """`epoch` is the one the sign-in read before checking its proof (default: the account's as given). With
+    `device`, the answer also carries a device token: its own login limit on this phone."""
     deps = wiring.get()
-    token = deps.new_token()
-    deps.accounts.put_session(token, account.id, deps.now_ms() // 1000)
-    return resp(200, {"session": token, "account": _account_json(account)})
+    token, now_s = deps.new_token(), deps.now_ms() // 1000
+    epoch = account.epoch if epoch is None else epoch
+    deps.accounts.put_session(token, account.id, now_s, epoch, checks)
+    body: Body = {"session": token, "account": _account_json(account)}
+    if device:
+        body["device"] = deps.new_token()
+        deps.accounts.put_device(body["device"], account.id, epoch, now_s)
+    return resp(200, body)
 
 
 def _register_verify(body: Body) -> Response:
@@ -240,16 +264,25 @@ def _login_verify(body: Body) -> Response:
         return resp(401, {"error": "PASSKEY_REJECTED", "detail": e.reason})
     if not deps.accounts.bump_sign_count(account, stored, count):
         return refused
-    return _start_session(deps.accounts.get(account.id) or account)
+    return _start_session(deps.accounts.get(account.id) or account, epoch=account.epoch)
 
 
 # ---- email and password (docs/design/email-accounts-and-hiding.md, section 1) ----
 LOGIN_WINDOW_S, MAIL_WINDOW_S = 15 * 60, 3600
 LOGIN_PER_EMAIL, LOGIN_PER_IP, MAILS_PER_INBOX, MAILS_PER_IP = 5, 20, 3, 10
+LOGIN_PER_DEVICE, MAILS_PER_INBOX_ALL_IPS, EMAIL_LINKS_PER_ACCOUNT = 5, 10, 10
+PROOFS_PER_SESSION, MAX_PASSKEYS = 5, 20
 _SENT = resp(202, {"sent": True})
 _TOO_MANY = resp(429, {"error": "RATE_LIMITED", "detail": "Demasiados intentos. Espera un rato e inténtalo de nuevo."})
 _BAD_LOGIN = resp(401, {"error": "LOGIN_FAILED", "detail": "Correo o contraseña incorrectos."})
 _BAD_CODE = resp(400, {"error": "CODE_INVALID", "detail": "Ese código no sirve. Revisa los números o pide uno nuevo."})
+_BAD_LINK = resp(
+    400, {"error": "LINK_INVALID", "detail": "Ese enlace ya no sirve. Pide uno nuevo en “¿Olvidaste tu contraseña?”."}
+)
+_BAD_EMAIL_LINK = resp(
+    400, {"error": "LINK_INVALID", "detail": "Ese enlace ya no sirve. Pídelo otra vez desde Cuenta."}
+)
+_RETRY = resp(409, {"error": "RETRY", "detail": "Tu cuenta cambió mientras tanto. Inténtalo de nuevo."})
 _TAKEN = resp(
     409,
     {"error": "EMAIL_EXISTS", "detail": "Ese correo ya tiene una cuenta, o tu cuenta ya tiene correo. Entra con él."},
@@ -277,6 +310,7 @@ def _mail_code(email: str, code: str, what: str) -> None:
 
 
 MailBudget = Literal["signup", "reset"]
+MailVerdict = Literal["send", "caller-over", "inbox-over"]
 
 
 def _inbox(email: str) -> str:
@@ -285,14 +319,30 @@ def _inbox(email: str) -> str:
     return f"{local.split('+', 1)[0]}@{domain}"
 
 
-def _may_mail(budget: MailBudget, email: str, ip: str) -> bool:
+def _may_mail(budget: MailBudget, email: str, ip: str) -> MailVerdict:
     """Sign-up and reset mails have separate budgets per inbox, so strangers registering an owner's email cannot
-    block the owner's reset. The IP is counted first, so a caller over its own limit burns no inbox's budget."""
+    block the owner's reset. The IP is counted first, so a caller over its own limit burns no inbox's budget.
+    Each budget counts per inbox and IP (over it, this caller is the one asking too much), then under a higher
+    cap per inbox across IPs (docs/design/account-recovery.md)."""
     deps = wiring.get()
-    now_s = deps.now_ms() // 1000
-    return deps.email.take("mail-ip", ip or "unknown", MAILS_PER_IP, MAIL_WINDOW_S, now_s) and deps.email.take(
-        f"mail-{budget}", _inbox(email), MAILS_PER_INBOX, MAIL_WINDOW_S, now_s
-    )
+    now_s, who, inbox = deps.now_ms() // 1000, ip or "unknown", _inbox(email)
+    if not deps.email.take("mail-ip", who, MAILS_PER_IP, MAIL_WINDOW_S, now_s):
+        return "caller-over"
+    if not deps.email.take(f"mail-{budget}", f"{inbox}#{who}", MAILS_PER_INBOX, MAIL_WINDOW_S, now_s):
+        return "caller-over"
+    if not deps.email.take(f"mail-{budget}-all", inbox, MAILS_PER_INBOX_ALL_IPS, MAIL_WINDOW_S, now_s):
+        return "inbox-over"
+    return "send"
+
+
+def _may_mail_link(account_id: str, ip: str) -> bool:
+    """Change and removal links count per IP, then per account: only a request with a proof gets here, so strangers
+    registering the address cannot spend this budget (docs/design/account-recovery.md)."""
+    deps = wiring.get()
+    now_s, who = deps.now_ms() // 1000, ip or "unknown"
+    if not deps.email.take("mail-ip", who, MAILS_PER_IP, MAIL_WINDOW_S, now_s):
+        return False
+    return deps.email.take("mail-link", account_id, EMAIL_LINKS_PER_ACCOUNT, MAIL_WINDOW_S, now_s)
 
 
 def _credentials(body: Body) -> tuple[str, str] | Response:
@@ -326,11 +376,15 @@ def _mail_pending(email: str, code: str) -> None:
 
 def _start_pending(email: str, pending: Pending) -> Response:
     """A real pending record whether or not the email has an owner, so resend does the same work in every case."""
+    return resp(202, {"sent": True, "pendingId": _pend(email, pending)})
+
+
+def _pend(email: str, pending: Pending) -> str:
     deps = wiring.get()
     pending_id, code = secrets.token_urlsafe(16), new_code()
     deps.email.put_pending(email, pending_id, pending, code, deps.now_ms() // 1000)
     _mail_pending(email, code)
-    return resp(202, {"sent": True, "pendingId": pending_id})
+    return pending_id
 
 
 def _email_register(body: Body, ip: str) -> Response:
@@ -343,13 +397,14 @@ def _email_register(body: Body, ip: str) -> Response:
         return got
     email, password = got
     hashed = hash_password(password)  # always paid, so a taken email costs the same as a new one
-    if not _may_mail("signup", email, ip):
+    if _may_mail("signup", email, ip) != "send":
         return _TOO_MANY
     return _start_pending(email, Pending(hashed, NewAccount(name)))
 
 
 def _email_verify(body: Body) -> Response:
-    """The code mailed for this browser's pending record makes the inbox's owner, and only then."""
+    """The code mailed for this browser's pending record makes the inbox's owner, and only then. A record made by a
+    signed-in account links nothing once that account's epoch moved."""
     deps = wiring.get()
     email, pending_id = normalize_email(body.get("email")), _pending_id(body)
     if email is None or pending_id is None:
@@ -357,17 +412,25 @@ def _email_verify(body: Body) -> Response:
     pending = deps.email.take_pending(email, pending_id, body.get("code"), deps.now_ms() // 1000)
     if pending is None:
         return _BAD_CODE
+    replaces: str | None = None
+    epoch = ""  # a new account has none
     match pending.claim:
         case NewAccount():
             account_id = secrets.token_urlsafe(16)
-        case ExistingAccount(existing):
+        case ExistingAccount(existing, epoch, replaces):
             account_id = existing
+    new_epoch = secrets.token_urlsafe(12)
     try:
-        deps.email.link(email, pending, account_id, deps.now_ms())
+        deps.email.link(email, pending, account_id, deps.now_ms(), new_epoch)
+    except StaleClaim:
+        return _BAD_CODE
     except AccountConflict:
         return _TAKEN  # this person just proved they read the inbox, so saying so reveals nothing
     account = deps.accounts.get(account_id)
-    return _BAD_CODE if account is None else _start_session(account)
+    if account is None:
+        return _BAD_CODE
+    # the epoch the link checked, or the one a change of email set: a rotation since kills this session too
+    return _start_session(account, epoch=epoch if replaces is None else new_epoch, device=True)
 
 
 def _email_resend(body: Body, ip: str) -> Response:
@@ -376,7 +439,7 @@ def _email_resend(body: Body, ip: str) -> Response:
     email = normalize_email(body.get("email"))
     if email is None:
         return _BAD_EMAIL
-    if not _may_mail("signup", email, ip):
+    if _may_mail("signup", email, ip) != "send":
         return _TOO_MANY
     pending_id, code = _pending_id(body), new_code()
     if pending_id is not None and deps.email.recode_pending(email, pending_id, code, deps.now_ms() // 1000):
@@ -385,17 +448,31 @@ def _email_resend(body: Body, ip: str) -> Response:
 
 
 def _password_forgot(body: Body, ip: str) -> Response:
-    """Always one mail and the same 202: a reset code for an owner, or a note that there is no account."""
+    """Always the same 202: a one-time link for an owner, or a note that there is no account. When the inbox
+    already got its ten mails this hour nothing more is sent, since each link it holds still works."""
     deps = wiring.get()
     email = normalize_email(body.get("email"))
     if email is None:
         return _BAD_EMAIL
-    if not _may_mail("reset", email, ip):
-        return _TOO_MANY
-    if deps.email.get(email) is not None:
-        code = new_code()
-        deps.email.put_reset_code(email, code, deps.now_ms() // 1000)
-        _mail_code(email, code, "cambiar tu contraseña")
+    match _may_mail("reset", email, ip):
+        case "caller-over":
+            return _TOO_MANY
+        case "inbox-over":
+            return _SENT
+        case "send":
+            pass
+    row = deps.email.get(email)
+    account = None if row is None else deps.accounts.get(row.account_id)
+    if account is not None:
+        token = secrets.token_urlsafe(32)
+        deps.email.put_reset_link(token, email, account.id, account.recovery, deps.now_ms() // 1000)
+        _mail(
+            email,
+            "Cambia tu contraseña de TratoSeguro",
+            f"Abre este enlace para elegir una contraseña nueva:\n{deps.web_origin}/#/restablecer/{token}\n\n"
+            f"Vale 1 hora y sirve una sola vez. {_IGNORE}",
+            token,
+        )
     else:
         _mail(
             email,
@@ -405,48 +482,138 @@ def _password_forgot(body: Body, ip: str) -> Response:
     return _SENT
 
 
+def _known_device(body: Body, account_id: str | None, now_s: int) -> str | None:
+    """The limit key of a device token this account issued in its current epoch, or None."""
+    deps, token = wiring.get(), body.get("device")
+    if account_id is None or not isinstance(token, str) or not 16 <= len(token) <= 128:
+        return None
+    bound = deps.accounts.device(token, now_s)
+    account = None if bound is None or bound[0] != account_id else deps.accounts.get(account_id)
+    return sha256_hex(token) if account is not None and bound == (account.id, account.epoch) else None
+
+
 def _email_login(body: Body, ip: str) -> Response:
+    """A phone that signed in before with the password counts its failures on its own device token; any other
+    counts them on the email. Strangers' failures cannot lock the owner's known phone out."""
     deps = wiring.get()
     email, password = normalize_email(body.get("email")), body.get("password")
     if email is None or not isinstance(password, str) or len(password) > 1024:
         return _BAD_LOGIN
     now_s, who = deps.now_ms() // 1000, ip or "unknown"
-    by_email = deps.email.take("login-email", email, LOGIN_PER_EMAIL, LOGIN_WINDOW_S, now_s)
-    by_ip = deps.email.take("login-ip", who, LOGIN_PER_IP, LOGIN_WINDOW_S, now_s)
-    if not (by_email and by_ip):
-        return _TOO_MANY
     row = deps.email.get(email)
+    device = _known_device(body, None if row is None else row.account_id, now_s)
+    kind, key, most = "login-email", email, LOGIN_PER_EMAIL
+    if device is not None:
+        kind, key, most = "login-device", device, LOGIN_PER_DEVICE
+    by_key = deps.email.take(kind, key, most, LOGIN_WINDOW_S, now_s)
+    by_ip = deps.email.take("login-ip", who, LOGIN_PER_IP, LOGIN_WINDOW_S, now_s)
+    if not (by_key and by_ip):
+        return _TOO_MANY
     right = verify_password(password, DUMMY_HASH if row is None else row.password_hash)
     account = None if row is None or not right else deps.accounts.get(row.account_id)
-    if account is None:
+    if row is None or account is None:
         return _BAD_LOGIN
-    deps.email.refund("login-email", email, LOGIN_WINDOW_S, now_s)  # a right password is not a failed try
+    deps.email.refund(kind, key, LOGIN_WINDOW_S, now_s)  # a right password is not a failed try
     deps.email.refund("login-ip", who, LOGIN_WINDOW_S, now_s)
-    return _start_session(account)
+    try:  # only while the password is still the one checked: a reset in between wins
+        return _start_session(account, checks=[deps.email.password_unchanged(email, row.password_hash)], device=True)
+    except AccountConflict:
+        return _BAD_LOGIN
 
 
 def _password_reset(body: Body) -> Response:
+    """The link proves the mailbox: new password, the passkeys added after this email was linked removed, every
+    session and device signed out. Nothing to guess, so nothing to count. A link is bound to the mailbox (its email
+    and the account's recovery generation), never to the session epoch, so a password holder rotating that cannot
+    kill it. It works once: the reset rotates the generation, which kills it and every other link
+    (docs/design/account-recovery.md)."""
     deps = wiring.get()
-    email = normalize_email(body.get("email"))
-    if email is None:
-        return _BAD_CODE
-    problem = password_problem(body.get("password"), email)
+    token = body.get("token")
+    if not isinstance(token, str) or not 20 <= len(token) <= 128:
+        return _BAD_LINK
+    seen = deps.email.reset_link(token, deps.now_ms() // 1000)
+    if seen is None:
+        return _BAD_LINK
+    problem = password_problem(body.get("password"), seen.email)
     if problem is not None:
         return resp(400, {"error": "PASSWORD_INVALID", "detail": problem})
-    hashed = hash_password(str(body["password"]))
-    if not deps.email.take_reset_code(email, body.get("code"), deps.now_ms() // 1000):
-        return _BAD_CODE
-    row = deps.email.get(email)
-    account = None if row is None else deps.accounts.get(row.account_id)
-    if row is None or account is None:
-        return _BAD_CODE
-    deps.email.set_password(email, hashed)
-    deps.accounts.end_all_sessions(row.account_id)
-    return _start_session(account)
+    hashed, link, epoch = hash_password(str(body["password"])), seen, ""
+    for _ in range(3):  # a passkey added meanwhile makes the transaction retry with the fresh list
+        account = deps.accounts.get(link.account_id)
+        if account is None:
+            return _BAD_LINK
+        epoch = secrets.token_urlsafe(12)
+        try:
+            deps.email.reset(link, hashed, account, epoch)
+            break
+        except AccountConflict:
+            moved = deps.accounts.get(link.account_id)
+            if moved is None or (moved.recovery, moved.email) != (link.recovery, link.email):
+                return _BAD_LINK  # another link was used, or the email was changed or removed since
+    else:
+        return _RETRY
+    # The reset proves the mailbox: whoever spent this account's change and removal links (the password) is out.
+    deps.email.clear("mail-link", link.account_id, MAIL_WINDOW_S, deps.now_ms() // 1000)
+    fresh = deps.accounts.get(link.account_id)
+    return _BAD_LINK if fresh is None else _start_session(fresh, epoch=epoch, device=True)
 
 
-def _me_email(account: Account, body: Body, ip: str) -> Response:
-    """Add email and password to a signed-in passkey account: a pending record bound to it, linked by verify."""
+@dataclass(frozen=True, slots=True)
+class Proven:
+    """A proof that passed: `passkey` is the id of the asserted passkey, None for the password."""
+
+    passkey: str | None
+
+
+_PROOF_REQUIRED = resp(
+    403, {"error": "PROOF_REQUIRED", "detail": "Confirma que eres tú con tu contraseña o tu huella."}
+)
+_PROOF_INVALID = resp(
+    403, {"error": "PROOF_INVALID", "detail": "No pudimos confirmar que eres tú. Revisa tu contraseña o usa tu huella."}
+)
+
+
+def _proof(account: Account, token: str, body: Body) -> Proven | Response:
+    """What every change to how someone gets in carries in the same request: the account's current password, or
+    an assertion of one of its passkeys over a sign-in challenge. A session alone never is one. Password proofs
+    count per session, so a stranger, who has none of the owner's sessions, spends nothing of hers."""
+    deps, raw = wiring.get(), body.get("proof")
+    if not isinstance(raw, dict):
+        return _PROOF_REQUIRED
+    proof = cast(Body, raw)
+    if "password" in proof:
+        password, now_s = proof["password"], deps.now_ms() // 1000
+        row = None if account.email is None else deps.email.get(account.email)
+        if not isinstance(password, str) or len(password) > 1024 or row is None:
+            return _PROOF_INVALID
+        if not deps.email.take("proof", sha256_hex(token), PROOFS_PER_SESSION, LOGIN_WINDOW_S, now_s):
+            return _TOO_MANY
+        return Proven(None) if verify_password(password, row.password_hash) else _PROOF_INVALID
+    rp = _rp()
+    if rp is None:
+        return _NO_ORIGIN
+    try:
+        cred = _parse_credential(proof.get("credential"))
+        ch = deps.accounts.take_challenge(str(proof.get("challengeId", "")), "login", deps.now_ms() // 1000)
+        stored = next((c for c in account.credentials if c.id == cred.id), None)
+        if ch is None or stored is None:
+            return _PROOF_INVALID
+        key = StoredKey(stored.alg, b64url_decode(stored.public_key), stored.sign_count)
+        count = verify_assertion(
+            cred.client_data, cred.authenticator_data, cred.signature, b64url_decode(ch.challenge), *rp, key
+        )
+    except WebAuthnError:
+        return _PROOF_INVALID
+    return Proven(stored.id) if deps.accounts.bump_sign_count(account, stored, count) else _PROOF_INVALID
+
+
+def _older_than_email(account: Account, proven: Proven) -> bool:
+    """A passkey the account had before its first email proves more than that mailbox does."""
+    return proven.passkey is not None and proven.passkey in account.email_keeps
+
+
+def _add_email(account: Account, epoch: str, token: str, body: Body, ip: str) -> Response:
+    """An email and a password for an account without one: a pending record bound to this session's epoch."""
     if account.email is not None:
         return resp(409, {"error": "EMAIL_EXISTS", "detail": "Tu cuenta ya tiene un correo."})
     got = _credentials(body)
@@ -454,9 +621,110 @@ def _me_email(account: Account, body: Body, ip: str) -> Response:
         return got
     email, password = got
     hashed = hash_password(password)
-    if not _may_mail("signup", email, ip):
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    if _may_mail("signup", email, ip) != "send":
         return _TOO_MANY
-    return _start_pending(email, Pending(hashed, ExistingAccount(account.id)))
+    return _start_pending(email, Pending(hashed, ExistingAccount(account.id, epoch)))
+
+
+def _start_change(link: EmailLink, change: NewEmail, ip: str) -> Response:
+    """The code to the new address; its verify replaces the old one and rotates the epoch."""
+    if _may_mail("signup", change.email, ip) != "send":
+        return _TOO_MANY
+    claim = ExistingAccount(link.account_id, link.epoch, link.email)
+    pending_id = _pend(change.email, Pending(change.password_hash, claim))
+    return resp(202, {"sent": True, "pendingId": pending_id, "email": change.email})
+
+
+def _drop_email(account: Account, link: EmailLink) -> str | None:
+    """Remove the email and the passkeys newer than it while the epoch is the link's and the passkeys are the ones in
+    `account`; the new epoch, or None when either moved."""
+    epoch = secrets.token_urlsafe(12)
+    try:
+        wiring.get().email.remove_email(account, link.email, link.epoch, epoch)
+    except AccountConflict:
+        return None
+    return epoch
+
+
+def _mail_email_link(link: EmailLink, ip: str) -> Response:
+    """Only the current mailbox confirms moving or dropping it: a thief with the password but not the mailbox
+    cannot, and the owner learns someone tried."""
+    deps = wiring.get()
+    if not _may_mail_link(link.account_id, ip):
+        return _TOO_MANY
+    token = secrets.token_urlsafe(32)
+    deps.email.put_email_link(token, link, deps.now_ms() // 1000)
+    what = (
+        "quitar este correo y los accesos con huella que se agregaron después de él"
+        if link.change is None
+        else f"cambiar este correo por {mask_email(link.change.email)}"
+    )
+    _mail(
+        link.email,
+        "Confirma el cambio de correo de TratoSeguro",
+        f"Alguien pidió {what} en tu cuenta de TratoSeguro. Si fuiste tú, ábrelo aquí para confirmarlo:\n"
+        f"{deps.web_origin}/#/correo/{token}\n\nVale 1 hora y sirve una sola vez. Si no fuiste tú, alguien pudo "
+        "entrar a tu cuenta: cambia tu contraseña con “¿Olvidaste tu contraseña?” y revisa tus accesos en Cuenta.",
+        token,
+    )
+    return _SENT
+
+
+def _change_email(account: Account, epoch: str, token: str, body: Body, ip: str) -> Response:
+    if account.email is None:
+        return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta no tiene correo. Agrégalo primero."})
+    got = _credentials(body)
+    if isinstance(got, dict):
+        return got
+    email, password = got
+    change = NewEmail(email, hash_password(password))
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    link = EmailLink(account.id, epoch, account.email, change)
+    return _start_change(link, change, ip) if _older_than_email(account, proven) else _mail_email_link(link, ip)
+
+
+def _remove_email(account: Account, epoch: str, token: str, body: Body, ip: str) -> Response:
+    """The email, its password and the passkeys added after it leave the account; every other device is signed out.
+    Refused when no passkey is older than the email: nothing would be left to get in."""
+    deps = wiring.get()
+    if account.email is None:
+        return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta ya no tiene correo."})
+    if not any(c.id in account.email_keeps for c in account.credentials):
+        why = "Tus huellas se agregaron después de él y se irían con él, así que" if account.credentials else "Por eso"
+        detail = (
+            f"Tu correo es como recuperas tu cuenta. {why} no puedes quitarlo. "
+            "Si quieres usar otro correo, usa “Cambiar correo”."
+        )
+        return resp(409, {"error": "LAST_ACCESS", "detail": detail})
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    link = EmailLink(account.id, epoch, account.email, None)
+    if not _older_than_email(account, proven):
+        return _mail_email_link(link, ip)
+    new_epoch = _drop_email(account, link)
+    fresh = None if new_epoch is None else deps.accounts.get(account.id)
+    return _RETRY if new_epoch is None or fresh is None else _start_session(fresh, epoch=new_epoch)
+
+
+def _email_confirm(body: Body, ip: str) -> Response:
+    """A link from the current mailbox: removes the email, or mails the code to the new one. Dead once used, after an
+    hour, or once the epoch moved (a reset, a removal)."""
+    deps, token = wiring.get(), body.get("token")
+    if not isinstance(token, str) or not 20 <= len(token) <= 128:
+        return _BAD_EMAIL_LINK
+    link = deps.email.take_email_link(token, deps.now_ms() // 1000)
+    account = None if link is None else deps.accounts.get(link.account_id)
+    if link is None or account is None or account.epoch != link.epoch:
+        return _BAD_EMAIL_LINK
+    if link.change is not None:
+        return _start_change(link, link.change, ip)
+    return _BAD_EMAIL_LINK if _drop_email(account, link) is None else resp(200, {"removed": True})
 
 
 def _logout(headers: dict[str, str]) -> Response:
@@ -542,6 +810,26 @@ def _me(account: Account) -> Response:
     return resp(200, {"account": _account_json(account), "stats": stats})
 
 
+def _remove_device(account: Account, token: str, body: Body) -> Response:
+    """Remove one passkey. The epoch rotates, so every other device is signed out; this one gets a session at the
+    new epoch. The only way into an account without email cannot be removed."""
+    deps, cred_id = wiring.get(), body.get("id")
+    if not isinstance(cred_id, str) or not any(c.id == cred_id for c in account.credentials):
+        return resp(404, {"error": "PASSKEY_NOT_FOUND", "detail": "Ese acceso ya no está en tu cuenta."})
+    if account.email is None and len(account.credentials) == 1:
+        return resp(409, {"error": "LAST_ACCESS", "detail": "Es tu única forma de entrar. Agrega otra antes."})
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    epoch = secrets.token_urlsafe(12)
+    try:
+        deps.accounts.remove_credential(account, cred_id, epoch)
+    except AccountConflict:
+        return _RETRY
+    fresh = deps.accounts.get(account.id)
+    return resp(401, {"error": "SESSION_INVALID"}) if fresh is None else _start_session(fresh, epoch=epoch)
+
+
 def handle(
     method: str, path: str, body: Body, headers: dict[str, str], ip: str = "", query: dict[str, str] | None = None
 ) -> Response | None:
@@ -567,14 +855,17 @@ def handle(
         return _password_forgot(body, ip)
     if method == "POST" and path == "/auth/password/reset":
         return _password_reset(body)
+    if method == "POST" and path == "/auth/email/confirm":
+        return _email_confirm(body, ip)
     if method == "POST" and path == "/auth/logout":
         return _logout(headers)
     if not (path == "/me" or path.startswith("/me/")):
         return None
-    account_id = session_account(headers)
-    account = None if account_id is None else deps.accounts.get(account_id)
-    if account is None:
+    found = _session(headers)
+    account = None if found is None else deps.accounts.get(found.account_id)
+    if found is None or account is None:
         return resp(401, {"error": "SESSION_INVALID", "detail": "send X-Trato-Session; sign in again"})
+    token = header(headers, "x-trato-session")
     if method == "GET" and path == "/me":
         return _me(account)
     if method == "POST" and path == "/me":
@@ -587,19 +878,35 @@ def handle(
         shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1")
         return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in shown]})
     if method == "POST" and path == "/me/email":
-        return _me_email(account, body, ip)
+        return _add_email(account, found.epoch, token, body, ip)
+    if method == "POST" and path == "/me/email/change":
+        return _change_email(account, found.epoch, token, body, ip)
+    if method == "POST" and path == "/me/email/remove":
+        return _remove_email(account, found.epoch, token, body, ip)
     hiding = _DEAL_PATH.match(path)
     if method == "POST" and hiding:
         return _hide(account.id, hiding.group(1), hiding.group(2) == "hide")
+    if method == "GET" and path == "/me/devices":
+        devices = [{"id": c.id, "alg": c.alg, "createdAt": c.created_at} for c in account.credentials]
+        return resp(200, {"devices": devices})
+    if method == "POST" and path == "/me/devices/remove":
+        return _remove_device(account, token, body)
     if method == "POST" and path == "/me/devices/options":
-        return _creation_options("device", account.id, account.display_name, list(account.credentials))
+        if len(account.credentials) >= MAX_PASSKEYS:
+            return resp(409, {"error": "TOO_MANY_PASSKEYS", "detail": "Quita un acceso antes de agregar otro."})
+        return _creation_options("device", account.id, account.display_name, list(account.credentials), found.epoch)
     if method == "POST" and path == "/me/devices/verify":
-        made = _new_credential(body, "device", account.id)
+        made = _new_credential(body, "device", account.id, found.epoch)
         if isinstance(made, dict):
             return made
-        try:
-            deps.accounts.add_credential(account.id, made[2])
+        proven = _proof(account, token, body)
+        if not isinstance(proven, Proven):
+            return proven
+        try:  # only in the epoch this session was checked against: an add racing a reset loses
+            deps.accounts.add_credential(account.id, made[2], found.epoch)
         except AccountConflict:
+            if _session(headers) is None:
+                return resp(401, {"error": "SESSION_INVALID", "detail": "sign in again"})
             return resp(409, {"error": "CREDENTIAL_EXISTS", "detail": "this passkey is already registered"})
         return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
     return resp(404, {"error": "no such route"})

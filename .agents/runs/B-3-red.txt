@@ -1,0 +1,192 @@
+FFFFFFF.FFFFF                                                            [100%]
+=================================== FAILURES ===================================
+___ test_a_session_older_than_five_minutes_cannot_add_a_passkey_or_an_email ____
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84c0dad940>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84c01ed620>, scheduled={}), clock=[1765000360000], seen=set())
+
+    def test_a_session_older_than_five_minutes_cannot_add_a_passkey_or_an_email(env: Env) -> None:
+        stolen = passkey_sign_up(Authenticator())["session"]
+        env.clock[0] += 6 * MIN
+        refused = add_passkey(stolen, Authenticator())
+>       assert refused["http"] == 403 and refused["error"] == "REAUTH_REQUIRED"
+E       assert (200 == 403)
+
+backend/tests/test_bug_3_account_recovery.py:51: AssertionError
+_______________ test_a_reset_removes_a_passkey_the_thief_planted _______________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84c00d5e50>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bf7593a0>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_a_reset_removes_a_passkey_the_thief_planted(env: Env) -> None:
+        verified_account(env)
+        thief = login(ANA, PW, ip="6.6.6.6")["session"]  # he knows the password
+        thief_phone = Authenticator()
+        assert add_passkey(thief, thief_phone)["http"] == 200
+        done = owner_resets()
+>       assert passkey_sign_in(thief_phone)["http"] == 401
+E       assert 200 == 401
+
+backend/tests/test_bug_3_account_recovery.py:62: AssertionError
+________ test_devices_are_listed_and_the_owner_removes_the_planted_one _________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84beea8410>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bed34a40>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_devices_are_listed_and_the_owner_removes_the_planted_one(env: Env) -> None:
+        mine, theirs = Authenticator(), Authenticator()
+        owner = passkey_sign_up(mine)["session"]
+        assert add_passkey(owner, theirs)["http"] == 200  # planted with a session held for a moment
+        thief = passkey_sign_in(theirs)["session"]
+        listed = call("GET", "/me/devices", session=owner)
+>       assert listed["http"] == 200 and [d["id"] for d in listed["devices"]] == [mine.id, theirs.id]
+E       assert (404 == 200)
+
+backend/tests/test_bug_3_account_recovery.py:73: AssertionError
+______ test_a_password_login_in_flight_during_a_reset_does_not_survive_it ______
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84bf7ab950>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84be42ae80>, scheduled={}), clock=[1765000000000], seen=set())
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f84c0ed4af0>
+
+    def test_a_password_login_in_flight_during_a_reset_does_not_survive_it(
+        env: Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        verified_account(env)
+        real = accounts_routes.verify_password
+        fired: list[bool] = []
+    
+        def slow(password: str, stored: str) -> bool:
+            ok = real(password, stored)
+            if not fired:
+                fired.append(True)
+                owner_resets()  # while the thief's scrypt runs
+            return ok
+    
+        monkeypatch.setattr(accounts_routes, "verify_password", slow)
+        thief = login(ANA, PW, ip="6.6.6.6")
+        assert fired
+>       assert thief["http"] == 401 or call("GET", "/me", session=thief["session"])["http"] == 401
+E       assert (200 == 401 or 200 == 401)
+
+backend/tests/test_bug_3_account_recovery.py:107: AssertionError
+______ test_a_passkey_login_in_flight_during_a_reset_does_not_survive_it _______
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84bf7aafd0>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bed8a340>, scheduled={}), clock=[1765000000000], seen=set())
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f84c23b0f30>
+
+    def test_a_passkey_login_in_flight_during_a_reset_does_not_survive_it(
+        env: Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        verified_account(env)
+        thief_phone = Authenticator()
+        assert add_passkey(login(ANA, PW, ip="6.6.6.6")["session"], thief_phone)["http"] == 200
+        real = accounts_routes.verify_assertion
+        fired: list[bool] = []
+    
+        def slow(*args: Any) -> int:
+            count = real(*args)
+            if not fired:
+                fired.append(True)
+                owner_resets()
+            return count
+    
+        monkeypatch.setattr(accounts_routes, "verify_assertion", slow)
+        thief = passkey_sign_in(thief_phone)
+        assert fired
+>       assert thief["http"] == 401 or call("GET", "/me", session=thief["session"])["http"] == 401
+E       assert (200 == 401 or 200 == 401)
+
+backend/tests/test_bug_3_account_recovery.py:129: AssertionError
+___________ test_a_stranger_cannot_burn_the_code_in_the_owners_inbox ___________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84bed15b50>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bfbf8360>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_a_stranger_cannot_burn_the_code_in_the_owners_inbox(env: Env) -> None:
+        verified_account(env)
+        for i in range(3):
+            assert call("POST", "/auth/password/forgot", {"email": ANA}, ip=f"7.7.7.{i}")["http"] == 202
+        for _ in range(5):
+            body = {"email": ANA, "code": "000000", "password": NEW_PW}
+            assert call("POST", "/auth/password/reset", body, ip="7.7.7.9")["http"] == 400
+>       assert reset(ANA, mailer().last_code(ANA), NEW_PW)["http"] == 200
+E       assert 400 == 200
+
+backend/tests/test_bug_3_account_recovery.py:140: AssertionError
+_____________ test_a_stranger_cannot_spend_the_owners_reset_mails ______________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84c23b3f00>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84beffd4e0>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_a_stranger_cannot_spend_the_owners_reset_mails(env: Env) -> None:
+        verified_account(env)
+        for i in range(3):
+            assert call("POST", "/auth/password/forgot", {"email": ANA}, ip=f"7.7.7.{i}")["http"] == 202
+>       assert call("POST", "/auth/password/forgot", {"email": ANA}, ip="1.2.3.4")["http"] == 202
+E       assert 429 == 202
+
+backend/tests/test_bug_3_account_recovery.py:147: AssertionError
+_________ test_a_stranger_cannot_lock_the_owner_out_of_her_known_phone _________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84bf3bd050>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bf105800>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_a_stranger_cannot_lock_the_owner_out_of_her_known_phone(env: Env) -> None:
+        verified_account(env)
+        first = login(ANA, PW, ip="1.2.3.4")
+>       assert first["http"] == 200 and first["device"]
+                                        ^^^^^^^^^^^^^^^
+E       KeyError: 'device'
+
+backend/tests/test_bug_3_account_recovery.py:165: KeyError
+_________________ test_a_device_token_does_not_outlive_a_reset _________________
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84bf08b950>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bf5b3600>, scheduled={}), clock=[1765000000000], seen=set())
+
+    def test_a_device_token_does_not_outlive_a_reset(env: Env) -> None:
+        verified_account(env)
+>       thiefs = login(ANA, PW, ip="6.6.6.6")["device"]
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'device'
+
+backend/tests/test_bug_3_account_recovery.py:176: KeyError
+____ test_common_spanish_passwords_with_enye_are_refused[contrase\xf1a123] _____
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84c01bba70>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bc938720>, scheduled={}), clock=[1765000000000], seen=set())
+pw = 'contraseña123'
+
+    @pytest.mark.parametrize("pw", ["contraseña123", "Contraseña12", "contraseña1"])
+    def test_common_spanish_passwords_with_enye_are_refused(env: Env, pw: str) -> None:
+>       assert register("debil@correo.com", pw, "D", ip="2.2.2.2")["http"] == 400
+E       assert 202 == 400
+
+backend/tests/test_bug_3_account_recovery.py:187: AssertionError
+_____ test_common_spanish_passwords_with_enye_are_refused[Contrase\xf1a12] _____
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84c0078410>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bc157600>, scheduled={}), clock=[1765000000000], seen=set())
+pw = 'Contraseña12'
+
+    @pytest.mark.parametrize("pw", ["contraseña123", "Contraseña12", "contraseña1"])
+    def test_common_spanish_passwords_with_enye_are_refused(env: Env, pw: str) -> None:
+>       assert register("debil@correo.com", pw, "D", ip="2.2.2.2")["http"] == 400
+E       assert 202 == 400
+
+backend/tests/test_bug_3_account_recovery.py:187: AssertionError
+_____ test_common_spanish_passwords_with_enye_are_refused[contrase\xf1a1] ______
+
+env = Env(store=<trato.adapters.store.DealStore object at 0x7f84bc07eeb0>, pey=FakePey(webhook_secret='whsec_dGVzdC1zZWNyZXQ...eScheduler(now_ms=<function env.<locals>.<lambda> at 0x7f84bb8634c0>, scheduled={}), clock=[1765000000000], seen=set())
+pw = 'contraseña1'
+
+    @pytest.mark.parametrize("pw", ["contraseña123", "Contraseña12", "contraseña1"])
+    def test_common_spanish_passwords_with_enye_are_refused(env: Env, pw: str) -> None:
+>       assert register("debil@correo.com", pw, "D", ip="2.2.2.2")["http"] == 400
+E       assert 202 == 400
+
+backend/tests/test_bug_3_account_recovery.py:187: AssertionError
+=========================== short test summary info ============================
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_session_older_than_five_minutes_cannot_add_a_passkey_or_an_email
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_reset_removes_a_passkey_the_thief_planted
+FAILED backend/tests/test_bug_3_account_recovery.py::test_devices_are_listed_and_the_owner_removes_the_planted_one
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_password_login_in_flight_during_a_reset_does_not_survive_it
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_passkey_login_in_flight_during_a_reset_does_not_survive_it
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_stranger_cannot_burn_the_code_in_the_owners_inbox
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_stranger_cannot_spend_the_owners_reset_mails
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_stranger_cannot_lock_the_owner_out_of_her_known_phone
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_device_token_does_not_outlive_a_reset
+FAILED backend/tests/test_bug_3_account_recovery.py::test_common_spanish_passwords_with_enye_are_refused[contrase\xf1a123]
+FAILED backend/tests/test_bug_3_account_recovery.py::test_common_spanish_passwords_with_enye_are_refused[Contrase\xf1a12]
+FAILED backend/tests/test_bug_3_account_recovery.py::test_common_spanish_passwords_with_enye_are_refused[contrase\xf1a1]

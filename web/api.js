@@ -59,6 +59,7 @@ async function call(method, path, { body, token } = {}) {
     throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail);
   }
   if (data.noop) return null; // a repeated action changed nothing; the caller re-reads the deal
+  if (typeof data.device === "string") device.save(data.device);
   return data;
 }
 
@@ -121,6 +122,26 @@ export const account = {
   clear: () => writeAccount({ guest: readAccount().guest === true }),
 };
 
+// ---- this phone's device token: a phone that signed in with the password before keeps its own login limit,
+// so strangers typing wrong passwords cannot lock it out. It outlives sign-out on purpose. ----
+const DEVICE_KEY = "tratoseguro:device";
+const device = {
+  get: () => {
+    try {
+      return localStorage.getItem(DEVICE_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  },
+  save: (token) => {
+    try {
+      localStorage.setItem(DEVICE_KEY, token);
+    } catch {
+      /* private mode: this phone just has no device limit of its own */
+    }
+  },
+};
+
 // ---- API ----
 export const api = {
   create: (title, amount, photos = []) => call("POST", "/deals", { body: { title, amount, photos } }),
@@ -145,12 +166,18 @@ export const api = {
   emailRegister: (email, password, displayName) => call("POST", "/auth/email/register", { body: { email, password, displayName } }),
   emailVerify: (email, pendingId, code) => call("POST", "/auth/email/verify", { body: { email, pendingId, code } }),
   emailResend: (email, pendingId) => call("POST", "/auth/email/resend", { body: { email, pendingId } }),
-  emailLogin: (email, password) => call("POST", "/auth/email/login", { body: { email, password } }),
+  emailLogin: (email, password) => call("POST", "/auth/email/login", { body: { email, password, ...(device.get() ? { device: device.get() } : {}) } }),
   passwordForgot: (email) => call("POST", "/auth/password/forgot", { body: { email } }),
-  passwordReset: (email, code, password) => call("POST", "/auth/password/reset", { body: { email, code, password } }),
-  addEmail: (email, password) => call("POST", "/me/email", { body: { email, password } }),
+  passwordReset: (token, password) => call("POST", "/auth/password/reset", { body: { token, password } }),
+  // `proof` is { password } or a passkey assertion from passkeys.proof(): a session alone changes no way in.
+  addEmail: (email, password, proof) => call("POST", "/me/email", { body: { email, password, proof } }),
+  changeEmail: (email, password, proof) => call("POST", "/me/email/change", { body: { email, password, proof } }),
+  removeEmail: (proof) => call("POST", "/me/email/remove", { body: { proof } }),
+  emailConfirm: (token) => call("POST", "/auth/email/confirm", { body: { token } }),
+  devices: () => call("GET", "/me/devices"),
+  removeDevice: (id, proof) => call("POST", "/me/devices/remove", { body: { id, proof } }),
   deviceOptions: () => call("POST", "/me/devices/options", { body: {} }),
-  deviceVerify: (challengeId, credential) => call("POST", "/me/devices/verify", { body: { challengeId, credential } }),
+  deviceVerify: (challengeId, credential, proof) => call("POST", "/me/devices/verify", { body: { challengeId, credential, proof } }),
 };
 
 // ---- passkeys: the browser speaks ArrayBuffers, the API speaks base64url ----
@@ -191,10 +218,13 @@ export const passkeys = {
     account.signIn(r.session, r.account.displayName);
     return r.account;
   },
-  async addDevice() {
-    const r = await ceremony(api.deviceOptions, api.deviceVerify, (publicKey) => navigator.credentials.create({ publicKey }));
+  async addDevice(proof) {
+    const verify = (challengeId, credential) => api.deviceVerify(challengeId, credential, proof);
+    const r = await ceremony(api.deviceOptions, verify, (publicKey) => navigator.credentials.create({ publicKey }));
     return r.account;
   },
+  // A passkey the account already holds, asserted now, as the proof of a change to how someone gets in.
+  proof: () => ceremony(api.loginOptions, async (challengeId, credential) => ({ challengeId, credential }), (publicKey) => navigator.credentials.get({ publicKey })),
 };
 
 // After signing in, tie each deal this browser holds a token for to the account, once.
