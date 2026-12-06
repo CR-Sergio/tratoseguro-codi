@@ -8,8 +8,8 @@ from authenticator import Authenticator
 from conftest import Env
 from test_accounts_api import ORIGIN, RP, sign_up
 
+from trato.adapters.accounts import sha256_hex
 from trato.adapters.fakes import FakeMailer
-from trato.adapters.passwords import code_hash
 from trato.adapters.store import _plain
 from trato.handlers import api, wiring
 
@@ -53,8 +53,9 @@ def forgot(email: str) -> dict[str, Any]:
     return call("POST", "/auth/password/forgot", {"email": email})
 
 
-def reset(email: str, code: str, password: str) -> dict[str, Any]:
-    return call("POST", "/auth/password/reset", {"email": email, "code": code, "password": password})
+def reset(email: str, token: str, password: str) -> dict[str, Any]:
+    """`token` is the one in the mailed link (FakeMailer keeps it as the mail's code)."""
+    return call("POST", "/auth/password/reset", {"token": token, "password": password})
 
 
 def login(email: str = ANA, password: str = PW, ip: str = "1.1.1.1") -> dict[str, Any]:
@@ -198,17 +199,17 @@ def test_forgot_and_reset_revoke_older_sessions_and_sign_in_here(env: Env) -> No
     assert login()["http"] == 401 and login(password=new_pw)["http"] == 200
 
 
-def test_a_reset_code_cannot_be_reused_or_guessed(env: Env) -> None:
+def test_a_reset_link_cannot_be_reused_or_guessed(env: Env) -> None:
     verified_account(env)
     call("POST", "/auth/password/forgot", {"email": ANA})
-    code = mailer().last_code(ANA)
-    body = {"email": ANA, "code": code, "password": "una contraseña nueva"}
+    token = mailer().last_code(ANA)
+    body = {"token": token, "password": "una contraseña nueva"}
     assert call("POST", "/auth/password/reset", body)["http"] == 200
     assert call("POST", "/auth/password/reset", {**body, "password": "otra contraseña nueva"})["http"] == 400
     call("POST", "/auth/password/forgot", {"email": ANA})
     for _ in range(5):
-        assert call("POST", "/auth/password/reset", {**body, "code": "000000x"})["http"] == 400
-    assert call("POST", "/auth/password/reset", {**body, "code": mailer().last_code(ANA)})["http"] == 400
+        assert call("POST", "/auth/password/reset", {**body, "token": token[:-1] + "x"})["http"] == 400
+    assert call("POST", "/auth/password/reset", {**body, "token": mailer().last_code(ANA)})["http"] == 200
 
 
 def test_a_verify_code_does_not_open_a_reset(env: Env) -> None:
@@ -226,7 +227,7 @@ def test_the_table_holds_no_secret_in_clear(env: Env) -> None:
     assert PW not in dump and session not in dump
     values = {str(v) for r in rows for v in r.values()}
     assert not {code_a, code_b} & values  # a code is only there as its hash
-    assert {code_hash(ANA, code_b)} <= values
+    assert f"RESET#{sha256_hex(code_b)}" in values
     hashes = [r["passwordHash"] for r in rows if "passwordHash" in r]
     assert len(hashes) == 1 and hashes[0].startswith("scrypt$")
 
