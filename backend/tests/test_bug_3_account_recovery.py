@@ -156,6 +156,8 @@ def test_devices_are_listed_and_the_owner_removes_the_planted_one(env: Env) -> N
     thief = passkey_sign_in(theirs)["session"]
     listed = call("GET", "/me/devices", session=owner)
     assert listed["http"] == 200 and [d["id"] for d in listed["devices"]] == [mine.id, theirs.id]
+    bare = remove_passkey(owner, theirs.id)
+    assert bare["http"] == 403 and bare["error"] == "PROOF_REQUIRED"
     gone = remove_passkey(owner, theirs.id, passkey_proof(mine))
     assert gone["http"] == 200 and [c["id"] for c in gone["account"]["credentials"]] == [mine.id]
     assert call("GET", "/me", session=thief)["http"] == 401  # every other device is signed out
@@ -164,8 +166,6 @@ def test_devices_are_listed_and_the_owner_removes_the_planted_one(env: Env) -> N
     assert remove_passkey(gone["session"], theirs.id, passkey_proof(mine))["http"] == 404
     last = remove_passkey(gone["session"], mine.id, passkey_proof(mine))
     assert last["http"] == 409 and last["error"] == "LAST_ACCESS"
-    bare = remove_passkey(gone["session"], mine.id)
-    assert bare["http"] == 403 and bare["error"] == "PROOF_REQUIRED"
     assert call("GET", "/me/devices")["http"] == 401
 
 
@@ -342,6 +342,8 @@ def test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way
 def test_the_email_is_replaced_through_both_mailboxes(env: Env) -> None:
     session = verified_account(env)
     old_session = login(ANA, PW, ip="2.2.2.2")["session"]
+    assert forgot(ANA)["http"] == 202
+    reset_link = mailer().last_code(ANA)
     new = "ana.nueva@correo.com"
     asked = call("POST", "/me/email/change", {"email": new, "password": NEW_PW, "proof": pw_proof()}, session=session)
     assert asked["http"] == 202 and mailer().sent[-1].to == ANA  # the link goes to the current address
@@ -356,6 +358,7 @@ def test_the_email_is_replaced_through_both_mailboxes(env: Env) -> None:
     assert call("GET", "/me", session=done["session"])["http"] == 200
     assert login(ANA, PW)["http"] == 401 and login(new, NEW_PW)["http"] == 200
     assert call("GET", "/me", session=old_session)["http"] == 401
+    assert reset(ANA, reset_link, "otra clave muy larga 7")["http"] == 400  # a reset link to the old address dies
 
 
 # 2. pending work of a signed-in account dies with its epoch
@@ -653,8 +656,9 @@ def test_only_a_passkey_older_than_the_email_skips_the_mailbox(env: Env) -> None
     assert call("POST", "/me/email/change", body, session=thief)["http"] == 202
     assert not [m for m in mailer().sent if m.to == THIEF] and mailer().sent[-1].to == ANA
     new = "ana.nueva@correo.com"
+    owner = fresh_sign_in(owner_phone)
     body = {"email": new, "password": NEW_PW, "proof": passkey_proof(owner_phone)}
-    mine = call("POST", "/me/email/change", body, session=fresh_sign_in(owner_phone))
+    mine = call("POST", "/me/email/change", body, session=owner)
     assert mine["http"] == 202 and mailer().sent[-1].to == new  # straight to the new address's code
     assert verify(new, mine["pendingId"])["http"] == 200
 
@@ -703,8 +707,8 @@ def test_F3a_a_reset_session_dies_when_the_epoch_moves_right_after_the_reset(
         real(self, *a, **k)
         if not fired:  # between the thief's reset commit and its session write, the owner removes his email
             fired.append(None)
-            proof = {"proof": passkey_proof(owner_phone)}
-            fired[0] = call("POST", "/me/email/remove", proof, session=fresh_sign_in(owner_phone))
+            owner = fresh_sign_in(owner_phone)
+            fired[0] = call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)
 
     monkeypatch.setattr(EmailStore, "reset", reset_then_owner_acts)
     thief = reset(THIEF, link, NEW_PW)
@@ -718,8 +722,9 @@ def test_F3b_a_verify_session_dies_when_the_epoch_moves_right_after_the_link(
     owner_phone, spare = Authenticator(), Authenticator()
     owner = passkey_sign_up(owner_phone, "Ana")["session"]
     assert add_passkey(owner, spare, passkey_proof(owner_phone))["http"] == 200
+    holder = fresh_sign_in(spare)
     body = {"email": THIEF, "password": PW, "proof": passkey_proof(spare)}
-    pending = call("POST", "/me/email", body, session=fresh_sign_in(spare), ip="6.6.6.6")
+    pending = call("POST", "/me/email", body, session=holder, ip="6.6.6.6")
     real, fired = EmailStore.link, []
 
     def link_then_owner_acts(self: EmailStore, *a: Any, **k: Any) -> None:
@@ -751,5 +756,28 @@ def test_F3c_a_removal_session_dies_when_the_epoch_moves_right_after_the_removal
 
     monkeypatch.setattr(AccountStore, "remove_credential", remove_then_another)
     first = remove_passkey(fresh_sign_in(b), b.id, passkey_proof(b))
+    assert fired and fired[0]["http"] == 200
+    assert first["http"] != 200 or call("GET", "/me", session=first["session"])["http"] == 401
+
+
+def test_F3d_an_email_removal_session_dies_when_the_epoch_moves_right_after_it(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner_phone, spare = Authenticator(), Authenticator()
+    owner = passkey_sign_up(owner_phone, "Ana")["session"]
+    assert add_passkey(owner, spare, passkey_proof(owner_phone))["http"] == 200  # both older than the email
+    body = {"email": ANA, "password": PW, "proof": passkey_proof(owner_phone)}
+    assert verify(ANA, call("POST", "/me/email", body, session=owner)["pendingId"])["http"] == 200
+    real, fired = EmailStore.remove_email, []
+
+    def remove_then_another(self: EmailStore, *args: Any) -> None:
+        real(self, *args)
+        if not fired:
+            fired.append(None)
+            fired[0] = remove_passkey(fresh_sign_in(spare), spare.id, passkey_proof(spare))
+
+    monkeypatch.setattr(EmailStore, "remove_email", remove_then_another)
+    owner = fresh_sign_in(owner_phone)
+    first = call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)
     assert fired and fired[0]["http"] == 200
     assert first["http"] != 200 or call("GET", "/me", session=first["session"])["http"] == 401
