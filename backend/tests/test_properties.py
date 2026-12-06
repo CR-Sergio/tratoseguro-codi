@@ -10,6 +10,7 @@ from trato.domain.ledger import LedgerTx
 from trato.domain.model import (
     Actor,
     AwaitingFunds,
+    Cancel,
     Changed,
     Charge,
     ChargeIssued,
@@ -47,7 +48,12 @@ def progress(deal: Deal, n: int) -> list[Move]:
     s = deal.state
     match s:
         case Proposed() | PartiallySigned():
-            return [(Sign(s.terms_hash), "BUYER"), (Sign(s.terms_hash), "SELLER")]
+            return [
+                (Sign(s.terms_hash), "BUYER"),
+                (Sign(s.terms_hash), "SELLER"),
+                (Cancel(), "BUYER"),
+                (Cancel(), "SELLER"),
+            ]
         case AwaitingFunds():
             return [
                 (ChargeIssued(Charge("qr1", "codi://qr1", T0), None), "SYSTEM"),
@@ -65,6 +71,7 @@ def progress(deal: Deal, n: int) -> list[Move]:
 
 NOISE: list[Move] = [
     (Propose(), None),
+    (Cancel(), None),
     (Sign("0" * 64), None),
     (TimerFired("PROPOSAL"), None),
     (TimerFired("FUNDING"), None),

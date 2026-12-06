@@ -64,6 +64,7 @@ AwaitingFunds --ChargeIssued--> AwaitingFunds (QR attached)
 AwaitingFunds --ChargeSettled--> AwaitingFunds (partial) | FundedInPerson (paid in full)
 FundedInPerson --IssueHandoverPass(buyer)--> FundedInPerson --ConfirmHandover(seller scans)--> Settling
 Settling --PayoutConfirmed(each leg)--> Closed
+Proposed | PartiallySigned --Cancel(either party)--> Cancelled (no charge exists, no money moves)
 Timers: Proposed/PartiallySigned -> Expired; AwaitingFunds -> Expired (nothing paid) or Settling
         (refund what was paid); FundedInPerson -> Settling (refund, meetup missed)
 ```

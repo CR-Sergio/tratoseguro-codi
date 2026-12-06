@@ -149,6 +149,7 @@ export const api = {
   join: (dealId, invite, token) => call("POST", dealPath(dealId, "/join"), { token, body: { invite } }),
   get: (dealId, token) => call("GET", dealPath(dealId), { token }),
   sign: (dealId, token, termsHash) => call("POST", dealPath(dealId, "/sign"), { token, body: { termsHash } }),
+  cancel: (dealId, token) => call("POST", dealPath(dealId, "/cancel"), { token, body: {} }),
   issuePass: (dealId, token) => call("POST", dealPath(dealId, "/handover-pass"), { token, body: {} }),
   confirmHandover: (dealId, token, pass) => call("POST", dealPath(dealId, "/handover"), { token, body: { pass } }),
   devPay: (dealId) => call("POST", `/dev/pay/${checked(dealId)}`),

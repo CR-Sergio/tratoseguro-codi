@@ -20,6 +20,8 @@ from trato.domain.edges import public_status
 from trato.domain.ledger import balances
 from trato.domain.model import (
     AwaitingFunds,
+    Cancel,
+    Cancelled,
     Closed,
     ConfirmHandover,
     Deal,
@@ -128,6 +130,8 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
                 "qrImage": qr_image,
                 "expiresAt": s.charge.expires_at,
             }
+    if isinstance(s, Cancelled):
+        out["cancelledBy"], out["cancelledAt"] = s.by, s.at
     if isinstance(s, FundedInPerson):
         out["deadline"], out["passIssued"] = s.meetup_deadline, s.pass_hash is not None
     if isinstance(s, Settling | Closed):
@@ -207,6 +211,8 @@ def _upload_photo(body: dict[str, Any], ip: str) -> dict[str, Any]:
 
 def _join(deal: Deal, body: dict[str, Any], headers: dict[str, str], party: Party | None) -> dict[str, Any]:
     deps = wiring.get()
+    if isinstance(deal.state, Cancelled):
+        return _resp(409, {"error": "CANCELLED", "detail": "this deal was cancelled; nobody pays anything for it"})
     if party == "SELLER":  # the seller's own token or account: opening their own invite must not spend it
         return _resp(403, {"error": "OWN_DEAL", "detail": "you sell this deal; the invite is for the buyer"})
     account_id = session_account(headers)
@@ -255,7 +261,7 @@ def _outcome(result: object, viewer: Party) -> dict[str, Any]:
             raise TypeError(type(result).__name__)
 
 
-_ACTION = re.compile(r"^/deals/([0-9a-f]{32})(?:/(join|sign|handover-pass|handover))?$")
+_ACTION = re.compile(r"^/deals/([0-9a-f]{32})(?:/(join|sign|cancel|handover-pass|handover))?$")
 
 
 def _has_lone_surrogate(value: object) -> bool:
@@ -323,6 +329,8 @@ def _route(event: dict[str, Any]) -> dict[str, Any]:
     extra: dict[str, Any] = {}
     if action == "sign":
         inp = Sign(str(body.get("termsHash", "")))
+    elif action == "cancel":
+        inp = Cancel()
     elif action == "handover-pass":
         pass_token = deps.new_token()
         inp, extra = IssueHandoverPass(pass_hash(pass_token)), {"pass": pass_token}
