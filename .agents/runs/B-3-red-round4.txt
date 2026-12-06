@@ -1,0 +1,48 @@
+# B-3 round 4: new and changed tests at 2e2c344 (before the fix)
+E       assert (200 == 403)
+E       KeyError: 'error'
+E       assert 200 == 401
+E       assert [200, 200, 200, 200, 200] == [403, 403, 403, 403, 403]
+E         
+E         At index 0 diff: 200 != 403
+E         Use -v to get more diff
+E       assert (409 == 403)
+E       assert (200 == 403)
+E       AssertionError: assert (202 == 202 and 'ana.nueva@correo.com' == 'ana@correo.com'
+E         
+E         - ana@correo.com
+E         + ana.nueva@correo.com
+E         ?   ++++++)
+E       assert 404 == 202
+E           TypeError: EmailStore.remove_email() takes 3 positional arguments but 5 were given
+E           assert 200 == 202
+E           assert 202 == 403
+E       assert 200 == 403
+E       assert 202 == 403
+E       assert 200 == 202
+E       AssertionError: assert (not [Mail(to='ladron@correo.com', subject='Tu código de TratoSeguro: 454938', body='Usa este código para confirmar tu correo: 454938\n\nVale 10 minutos y sirve una sola vez. Si tú no lo pediste, ignora este mensaje.', code='454938')])
+E       assert 200 == 202
+E       KeyError: 'pendingId'
+E       assert (200 != 200 or 200 == 401)
+E       assert (200 != 200 or 200 == 401)
+E       assert (200 != 200 or 200 == 401)
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_session_alone_cannot_add_a_passkey_or_an_email
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_proof_is_a_passkey_of_this_account_and_works_once
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_proof_moves_the_sign_count_like_a_sign_in
+FAILED backend/tests/test_bug_3_account_recovery.py::test_password_proofs_are_counted_per_session
+FAILED backend/tests/test_bug_3_account_recovery.py::test_devices_are_listed_and_the_owner_removes_the_planted_one
+FAILED backend/tests/test_bug_3_account_recovery.py::test_the_email_is_removed_only_through_its_mailbox_and_never_as_the_last_way_in
+FAILED backend/tests/test_bug_3_account_recovery.py::test_the_email_is_replaced_through_both_mailboxes
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_pending_email_change_from_before_a_reset_cannot_be_verified
+FAILED backend/tests/test_bug_3_account_recovery.py::test_removing_the_email_and_the_last_passkey_racing_leaves_one[email]
+FAILED backend/tests/test_bug_3_account_recovery.py::test_removing_the_email_and_the_last_passkey_racing_leaves_one[passkey]
+FAILED backend/tests/test_bug_3_account_recovery.py::test_F1a_a_stolen_session_cannot_change_the_email
+FAILED backend/tests/test_bug_3_account_recovery.py::test_F1b_a_stolen_session_cannot_plant_a_passkey_or_drop_the_email
+FAILED backend/tests/test_bug_3_account_recovery.py::test_F1c_a_stolen_passkey_session_cannot_move_the_email_or_her_passkey
+FAILED backend/tests/test_bug_3_account_recovery.py::test_a_thief_with_the_password_cannot_move_or_drop_the_email_and_a_reset_evicts_him
+FAILED backend/tests/test_bug_3_account_recovery.py::test_only_a_passkey_older_than_the_email_skips_the_mailbox
+FAILED backend/tests/test_bug_3_account_recovery.py::test_an_email_link_lasts_an_hour
+FAILED backend/tests/test_bug_3_account_recovery.py::test_F2_a_change_of_email_inherits_which_passkeys_are_older
+FAILED backend/tests/test_bug_3_account_recovery.py::test_F3a_a_reset_session_dies_when_the_epoch_moves_right_after_the_reset
+FAILED backend/tests/test_bug_3_account_recovery.py::test_F3b_a_verify_session_dies_when_the_epoch_moves_right_after_the_link
+FAILED backend/tests/test_bug_3_account_recovery.py::test_F3c_a_removal_session_dies_when_the_epoch_moves_right_after_the_removal

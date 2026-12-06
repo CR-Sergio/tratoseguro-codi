@@ -62,6 +62,12 @@ def login(email: str = ANA, password: str = PW, ip: str = "1.1.1.1") -> dict[str
     return call("POST", "/auth/email/login", {"email": email, "password": password}, ip=ip)
 
 
+def passkey_proof(phone: Authenticator) -> dict[str, Any]:
+    """Adding an email needs a passkey the account already holds, asserted over a sign-in challenge."""
+    opts = call("POST", "/auth/login/options")
+    return {"challengeId": opts["challengeId"], "credential": phone.get(opts["publicKey"]["challenge"], ORIGIN, RP)}
+
+
 def verified_account(env: Env, email: str = ANA, password: str = PW) -> str:
     pending = register(email, password)
     assert pending["http"] == 202
@@ -237,7 +243,7 @@ def test_a_passkey_account_adds_email_and_password_and_signs_in_either_way(env: 
     made = sign_up(env, phone, "Beto")
     session = made["session"]
     assert made["account"]["email"] is None
-    body = {"email": "beto@correo.com", "password": PW}
+    body = {"email": "beto@correo.com", "password": PW, "proof": passkey_proof(phone)}
     pending = call("POST", "/me/email", body, session=session)
     assert pending["http"] == 202 and pending["sent"] is True
     assert login("beto@correo.com")["http"] == 401  # not confirmed yet
@@ -256,10 +262,10 @@ def test_a_passkey_account_adds_email_and_password_and_signs_in_either_way(env: 
 
 def test_adding_a_taken_email_to_a_passkey_account_looks_the_same(env: Env) -> None:
     verified_account(env)
-    session = sign_up(env, Authenticator(), "Beto")["session"]
-    assert (
-        call("POST", "/me/email", {"email": ANA, "password": "otra contraseña larga"}, session=session)["http"] == 202
-    )
+    phone = Authenticator()
+    session = sign_up(env, phone, "Beto")["session"]
+    body = {"email": ANA, "password": "otra contraseña larga", "proof": passkey_proof(phone)}
+    assert call("POST", "/me/email", body, session=session)["http"] == 202
     assert login(password="otra contraseña larga")["http"] == 401
 
 
@@ -323,7 +329,8 @@ def test_re_registering_between_register_and_verify_does_not_swap_the_password(e
 def test_an_email_attached_to_an_attackers_passkey_account_is_not_the_victims_way_in(env: Env) -> None:
     phone = Authenticator()
     attacker = sign_up(env, phone, "Intruso")
-    attached = call("POST", "/me/email", {"email": VIC, "password": ATTACKER_PW}, session=attacker["session"])
+    body = {"email": VIC, "password": ATTACKER_PW, "proof": passkey_proof(phone)}
+    attached = call("POST", "/me/email", body, session=attacker["session"])
     assert attached["http"] == 202  # never verified
     assert forgot(VIC)["http"] == 202
     assert reset(VIC, mailer().last_code(VIC), VICTIM_PW)["http"] == 400  # nothing owns the email: no reset

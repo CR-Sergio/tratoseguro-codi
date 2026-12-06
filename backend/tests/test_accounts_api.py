@@ -195,11 +195,16 @@ def test_add_a_device_then_sign_in_with_it(env: Env) -> None:
     opts = call(env, "POST", "/me/devices/options", session=mine["session"])
     assert [c["id"] for c in opts["publicKey"]["excludeCredentials"]] == [first.id]
     cred = second.create(opts["publicKey"]["challenge"], ORIGIN, RP)
+    proving = call(env, "POST", "/auth/login/options")  # adding a passkey needs one the account already holds
+    proof = {
+        "challengeId": proving["challengeId"],
+        "credential": first.get(proving["publicKey"]["challenge"], ORIGIN, RP),
+    }
     added = call(
         env,
         "POST",
         "/me/devices/verify",
-        {"challengeId": opts["challengeId"], "credential": cred},
+        {"challengeId": opts["challengeId"], "credential": cred, "proof": proof},
         session=mine["session"],
     )
     assert added["http"] == 200 and len(added["account"]["credentials"]) == 2
