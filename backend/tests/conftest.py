@@ -34,7 +34,7 @@ class Env:
     pey: FakePey
     scheduler: FakeScheduler
     clock: list[int]
-    seen: set[str] = field(default_factory=set[str])
+    seen: set[tuple[str, str]] = field(default_factory=set[tuple[str, str]])
 
     def now_s(self) -> int:
         return self.clock[0] // 1000
@@ -56,11 +56,11 @@ class Env:
     def drain(self, deal_id: str) -> int:
         ran = 0
         while True:
-            fresh = [i for i in self.store.outbox_items(deal_id) if i["sk"] not in self.seen]
+            fresh = [i for i in self.store.outbox_items(deal_id) if (deal_id, i["sk"]) not in self.seen]
             if not fresh:
                 return ran
             for item in fresh:
-                self.seen.add(item["sk"])
+                self.seen.add((deal_id, item["sk"]))
                 ser = TypeSerializer()
                 record = {
                     "dynamodb": {"NewImage": {k: ser.serialize(v) for k, v in item.items()}, "SequenceNumber": "1"}
