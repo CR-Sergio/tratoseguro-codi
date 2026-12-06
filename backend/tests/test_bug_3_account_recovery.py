@@ -1398,3 +1398,57 @@ def test_a_reset_removes_every_planted_passkey(env: Env) -> None:
     assert [c["id"] for c in done["account"]["credentials"]] == [k1.id]
     assert passkey_sign_in(t1)["http"] == 401 and passkey_sign_in(t2)["http"] == 401
     assert passkey_sign_in(k1)["http"] == 200
+
+
+# --- round 7 review: a key swapped in during her reset; the recovery generation is fresh, not derived ---
+
+
+def r7_forgot_link(ip: str = "9.9.9.9") -> str:
+    before = len(mailer().sent)
+    assert call("POST", "/auth/password/forgot", {"email": ANA}, ip=ip)["http"] == 202
+    new = [m for m in mailer().sent[before:] if m.to == ANA and m.code]
+    assert new, "no link reached her inbox"
+    return new[-1].code
+
+
+def r7_change_with_older(k: Authenticator, new: str) -> None:
+    s = fresh_sign_in(k)
+    p = call("POST", "/me/email/change", {"email": new, "password": NEW_PW, "proof": passkey_proof(k)}, session=s)
+    assert p["http"] == 202 and "pendingId" in p, p
+    assert verify(new, p["pendingId"])["http"] == 200
+
+
+def test_A5_a_key_swapped_in_during_her_reset_does_not_survive_it(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A password thief, between her reset's read and its write, removes her older key and adds his own: same count."""
+    k1 = Authenticator()
+    owner_with_email(k1)
+    link = r7_forgot_link()
+    real, fired = EmailStore.reset, []
+    y = Authenticator()
+
+    def race(self: EmailStore, *a: Any) -> None:
+        if not fired:
+            fired.append(1)
+            s = login(ANA, PW, ip="6.6.6.6")["session"]
+            fired.append(remove_passkey(s, k1.id, pw_proof())["http"])
+            s = login(ANA, PW, ip="6.6.6.6")["session"]
+            fired.append(add_passkey(s, y, pw_proof())["http"])
+        real(self, *a)
+
+    monkeypatch.setattr(EmailStore, "reset", race)
+    r = reset(ANA, link, NEW_PW)
+    monkeypatch.setattr(EmailStore, "reset", real)
+    assert fired[1:] == [200, 200]
+    assert not (r["http"] == 200 and passkey_sign_in(y)["http"] == 200), "a thief passkey survived a successful reset"
+
+
+def test_A2b_a_second_email_round_trip_also_kills_the_link(env: Env) -> None:
+    """X->Y->X, link sent at X, X->Y->X again: the link stays dead (the generation is fresh, not derived)."""
+    k1 = Authenticator()
+    owner_with_email(k1)
+    r7_change_with_older(k1, "ana2@correo.com")
+    r7_change_with_older(k1, ANA)
+    old = r7_forgot_link()
+    r7_change_with_older(k1, "ana2@correo.com")
+    r7_change_with_older(k1, ANA)
+    assert reset(ANA, old, "otra clave distinta 7")["http"] == 400
