@@ -3,12 +3,13 @@
 import base64
 import json
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from conftest import SECRET, Env
 
 from trato.adapters.aws import PeySecretMissing, parse_pey_secret
+from trato.adapters.fakes import FakePhotoStore
 from trato.adapters.store import VersionConflict
 from trato.adapters.webauthn import WebAuthnError, _client_data
 from trato.adapters.webhooks import sign
@@ -211,9 +212,7 @@ def test_malformed_signed_webhook_is_parked(env: Env) -> None:
 def test_missing_or_null_amount_takes_the_recheck_path(env: Env, amount: str) -> None:
     qr_id = _funded_ready(env)
     env.pey.transactions["t1"] = PeyTransaction("t1", "PAID", mxn_from_decimal(Decimal("100")), qr_id)
-    body = (
-        '{"type": "codi.qr.payment_received", %s "codiQrId": "%s", "transactionId": "t1"}' % (amount, qr_id)
-    ).encode()
+    body = f'{{"type": "codi.qr.payment_received", {amount} "codiQrId": "{qr_id}", "transactionId": "t1"}}'.encode()
     r = _signed(env, body)
     assert r["http"] == 200 and r["result"] == "recheck mismatch", r
     assert _parked(env, "t1")["reason"] == {"S": "RECHECK_MISMATCH"}
@@ -238,7 +237,7 @@ def test_retry_after_failed_create_keeps_the_photo(env: Env, monkeypatch: pytest
         send("POST", "/deals", body)
     status, out = send("POST", "/deals", body)
     assert status == 201, out
-    assert up["sha256"] not in wiring.get().photos.pending  # released once the deal is stored
+    assert up["sha256"] not in cast(FakePhotoStore, wiring.get().photos).pending  # released once the deal is stored
 
 
 # review round 1: the S3 side of sealing
