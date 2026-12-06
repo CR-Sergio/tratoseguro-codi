@@ -12,9 +12,10 @@ import hashlib
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, cast
 
 from trato.adapters.accounts import AccountConflict
+from trato.adapters.store import VersionConflict
 from trato.domain.edges import public_status
 from trato.domain.ledger import balances
 from trato.domain.model import (
@@ -51,9 +52,11 @@ DISCLAIMER = (
 )
 
 
+MAX_TITLE = 80
 MAX_PHOTOS, MAX_PHOTO_BYTES = 6, 1_500_000
 PHOTOS_PER_IP, PHOTO_WINDOW_S = 30, 3600
 _JPEG = b"\xff\xd8\xff"
+_SURROGATE = re.compile("[\ud800-\udfff]")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 _resp = resp
@@ -146,9 +149,12 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         return _SESSION_INVALID
     try:
         amount = parse_mxn(str(body["amount"]))
-        title = str(body["title"]).strip()[:80]
     except (KeyError, MoneyError) as e:
         return _resp(400, {"error": f"bad request: {e}"})
+    raw_title = body.get("title")
+    title = raw_title.strip() if isinstance(raw_title, str) else ""
+    if not title or len(title) > MAX_TITLE:
+        return _resp(400, {"error": "TITLE_INVALID", "detail": f"title: a text of 1 to {MAX_TITLE} characters"})
     photos = body.get("photos", [])
     if (
         not isinstance(photos, list)
@@ -249,15 +255,40 @@ def _outcome(result: object, viewer: Party) -> dict[str, Any]:
 _ACTION = re.compile(r"^/deals/([0-9a-f]{32})(?:/(join|sign|handover-pass|handover))?$")
 
 
+def _has_lone_surrogate(value: object) -> bool:
+    """A lone UTF-16 surrogate is valid JSON text but cannot be encoded as UTF-8, so no string may keep one."""
+    stack: list[object] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _SURROGATE.search(item):
+                return True
+        elif isinstance(item, list):
+            stack.extend(cast("list[object]", item))
+        elif isinstance(item, dict):
+            for k, v in cast("dict[object, object]", item).items():
+                stack.extend((k, v))
+    return False
+
+
 def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
+    try:
+        return _route(event)
+    except VersionConflict:  # lost every retry to concurrent writers: the client refreshes (web/api.js treats 409)
+        return _resp(409, {"error": "VERSION_CONFLICT", "detail": "the deal changed while you acted; try again"})
+
+
+def _route(event: dict[str, Any]) -> dict[str, Any]:
     deps = wiring.get()
     method, path = event["requestContext"]["http"]["method"], event["rawPath"]
     try:
         parsed = json.loads(event.get("body") or "{}")
-    except (json.JSONDecodeError, RecursionError):
+    except (ValueError, RecursionError):  # bad JSON, or an integer literal over 4300 digits
         return _resp(400, {"error": "body is not JSON"})
     if not isinstance(parsed, dict):
         return _resp(400, {"error": "body must be a JSON object"})
+    if _has_lone_surrogate(parsed):
+        return _resp(400, {"error": "body is not valid text"})
     body: dict[str, Any] = parsed
     headers: dict[str, str] = event.get("headers") or {}
     ip = str(event["requestContext"]["http"].get("sourceIp", ""))

@@ -27,12 +27,15 @@ class Mxn:
 
 ZERO = Mxn(0)
 
+MAX_DIGITS = 28  # the default Decimal context rounds past this, silently
 _DECIMAL_STRING = re.compile(r"^-?\d{1,9}(\.\d{1,2})?$")
 
 
 def mxn_from_decimal(value: Decimal) -> Mxn:
     if not value.is_finite():
         raise MoneyError(f"{value} is not a finite amount")
+    if len(value.as_tuple().digits) > MAX_DIGITS or value.adjusted() >= MAX_DIGITS:
+        raise MoneyError("amount has more than 28 significant digits")
     cents = value * 100
     if cents != cents.to_integral_value():
         raise MoneyError(f"{value} has more than two decimals")

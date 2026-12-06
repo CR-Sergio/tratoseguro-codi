@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import json
 from dataclasses import dataclass
@@ -72,6 +74,12 @@ def parse_pey_secret(name: str, raw: str) -> PeySecret:
     api_key, hook = (data.get(k) if isinstance(data, dict) else None for k in ("apiKey", "webhookSecret"))
     if not isinstance(api_key, str) or not api_key or not isinstance(hook, str) or not hook.startswith("whsec_"):
         raise PeySecretMissing(f"Secret {name} needs a non-empty apiKey and a whsec_ webhookSecret. {_fix(name)}")
+    try:
+        key = base64.b64decode(hook.removeprefix("whsec_"), validate=True)
+    except binascii.Error:
+        key = b""
+    if not key:
+        raise PeySecretMissing(f"Secret {name}: webhookSecret must be whsec_ plus a non-empty base64 key. {_fix(name)}")
     return PeySecret(api_key, hook)
 
 

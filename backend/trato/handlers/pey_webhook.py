@@ -2,7 +2,7 @@
 with pey, then apply ChargeSettled once (dedupe on webhook-id AND pey transactionId, in the same
 DynamoDB transaction as the state change).
 
-Status codes: 401 bad signature, 500 when pey or DynamoDB fail (pey retries), 200 otherwise,
+Status codes: 401 bad signature, 400 signed but malformed, 500 when pey or DynamoDB fail (pey retries), 200 otherwise,
 including duplicates and payments we park for ops: a 4xx would make pey retry a fact we already hold.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from decimal import Decimal
 from typing import Any
 
@@ -19,9 +20,18 @@ from trato.domain.money import MoneyError, mxn_from_decimal
 from trato.handlers import wiring
 from trato.service import Applied, NotFound, apply
 
+logger = logging.getLogger(__name__)
+
 
 def _ok(note: str) -> dict[str, Any]:
     return {"statusCode": 200, "body": json.dumps({"result": note})}
+
+
+def _text(payload: dict[str, Any], key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{key} missing")
+    return value
 
 
 def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
@@ -33,10 +43,17 @@ def handler(event: dict[str, Any], _context: object = None) -> dict[str, Any]:
     except WebhookError as e:
         return {"statusCode": 401, "body": json.dumps({"error": str(e)})}
 
-    payload: dict[str, Any] = json.loads(hook.body, parse_float=Decimal)
-    if payload.get("type") != "codi.qr.payment_received":
-        return _ok(f"ignored {payload.get('type')}")
-    qr_id, tx_id = str(payload["codiQrId"]), str(payload["transactionId"])
+    try:
+        payload = json.loads(hook.body, parse_float=Decimal)
+        if not isinstance(payload, dict):
+            raise ValueError("payload is not a JSON object")
+        if payload.get("type") != "codi.qr.payment_received":
+            return _ok(f"ignored {payload.get('type')}")
+        qr_id, tx_id = _text(payload, "codiQrId"), _text(payload, "transactionId")
+        Decimal(str(payload.get("amount")))
+    except (ValueError, ArithmeticError, RecursionError) as e:  # a signed but malformed fact: retrying cannot fix it
+        logger.warning("malformed pey webhook %s: %s", hook.webhook_id, type(e).__name__)
+        return {"statusCode": 400, "body": json.dumps({"error": "malformed webhook"})}
 
     found = deps.store.deal_for_charge(qr_id)
     if found is None:

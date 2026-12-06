@@ -47,6 +47,9 @@ class S3PhotoStore:
                 MetadataDirective="REPLACE",
                 ServerSideEncryption="AES256",
             )
+            self.s3.delete_object(
+                Bucket=self.bucket, Key=f"pending/{sha}.jpg"
+            )  # sealed once: seeing a hash is not owning it
 
     def url(self, sha256: str) -> str:
         return self.s3.generate_presigned_url(
