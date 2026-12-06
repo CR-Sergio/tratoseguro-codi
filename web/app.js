@@ -1137,7 +1137,7 @@ function confirmarCorreo(id, token) {
   drawTabs(null);
   const err = h("p", { class: "error", role: "alert" });
   const go = h("button", { class: "btn btn-principal btn-ancho", type: "button" }, "Confirmar cambio");
-  const body = h("div", { class: "pila" }, h("p", { class: "chico" }, "Confirma el cambio de correo que pediste en tu cuenta. Si no lo pediste, no toques nada y cambia tu contraseña."), err, go);
+  const body = h("div", { class: "pila" }, h("p", { class: "chico" }, "Confirma el cambio de correo que pediste en tu cuenta. Si pediste quitarlo, también quitamos los accesos con huella que se agregaron después de ese correo. Si no lo pediste, no toques nada y cambia tu contraseña."), err, go);
   go.addEventListener("click", async () => {
     err.textContent = "";
     go.disabled = true;
@@ -1148,7 +1148,7 @@ function confirmarCorreo(id, token) {
         return revisaCorreo(id, { email: r.email, pendingId: r.pendingId });
       }
       account.clear(); // removing the email signed out every phone
-      body.replaceChildren(h("p", { class: "aviso aviso-custodia" }, "Listo. Quitamos tu correo y su contraseña. Entra con tu huella."),
+      body.replaceChildren(h("p", { class: "aviso aviso-custodia" }, "Listo. Quitamos tu correo, su contraseña y los accesos agregados después de él. Entra con tu huella."),
         h("a", { class: "btn btn-principal btn-ancho", href: "#/bienvenida" }, "Entrar"));
     } catch (e) {
       err.textContent = authMessage(e);
@@ -1214,9 +1214,9 @@ async function cuenta(id) {
     ? h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"),
         h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, confirmed))),
         h("div", { style: "display:flex;gap:var(--esp-6)" }, changeMail,
-          removeButton("Quitar correo", (proof) => api.removeEmail(proof), "Listo. Quitamos tu correo y su contraseña, y cerramos tu sesión en los demás teléfonos.", mailStep)),
+          removeButton("Quitar correo", (proof) => api.removeEmail(proof), "Listo. Quitamos tu correo, su contraseña y los accesos agregados después de él, y cerramos tu sesión en los demás teléfonos.", mailStep)),
         mailStep,
-        h("p", { class: "chico" }, "Cambiarlo o quitarlo se confirma desde ese correo, con un enlace que te mandamos."))
+        h("p", { class: "chico" }, "Cambiarlo o quitarlo se confirma desde ese correo, con un enlace que te mandamos. Quitarlo también quita los accesos con huella que se agregaron después de ese correo."))
     : addEmailCard(me);
   changeMail.addEventListener("click", () => { changeMail.replaceWith(h("span")); mailStep.replaceChildren(addEmailCard(me, true)); });
   const out = h("button", { class: "btn btn-ancho" }, "Cerrar sesión");

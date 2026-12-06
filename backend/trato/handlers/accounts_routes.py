@@ -270,7 +270,7 @@ def _login_verify(body: Body) -> Response:
 # ---- email and password (docs/design/email-accounts-and-hiding.md, section 1) ----
 LOGIN_WINDOW_S, MAIL_WINDOW_S = 15 * 60, 3600
 LOGIN_PER_EMAIL, LOGIN_PER_IP, MAILS_PER_INBOX, MAILS_PER_IP = 5, 20, 3, 10
-LOGIN_PER_DEVICE, MAILS_PER_INBOX_ALL_IPS = 5, 10
+LOGIN_PER_DEVICE, MAILS_PER_INBOX_ALL_IPS, EMAIL_LINKS_PER_ACCOUNT = 5, 10, 10
 PROOFS_PER_SESSION, MAX_PASSKEYS = 5, 20
 _SENT = resp(202, {"sent": True})
 _TOO_MANY = resp(429, {"error": "RATE_LIMITED", "detail": "Demasiados intentos. Espera un rato e inténtalo de nuevo."})
@@ -333,6 +333,16 @@ def _may_mail(budget: MailBudget, email: str, ip: str) -> MailVerdict:
     if not deps.email.take(f"mail-{budget}-all", inbox, MAILS_PER_INBOX_ALL_IPS, MAIL_WINDOW_S, now_s):
         return "inbox-over"
     return "send"
+
+
+def _may_mail_link(account_id: str, ip: str) -> bool:
+    """Change and removal links count per IP, then per account: only a request with a proof gets here, so strangers
+    registering the address cannot spend this budget (docs/design/account-recovery.md)."""
+    deps = wiring.get()
+    now_s, who = deps.now_ms() // 1000, ip or "unknown"
+    if not deps.email.take("mail-ip", who, MAILS_PER_IP, MAIL_WINDOW_S, now_s):
+        return False
+    return deps.email.take("mail-link", account_id, EMAIL_LINKS_PER_ACCOUNT, MAIL_WINDOW_S, now_s)
 
 
 def _credentials(body: Body) -> tuple[str, str] | Response:
@@ -624,11 +634,12 @@ def _start_change(link: EmailLink, change: NewEmail, ip: str) -> Response:
     return resp(202, {"sent": True, "pendingId": pending_id, "email": change.email})
 
 
-def _drop_email(link: EmailLink) -> str | None:
-    """Remove the email while the epoch is the link's; the new epoch, or None when it moved."""
+def _drop_email(account: Account, link: EmailLink) -> str | None:
+    """Remove the email and the passkeys newer than it while the epoch is the link's and the passkeys are the ones in
+    `account`; the new epoch, or None when either moved."""
     epoch = secrets.token_urlsafe(12)
     try:
-        wiring.get().email.remove_email(link.account_id, link.email, link.epoch, epoch)
+        wiring.get().email.remove_email(account, link.email, link.epoch, epoch)
     except AccountConflict:
         return None
     return epoch
@@ -638,11 +649,15 @@ def _mail_email_link(link: EmailLink, ip: str) -> Response:
     """Only the current mailbox confirms moving or dropping it: a thief with the password but not the mailbox
     cannot, and the owner learns someone tried."""
     deps = wiring.get()
-    if _may_mail("signup", link.email, ip) != "send":
+    if not _may_mail_link(link.account_id, ip):
         return _TOO_MANY
     token = secrets.token_urlsafe(32)
     deps.email.put_email_link(token, link, deps.now_ms() // 1000)
-    what = "quitar este correo" if link.change is None else f"cambiar este correo por {mask_email(link.change.email)}"
+    what = (
+        "quitar este correo y los accesos con huella que se agregaron después de él"
+        if link.change is None
+        else f"cambiar este correo por {mask_email(link.change.email)}"
+    )
     _mail(
         link.email,
         "Confirma el cambio de correo de TratoSeguro",
@@ -670,19 +685,21 @@ def _change_email(account: Account, epoch: str, token: str, body: Body, ip: str)
 
 
 def _remove_email(account: Account, epoch: str, token: str, body: Body, ip: str) -> Response:
-    """The email and its password leave the account; every other device is signed out. Not the last way in."""
+    """The email, its password and the passkeys added after it leave the account; every other device is signed out.
+    Refused when no passkey is older than the email: nothing would be left to get in."""
     deps = wiring.get()
     if account.email is None:
         return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta ya no tiene correo."})
-    if not account.credentials:
-        return resp(409, {"error": "LAST_ACCESS", "detail": "Es tu única forma de entrar. Agrega tu huella antes."})
+    if not any(c.id in account.email_keeps for c in account.credentials):
+        detail = "Es tu única forma de entrar: tus huellas se agregaron después del correo y se irían con él."
+        return resp(409, {"error": "LAST_ACCESS", "detail": detail})
     proven = _proof(account, token, body)
     if not isinstance(proven, Proven):
         return proven
     link = EmailLink(account.id, epoch, account.email, None)
     if not _older_than_email(account, proven):
         return _mail_email_link(link, ip)
-    new_epoch = _drop_email(link)
+    new_epoch = _drop_email(account, link)
     fresh = None if new_epoch is None else deps.accounts.get(account.id)
     return _RETRY if new_epoch is None or fresh is None else _start_session(fresh, epoch=new_epoch)
 
@@ -699,7 +716,7 @@ def _email_confirm(body: Body, ip: str) -> Response:
         return _BAD_EMAIL_LINK
     if link.change is not None:
         return _start_change(link, link.change, ip)
-    return _BAD_EMAIL_LINK if _drop_email(link) is None else resp(200, {"removed": True})
+    return _BAD_EMAIL_LINK if _drop_email(account, link) is None else resp(200, {"removed": True})
 
 
 def _logout(headers: dict[str, str]) -> Response:

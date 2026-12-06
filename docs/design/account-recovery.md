@@ -20,6 +20,10 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
    alone a thief changed or removed the email, or added a passkey and then removed the email, and the owner had no
    way back. A change of email recomputed `emailKeeps`, so a planted passkey counted as older than the new email.
    Reset and email verify issued their session at the epoch read after their write, not the one they wrote.
+7. (review of round 4) Removing the email cleared `emailKeeps` but kept every passkey, so the next first email
+   counted a planted passkey as older. The owner who dropped a stolen mailbox with her older passkey (the designed
+   escape) left the thief's passkey in; he linked his own email and removed hers. Strangers registering her address
+   from four IPs also spent the budget of her change and removal links.
 
 ## Rules
 
@@ -49,6 +53,12 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   as it is, never recomputed, so a passkey planted before the change still counts as newer. Ids of removed
   passkeys may stay in it: a removed credential is gone and a new registration gets a new id. A thief who links
   his own email and resets through it cannot remove the owner's older passkeys.
+- **Removing the email removes what is newer than it.** Dropping the email removes every passkey not in
+  `emailKeeps`, in the same conditional write (epoch and passkey count unchanged since the read), exactly as a reset
+  does, and rotates the epoch. Every passkey left is then older than any email the account had, so the next first
+  email recomputing `emailKeeps` from all current passkeys is consistent: a planted passkey cannot outlive the email
+  it was planted under. An account whose passkeys are all newer than its email (it started with the email) cannot
+  drop it: `409 LAST_ACCESS`, since nothing would be left to get in.
 - **A session at the epoch it was proven in.** Reset, email verify and passkey removal issue their session at
   the epoch their own conditional write set (or, for verify of a new email, checked), never at one read after
   it, so the owner rotating the epoch in between kills it.
@@ -58,8 +68,8 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   checked against, so an add racing a reset loses. Removing a passkey or the email is conditional on the
   epoch it read and rotates it, so two removals racing cannot both pass the last-way-in check.
 - **Email in Cuenta.** Cuenta shows the linked email (masked) and when it was confirmed.
-  `POST /me/email/remove {proof}` mails the link (`409 LAST_ACCESS` with no passkey); confirming removes the email
-  and its password. `POST /me/email/change {email, password, proof}` mails the link; confirming mails a code to
+  `POST /me/email/remove {proof}` mails the link (`409 LAST_ACCESS` with no passkey older than the email); confirming
+  removes the email, its password and the passkeys newer than it. Cuenta says so before the proof is asked. `POST /me/email/change {email, password, proof}` mails the link; confirming mails a code to
   the new address, whose verify replaces the old one. Both rotate the epoch when they take effect.
 - **List and remove.** `GET /me/devices` lists passkeys; `POST /me/devices/remove {id, proof}`
   removes one, rotates the epoch (every other device is signed out) and returns a new session for
@@ -72,8 +82,10 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   over those the caller gets `429`. Per inbox across IPs (10 an hour) a reset answers the same `202` and
   sends nothing, since the inbox already holds valid links; sign-up answers `429`. Known and unknown emails
   spend the same budgets and get the same answers.
+- **Change and removal links** count per IP (the shared 10) and per account (10 an hour), never per inbox: the
+  request carries a proof, so strangers registering the address cannot spend them.
 - **What a stranger can still do to sign-up.** With four IPs he can spend an inbox's 10 sign-up mails for an
-  hour, so the owner's email sign-up (and `/me/email`) gets `429` until the hour ends. He cannot burn her
+  hour, so the owner's email sign-up (and `/me/email`, and the code to a new address) gets `429` until the hour ends. He cannot burn her
   code: it belongs to her own `pendingId`, which only her browser knows. She can still create the account
   with a passkey, which needs no mail, and add the email later. Acceptable for a demo; nothing is lost.
 - **Sign count.** A count that does not increase is a clone signal and the sign-in is refused, a drop
@@ -90,7 +102,7 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
 | `SESSION#<sha256>` | `META` | `epoch` |
 | `EMAILCHG#<sha256(token)>` | `META` | `accountId`, `epoch`, `email` (current), `newEmail?` + `passwordHash?` (a change), `ttl` (1 hour) |
 | `DEVICE#<sha256>` | `META` | `accountId`, `epoch`, `ttl` (180 days) |
-| `RATE#…` | | `mail-reset`, `mail-signup` keyed by inbox and IP, `mail-reset-all`, `mail-signup-all`; `proof` per session |
+| `RATE#…` | | `mail-reset`, `mail-signup` keyed by inbox and IP, `mail-reset-all`, `mail-signup-all`; `mail-link` per account; `proof` per session |
 
 A missing `epoch` reads as `""`, so rows written before this change stay valid.
 
@@ -120,6 +132,7 @@ A stranger with many IPs can still spend the per-inbox caps for an hour: the res
 nothing, the sign-up ones are above. A phone that never signed in has no device token, so 5 wrong passwords
 from anyone still hold its correct password at `429` for 15 minutes; the owner can still recover by mail.
 Someone with the password (or a passkey) and a session can add a passkey; a reset by mail removes it when it is
-newer than the first email. Someone with one of the owner's passkeys has the account: a passkey is full proof.
+newer than the first email. Someone with one of the owner's passkeys has the account: a passkey is full proof. An account that started with its
+email cannot drop it, even after adding a passkey: that passkey is newer than the email and would leave with it.
 Someone with the password can fill the owner's inbox with confirmation links, within the mail budgets. Confirming a
 removal rotates the epoch, so the phone that asked signs in again with its passkey.

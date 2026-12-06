@@ -178,22 +178,31 @@ class EmailStore:
             }
         }
 
-    def remove_email(self, account_id: str, email: str, epoch: str, new_epoch: str) -> None:
-        """The email and its password leave the account, the epoch rotates to `new_epoch`. Only while the epoch is
-        still `epoch`: every removal of a passkey rotates it, so the passkey the caller saw is still there.
-        AccountConflict otherwise."""
+    def remove_email(self, account: Account, email: str, epoch: str, new_epoch: str) -> None:
+        """The email and its password leave the account with every passkey registered after it, as a reset removes
+        them, and the epoch rotates to `new_epoch`. What stays is older than the email, so the next first email may
+        count every passkey as older. Only while the epoch is still `epoch` and the passkeys are the ones in
+        `account`. AccountConflict otherwise."""
+        removed = [c for c in account.credentials if c.id not in account.email_keeps]
+        kept = [_cred_item(c) for c in account.credentials if c.id in account.email_keeps]
         same, values = epoch_is(epoch)
-        ops = [
-            self._delete_email(email, account_id),
+        ops: list[dict[str, Any]] = [
+            self._delete_email(email, account.id),
             {
                 "Update": {
                     "TableName": self.table,
-                    "Key": _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
-                    "UpdateExpression": "REMOVE email, emailAt, emailKeeps SET epoch = :new",
-                    "ConditionExpression": f"email = :e AND {same}",
-                    "ExpressionAttributeValues": _item({":new": new_epoch, ":e": email, **values}),
+                    "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
+                    "UpdateExpression": "REMOVE email, emailAt, emailKeeps SET epoch = :new, credentials = :kept",
+                    "ConditionExpression": f"email = :e AND size(credentials) = :n AND {same}",
+                    "ExpressionAttributeValues": _item(
+                        {":new": new_epoch, ":e": email, ":kept": kept, ":n": len(account.credentials), **values}
+                    ),
                 }
             },
+            *(
+                {"Delete": {"TableName": self.table, "Key": _item({"pk": f"CRED#{c.id}", "sk": "META"})}}
+                for c in removed
+            ),
         ]
         self._transact(ops)
 
