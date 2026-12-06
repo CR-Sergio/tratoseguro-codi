@@ -1468,7 +1468,7 @@ async function join(dealId, invite) {
         face("CANCELLED", "candado-grande"), badge("CANCELLED"),
         h("h1", {}, "Este trato se canceló"),
         h("p", { class: "aviso aviso-alerta" }, h("b", {}, "No pagues nada para este trato. "),
-          "Quien vende lo canceló y la invitación ya no funciona. No se movió dinero."),
+          "La invitación ya no funciona y no se movió dinero."),
         h("a", { class: "btn btn-principal btn-ancho", href: "#/" }, "Ir a Inicio")));
     }
     if (e.code !== "INVITE_USED") return renderError(e);

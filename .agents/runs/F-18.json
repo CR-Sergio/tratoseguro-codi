@@ -1,25 +1,25 @@
 {
   "id": "F-18",
-  "sha": "f8a3f1632cb371565025e5f028dfb034d6b46b53",
+  "sha": "c15c12ca97fc1fa82b5a07ce8e38109bdc2ba1b3",
   "branch": "agent/F-18-cancel-before-paying",
-  "createdAt": "2026-12-06T22:45:26.351Z",
+  "createdAt": "2026-12-06T23:24:21.349Z",
   "commands": [
     {
       "cmd": "pnpm check:fast",
       "exitCode": 0,
-      "outputSha256": "d2a15acb20a1074d4242b0dddf6b3b27c08c9ea84c345e336ca01843c044b511",
+      "outputSha256": "95851d860530fd9b3f0a948fc767a75477ec3e65c38fbbfe26fffcacc754fdc0",
       "log": ".agents/runs/F-18/cmd-0.log"
     },
     {
       "cmd": "pnpm check:full",
       "exitCode": 0,
-      "outputSha256": "6116446351805d3d0294fee8abf7ee2c2ac837db8e82e2bc6b5d5d89afd01aea",
+      "outputSha256": "f83de14ee0e9622abdb4bd7b0fb827b33f22826a1d0348da4b774aef1e1478b6",
       "log": ".agents/runs/F-18/cmd-1.log"
     },
     {
       "cmd": "python3 .claude/skills/verify/drive.py pay-release --out .agents/runs/F-18-verify",
       "exitCode": 0,
-      "outputSha256": "e5cb66b55eb901d9e4219b701dbc7da5f7bb19ec523072316e3defcd656f0d18",
+      "outputSha256": "1efcb9eff966c0b2fa15fc2a46a2565e836c845a55027cb465cfd8ad8bfca1d2",
       "log": ".agents/runs/F-18/cmd-2.log"
     }
   ],
