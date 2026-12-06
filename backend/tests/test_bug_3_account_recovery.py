@@ -1452,3 +1452,30 @@ def test_A2b_a_second_email_round_trip_also_kills_the_link(env: Env) -> None:
     r7_change_with_older(k1, "ana2@correo.com")
     r7_change_with_older(k1, ANA)
     assert reset(ANA, old, "otra clave distinta 7")["http"] == 400
+
+
+def test_a_newer_key_swapped_in_during_a_reset_leaves_no_lookup_row(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A password thief swaps one newer key for another between the reset's read and its write: the reset retries,
+    removes the swapped-in key too, and leaves no CRED# row pointing at the account."""
+    k1, k2, y = Authenticator(), Authenticator(), Authenticator()
+    owner_with_email(k1)
+    s = login(ANA, PW, ip="7.7.7.7")["session"]
+    assert add_passkey(s, k2, pw_proof())["http"] == 200
+    link = r7_forgot_link()
+    real, fired = EmailStore.reset, []
+
+    def race(self: EmailStore, *a: Any) -> None:
+        if not fired:
+            fired.append(1)
+            t = login(ANA, PW, ip="6.6.6.6")["session"]
+            fired.append(remove_passkey(t, k2.id, pw_proof())["http"])
+            t = login(ANA, PW, ip="6.6.6.6")["session"]
+            fired.append(add_passkey(t, y, pw_proof())["http"])
+        real(self, *a)
+
+    monkeypatch.setattr(EmailStore, "reset", race)
+    assert reset(ANA, link, NEW_PW)["http"] == 200
+    assert fired[1:] == [200, 200]
+    assert passkey_sign_in(y)["http"] == 401
+    db = wiring.get().store.db
+    assert "Item" not in db.get_item(TableName="t", Key=_item({"pk": f"CRED#{y.id}", "sk": "META"}))
