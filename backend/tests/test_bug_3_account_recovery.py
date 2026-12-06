@@ -4,8 +4,8 @@ failed on da44618 (the review of round 2); each one in "round 4" failed on 2e2c3
 attacks are F1 to F3); each one in "round 5" but M1 failed on 74d486e (the review of round 4; M1 guards
 `_remove_device` writing against the account read with its session); each one in "round 6" but S11 and the
 clearing guard failed on da9f2e1 (the review of round 5); in "round 7", R3, R4, R5, R5b and the link whose email
-leaves the account failed on 95b79cc (the review of round 6), the rest guard what the fix keeps. No session, however new, changes how anyone gets in:
-every such step carries a proof."""
+leaves the account failed on 95b79cc (the review of round 6), the rest guard what the fix keeps. No session, however
+new, changes how anyone gets in: every such step carries a proof."""
 
 import copy
 import re
