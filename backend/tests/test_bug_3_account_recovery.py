@@ -2,9 +2,11 @@
 Design: docs/design/account-recovery.md. Each test up to "round 3" failed on 521e4f4; each one in "round 3"
 failed on da44618 (the review of round 2); each one in "round 4" failed on 2e2c344 (the review of round 3, whose
 attacks are F1 to F3); each one in "round 5" but M1 failed on 74d486e (the review of round 4; M1 guards
-`_remove_device` writing against the account read with its session). No session, however new, changes how anyone
-gets in: every such step carries a proof."""
+`_remove_device` writing against the account read with its session); each one in "round 6" but S11 and the
+clearing guard failed on da9f2e1 (the review of round 5). No session, however new, changes how anyone gets in:
+every such step carries a proof."""
 
+import copy
 import re
 from typing import Any
 
@@ -19,7 +21,7 @@ from test_webauthn import stored_of
 from trato.adapters.accounts import AccountStore
 from trato.adapters.email_accounts import EmailStore
 from trato.adapters.store import _item
-from trato.adapters.webauthn import WebAuthnError
+from trato.adapters.webauthn import WebAuthnError, b64url_decode
 from trato.handlers import accounts_routes, wiring
 
 ANA = "ana@correo.com"
@@ -982,3 +984,140 @@ def test_dropping_the_email_never_deletes_an_email_row_of_another_account(env: E
     assert call("POST", "/me/email/remove", {"proof": passkey_proof(owner_phone)}, session=owner)["http"] == 409
     row = store.get(ANA)
     assert row is not None and row.account_id == "another-account"
+
+
+# ---- round 6: the review of round 5 ----
+def _plant_on_k1s_id(k1: Authenticator) -> tuple[Authenticator, dict[str, Any]]:
+    """The thief knows the password, not the mailbox. He removes the owner's older passkey with a password proof and
+    registers his own key under its credential id: an authenticator picks its own id."""
+    thief = login(ANA, PW, ip="6.6.6.6")["session"]
+    assert remove_passkey(thief, k1.id, pw_proof())["http"] == 200
+    planted = Authenticator()
+    planted.credential_id = b64url_decode(k1.id)
+    return planted, add_passkey(login(ANA, PW, ip="6.6.6.6")["session"], planted, pw_proof())
+
+
+def _keeps(session_or_id: str) -> tuple[str, ...]:
+    account = wiring.get().accounts.get(session_or_id)
+    assert account is not None
+    return account.email_keeps
+
+
+def _seed_keeps(aid: str, ids: list[str]) -> None:
+    """An account row as round 5 left it: `emailKeeps` may still list passkeys that were removed."""
+    store = wiring.get().accounts
+    store.db.update_item(
+        TableName=store.table,
+        Key=_item({"pk": f"ACCOUNT#{aid}", "sk": "META"}),
+        UpdateExpression="SET emailKeeps = list_append(emailKeeps, :x)",
+        ExpressionAttributeValues=_item({":x": ids}),
+    )
+
+
+# S2, S3. an id in `emailKeeps` names a key that still exists; a removed one's id cannot come back
+def test_S2_a_key_planted_under_a_removed_older_passkeys_id_does_not_survive_her_reset(env: Env) -> None:
+    k1 = Authenticator()
+    owner_with_email(k1)
+    planted, _ = _plant_on_k1s_id(k1)
+    owner_resets()
+    assert passkey_sign_in(planted)["http"] == 401
+
+
+def test_S3_a_key_planted_under_a_removed_older_passkeys_id_cannot_drop_her_email(env: Env) -> None:
+    k1 = Authenticator()
+    aid = account_id(owner_with_email(k1))
+    planted, _ = _plant_on_k1s_id(k1)
+    thief = passkey_sign_in(planted)
+    if thief["http"] == 200:
+        call("POST", "/me/email/remove", {"proof": passkey_proof(planted)}, session=thief["session"])
+    account = wiring.get().accounts.get(aid)
+    assert account is not None and account.email == ANA
+
+
+def test_S3b_after_that_attempt_the_owner_still_gets_back_in(env: Env) -> None:
+    k1 = Authenticator()
+    owner_with_email(k1)
+    planted, _ = _plant_on_k1s_id(k1)
+    thief = passkey_sign_in(planted)
+    if thief["http"] == 200:
+        call("POST", "/me/email/remove", {"proof": passkey_proof(planted)}, session=thief["session"])
+    assert owner_can_get_in(k1)
+
+
+def test_removing_a_passkey_also_removes_its_id_from_the_keys_older_than_the_email(env: Env) -> None:
+    k1, k2 = Authenticator(), Authenticator()
+    s = owner_with_email(k1)
+    assert add_passkey(s, k2, passkey_proof(k1))["http"] == 200
+    aid = account_id(s)
+    assert _keeps(aid) == (k1.id,)
+    assert remove_passkey(fresh_sign_in(k2), k1.id, passkey_proof(k2))["http"] == 200
+    assert _keeps(aid) == ()
+
+
+def test_an_id_still_listed_as_older_than_the_email_cannot_be_registered_again(env: Env) -> None:
+    k1 = Authenticator()
+    s = owner_with_email(k1)
+    aid, gone = account_id(s), Authenticator()
+    _seed_keeps(aid, [gone.id])  # a removed passkey round 5 left in the list
+    refused = add_passkey(s, gone, passkey_proof(k1))
+    assert refused["http"] == 409 and refused["error"] == "CREDENTIAL_EXISTS"
+    assert [c.id for c in (wiring.get().accounts.get(aid) or pytest.fail()).credentials] == [k1.id]
+
+
+# S1. dropping the email with a passkey keeps the sign count its proof just wrote
+def test_S1_dropping_the_email_with_a_passkey_keeps_the_count_its_proof_wrote(env: Env) -> None:
+    k1 = Authenticator()
+    s = owner_with_email(k1)
+    clone = copy.deepcopy(k1)  # a copy of the key taken now, at the same counter
+    gone = call("POST", "/me/email/remove", {"proof": passkey_proof(k1)}, session=s)
+    assert gone["http"] == 200, gone
+    assert passkey_sign_in(clone)["http"] == 401  # replays the count the owner just used
+    assert passkey_sign_in(k1)["http"] == 200
+
+
+def test_dropping_the_email_clears_which_passkeys_were_older(env: Env) -> None:
+    k1 = Authenticator()
+    s = owner_with_email(k1)
+    gone = call("POST", "/me/email/remove", {"proof": passkey_proof(k1)}, session=s)
+    assert gone["http"] == 200
+    assert _keeps(account_id(gone["session"])) == ()
+
+
+# S8. her reset gives the owner back her link budget
+def test_S8_a_password_holder_spending_the_link_budget_does_not_outlast_her_reset(env: Env) -> None:
+    owner_with_email(Authenticator())
+    for i in range(10):
+        thief = login(ANA, PW, ip=f"6.6.{i}.6")["session"]
+        call("POST", "/me/email/remove", {"proof": pw_proof()}, session=thief, ip=f"6.6.{i}.6")
+    owner_resets()
+    s = login(ANA, NEW_PW, ip="9.9.9.9")["session"]
+    body = {"email": "nuevo@correo.com", "password": NEW_PW, "proof": pw_proof(NEW_PW)}
+    assert call("POST", "/me/email/change", body, session=s, ip="9.9.9.9")["http"] == 202
+
+
+# S11. LAST_ACCESS reads the passkeys the account holds, not only the ids listed as older
+def test_S11_with_the_older_passkey_gone_the_email_stays(env: Env) -> None:
+    k1, k2 = Authenticator(), Authenticator()
+    s = owner_with_email(k1)
+    assert add_passkey(s, k2, passkey_proof(k1))["http"] == 200
+    gone = remove_passkey(fresh_sign_in(k2), k1.id, passkey_proof(k2))
+    assert gone["http"] == 200
+    r = call("POST", "/me/email/remove", {"proof": pw_proof()}, session=gone["session"])
+    if r["http"] == 202:
+        confirm_link(ANA)
+    assert passkey_sign_in(k2)["http"] == 200 or login(ANA, PW)["http"] == 200, "no way in left"
+    assert r["http"] == 409 and r["error"] == "LAST_ACCESS"
+
+
+def test_S11b_an_older_id_listed_for_a_removed_passkey_does_not_let_the_email_go(env: Env) -> None:
+    k1, k2 = Authenticator(), Authenticator()
+    s = owner_with_email(k1)
+    assert add_passkey(s, k2, passkey_proof(k1))["http"] == 200
+    s = fresh_sign_in(k2)
+    aid = account_id(s)
+    assert remove_passkey(s, k1.id, passkey_proof(k2))["http"] == 200
+    _seed_keeps(aid, [k1.id])  # as round 5 left it
+    s = fresh_sign_in(k2)
+    r = call("POST", "/me/email/remove", {"proof": pw_proof()}, session=s)
+    assert r["http"] == 409 and r["error"] == "LAST_ACCESS"
+    assert "Cambiar correo" in r["detail"]
