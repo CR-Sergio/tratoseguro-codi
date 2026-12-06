@@ -852,6 +852,28 @@ def test_dropping_the_email_through_its_mailbox_also_removes_the_newer_passkeys(
     assert passkey_sign_in(thief_phone)["http"] == 401
     owner = fresh_sign_in(owner_phone)
     assert [d["id"] for d in call("GET", "/me/devices", session=owner)["devices"]] == [owner_phone.id]
+    assert wiring.get().accounts.account_for_credential(thief_phone.id) is None  # its row went with it
+
+
+def test_a_removal_link_confirmed_while_a_reset_lands_removes_nothing(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reset keeps the passkey count (hers is older than the email) but moves the epoch: the link dies."""
+    owner_phone = Authenticator()
+    owner = owner_with_email(owner_phone)
+    assert call("POST", "/me/email/remove", {"proof": pw_proof()}, session=owner)["http"] == 202
+    link = mailer().last_code(ANA)
+    real, fired = EmailStore.remove_email, []
+
+    def reset_then_remove(self: EmailStore, *args: Any) -> None:
+        if not fired:
+            fired.append(owner_resets())
+        real(self, *args)
+
+    monkeypatch.setattr(EmailStore, "remove_email", reset_then_remove)
+    late = call("POST", "/auth/email/confirm", {"token": link})
+    assert fired and late["http"] == 400
+    assert login(ANA, NEW_PW)["http"] == 200
 
 
 def test_a_passkey_added_while_the_email_is_dropped_is_not_left_half_removed(
