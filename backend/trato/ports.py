@@ -8,6 +8,8 @@ from typing import Literal, Protocol
 from trato.domain.model import PayoutLeg, TimerKind
 from trato.domain.money import Mxn
 
+PEY_MIN_QR_S = 360  # pey stretches a shorter QR expiration to this
+
 
 @dataclass(frozen=True, slots=True)
 class CreatedQr:
@@ -70,6 +72,10 @@ class PhotoStore(Protocol):
 
     def seal(self, sha256s: tuple[str, ...]) -> None:
         """Copy each pending photo to its permanent place. Raises PhotoUnknown, changing nothing, if any is missing."""
+        ...
+
+    def release(self, sha256s: tuple[str, ...]) -> None:
+        """Delete the pending copies once the deal that sealed them is stored: a hash is sealed by one deal only."""
         ...
 
     def url(self, sha256: str) -> str:

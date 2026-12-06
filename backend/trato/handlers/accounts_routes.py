@@ -34,7 +34,7 @@ from trato.adapters.webauthn import (
     verify_registration,
 )
 from trato.domain.edges import can_hold_money, public_status
-from trato.domain.ledger import balances, hold
+from trato.domain.ledger import balances, hold, late_funds, payable
 from trato.domain.model import Closed, Expired
 from trato.domain.money import ZERO, Mxn, to_decimal_string
 from trato.handlers import wiring
@@ -771,6 +771,13 @@ def _my_deals(account_id: str, hidden: bool = False) -> list[Body]:
 _DEAL_PATH = re.compile(r"^/me/deals/([0-9a-f]{32})/(hide|unhide)$")
 
 
+def _holds_balance(deal_id: str) -> bool:
+    """True while the deal's ledger holds money for anyone: escrow, late funds, or a payable to either party."""
+    deps = wiring.get()
+    owned = {hold(deal_id), late_funds(deal_id), payable(deal_id, "BUYER"), payable(deal_id, "SELLER")}
+    return any(amount != ZERO for account, amount in balances(deps.store.ledger(deal_id)).items() if account in owned)
+
+
 def _hide(account_id: str, deal_id: str, hide: bool) -> Response:
     """Hide or unhide one deal for this account only. The deal, its ledger and the other party are untouched.
     If money arrives right after the check, the version moves and the deal shows again by itself."""
@@ -779,7 +786,7 @@ def _hide(account_id: str, deal_id: str, hide: bool) -> Response:
     if loaded is None or not any(link.deal_id == deal_id for link in deps.accounts.linked_deals(account_id)):
         return resp(404, {"error": "DEAL_NOT_FOUND", "detail": "this deal is not in your account"})
     deal = loaded[0]
-    if hide and can_hold_money(deal.state):
+    if hide and (can_hold_money(deal.state) or _holds_balance(deal_id)):
         return resp(409, {"error": "MONEY_HELD", "detail": "No puedes ocultar un trato mientras hay dinero en juego"})
     if hide:
         deps.accounts.hide(account_id, deal_id, deal.version, deps.now_ms())

@@ -1,0 +1,43 @@
+{
+  "id": "B-2",
+  "sha": "43722fc2c7e030cfe0395101607b29a33d1930e2",
+  "branch": "agent/B-2-input-boundary",
+  "createdAt": "2026-12-06T01:05:32.467Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "1903c737c4ae73c3fb734fabb90f3cdd67b4d27d9f5e9a2fd5f680cb40fd4075",
+      "log": ".agents/runs/B-2/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "d358cddbc82ab9d36d518063e6cc93646f09d41c5fb3d7fb3f1e2c46c115561d",
+      "log": ".agents/runs/B-2/cmd-1.log"
+    }
+  ],
+  "bug": {
+    "test": "backend/tests/test_bug_2_input_boundary.py",
+    "base": "521e4f4a03dd073508fa12f180c99cc98e724341",
+    "before": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_2_input_boundary.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-2-fail-1796519124253.xml\"",
+      "exitCode": 1,
+      "outputSha256": "bb0726834d5cb99390e4dcd6a43fa62326bd7883fd4ec0b2b5904b98be603c67",
+      "log": ".agents/runs/B-2/fail.log",
+      "failed": 39,
+      "passed": 4,
+      "suitesNotLoaded": 0
+    },
+    "after": {
+      "cmd": ".venv/bin/pytest backend/tests/test_bug_2_input_boundary.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-2-pass-1796519129012.xml\"",
+      "exitCode": 0,
+      "outputSha256": "3e9a2c9a3ea172755b9eb7973740b0c38fc1a540b9ae2ca1e11c8c4001762e0f",
+      "log": ".agents/runs/B-2/pass.log",
+      "failed": 0,
+      "passed": 43,
+      "suitesNotLoaded": 0
+    }
+  },
+  "ok": true
+}

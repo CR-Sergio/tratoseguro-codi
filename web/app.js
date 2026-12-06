@@ -1,6 +1,6 @@
 // TratoSeguro web app. One screen per (deal state, your role), picked from the SCREENS table, so a new
 // state is one new row, not another branch scattered across the file. No build step: plain ES modules.
-import { api, sessions, account, passkeys, passkeysSupported, claimLocalDeals, getConfig, ApiError, parseAmount, formatMxn } from "./api.js";
+import { api, sessions, account, passkeys, passkeysSupported, claimLocalDeals, getConfig, ApiError, parseAmount, formatMxn, isDealId, isInvite, whenSessionEnds } from "./api.js";
 
 const app = document.getElementById("app");
 const POLL_MS = 3000;
@@ -101,6 +101,7 @@ function stopLive() {
 }
 
 async function act(button, fn) {
+  if (button?.disabled) return; // a second tap while the first is still on its way
   if (button) button.disabled = true;
   try {
     await fn();
@@ -112,36 +113,83 @@ async function act(button, fn) {
   if (live) await refresh(true);
 }
 
+const MESSAGES = {
+  NETWORK: null, // the client already words this one in Spanish
+  PASSKEY_CANCELLED: null,
+  // account access (B-3): the server already words these in Spanish, with the next step
+  LAST_ACCESS: null,
+  LINK_INVALID: null,
+  PROOF_REQUIRED: null,
+  PROOF_INVALID: null,
+  RETRY: null,
+  TOO_MANY_PASSKEYS: null,
+  EMAIL_NOT_FOUND: null,
+  PASSKEY_NOT_FOUND: null,
+  BAD_LINK: "Ese enlace no es válido. Pide que te lo manden otra vez.",
+  BAD_HANDOVER_PASS: "Ese QR no es el de este trato. Pide que lo muestren de nuevo.",
+  NO_HANDOVER_PASS: "Todavía no hay pase. Quien compra lo genera al revisar el artículo.",
+  WRONG_ACTOR: "Esta acción le toca a la otra persona del trato.",
+  INVITE_USED: "Esta invitación ya se usó. No pagues nada; pide un trato nuevo.",
+  OWN_DEAL: "Este trato es tuyo: la invitación es para quien compra.",
+  AMOUNT_OVER_LIMIT: `El precio pasa el límite de ${formatMxn(MAX_AMOUNT)}.`,
+  NOT_ACCEPTED_IN_STATE: "Eso ya no se puede hacer en este paso del trato.",
+  TERMS_CHANGED: "El trato cambió. Vuelve a leerlo antes de firmar.",
+  UNKNOWN_CHARGE: "No reconocemos ese cobro. No pagues nada que no veas aquí.",
+  ALREADY_LINKED: "Esta parte del trato ya pertenece a otra cuenta.",
+  BAD_TOKEN: "Este teléfono no tiene acceso a ese trato.",
+  CHALLENGE_INVALID: "Se venció el intento. Inténtalo otra vez.",
+  CODE_INVALID: "Ese código no es correcto o ya venció. Revisa tu correo e inténtalo otra vez.",
+  CREDENTIAL_EXISTS: "Esta huella ya está registrada en una cuenta.",
+  DEAL_NOT_FOUND: "No encontramos ese trato. Revisa el enlace.",
+  EMAIL_EXISTS: "Ya hay una cuenta con ese correo. Toca “Ya tengo cuenta”.",
+  EMAIL_INVALID: "Revisa tu correo: no parece válido.",
+  LOGIN_FAILED: "Correo o contraseña incorrectos.",
+  MONEY_HELD: "Este trato tiene dinero guardado, así que no se puede quitar.",
+  PASSKEY_REJECTED: "No pudimos verificar la huella. Inténtalo otra vez.",
+  PASSWORD_INVALID: "La contraseña no cumple lo pedido. Usa una más larga.",
+  PHOTO_INVALID: "Esa foto no sirve. Usa una foto JPEG.",
+  PHOTO_TOO_BIG: "La foto pesa demasiado. Prueba con otra.",
+  PHOTO_UNKNOWN: "Una foto no se alcanzó a subir. Súbela otra vez.",
+  RATE_LIMITED: "Demasiados intentos. Espera un momento e inténtalo otra vez.",
+  SESSION_INVALID: "Tu sesión terminó. Entra otra vez.",
+};
 function explain(e) {
-  const known = {
-    NETWORK: e.message,
-    BAD_HANDOVER_PASS: "Ese QR no es el de este trato. Pide que lo muestren de nuevo.",
-    NO_HANDOVER_PASS: "Todavía no hay pase. Quien compra lo genera al revisar el artículo.",
-    WRONG_ACTOR: "Esta acción le toca a la otra persona del trato.",
-    INVITE_USED: "Esta invitación ya se usó. No pagues nada; pide un trato nuevo.",
-    LAST_ACCESS: e.message,
-    TOO_MANY_PASSKEYS: e.message,
-    RETRY: e.message,
-  };
-  return known[e.code] ?? (e.status === 409 ? "El trato cambió mientras tanto. Ya lo actualizamos." : e.message);
+  if (e.code in MESSAGES && MESSAGES[e.code] === null) return e.message;
+  return MESSAGES[e.code] ?? (e.status === 409 ? "El trato cambió mientras tanto. Ya lo actualizamos." : "Algo falló. Inténtalo de nuevo.");
 }
 
 async function refresh(force = false) {
-  if (!live) return;
-  const prev = live.view;
+  const mine = live;
+  if (!mine) return;
+  const prev = mine.view;
+  let view;
   try {
-    live.view = await api.get(live.dealId, live.token);
+    view = await api.get(mine.dealId, mine.token);
   } catch (e) {
+    if (live !== mine) return; // the person already left this deal
     if (!prev) return renderError(e);
     return;
   }
-  if (live.view.you) live.role = live.view.you;
-  const changed = !prev || prev.version !== live.view.version || prev.status !== live.view.status;
-  if (prev && prev.status !== live.view.status) document.getElementById("toast").hidden = true; // a new screen
+  if (live !== mine) return;
+  mine.view = view;
+  if (view.you) mine.role = view.you;
+  const changed = !prev || prev.version !== view.version || prev.status !== view.status;
+  if (prev && prev.status !== view.status) document.getElementById("toast").hidden = true; // a new screen
+  if (mine.ui.pass) {
+    // The pass on screen was issued at one version of the deal. Another tab issuing a new one moves
+    // the version on and kills this QR: drop it and say so instead of showing a code that cannot work.
+    if (mine.ui.passVersion === undefined) mine.ui.passVersion = view.version;
+    else if (view.version !== mine.ui.passVersion) {
+      mine.ui.pass = null;
+      mine.ui.passVersion = undefined;
+      toast("Ese QR ya no sirve: se generó uno nuevo en otro lugar. Muestra tu pase otra vez.");
+    }
+  }
   if (changed || force) renderDeal();
 }
 
 function renderDeal() {
+  if (!live?.view) return; // the person left, or the deal has not loaded yet
   const { view, role } = live;
   live.cleanup.forEach((f) => f());
   live.cleanup = [];
@@ -320,7 +368,7 @@ function pay({ view, dealId }) {
           charge.qrImage
             ? h("img", { src: `data:image/png;base64,${charge.qrImage}`, alt: "Código QR de cobro CoDi" })
             : qrSvg(charge.qrString, "Código QR de cobro CoDi")),
-        h("p", { class: "chico" }, "Escanéalo con la app de tu banco. El QR expira en ", countdown(charge.expiresAt), "."),
+        h("p", { class: "chico" }, "Escanéalo con la app de tu banco. El QR vence con el trato, en ", countdown(view.deadline ?? charge.expiresAt), "."),
         h("p", { class: "mono suave" }, `REF CODI ${charge.qrId}`))
     : h("div", { class: "tarjeta pila centro" },
         h("p", { class: "cargando", role: "status", style: "padding:var(--esp-6) 0" },
@@ -366,7 +414,7 @@ function handover({ view, dealId, token, ui }) {
         h("p", { class: "chico" }, `En cuanto lo haga, recibe sus ${formatMxn(view.amount)}. No lo muestres antes de revisar el artículo.`),
         h("details", {}, h("summary", { class: "chico", style: "cursor:pointer" }, "¿No le funciona la cámara? Dicta este código"),
           h("p", { class: "mono", style: "margin-top:8px;font-size:14px" }, ui.pass))),
-      h("button", { class: "btn btn-ancho", onClick: () => { ui.pass = null; live.rerender(); } }, "Ocultar QR"));
+      h("button", { class: "btn btn-ancho", onClick: () => { ui.pass = null; ui.passVersion = undefined; live?.rerender(); } }, "Ocultar QR"));
   }
   const checks = [
     `Es ${view.title}, como lo acordaron`,
@@ -378,7 +426,7 @@ function handover({ view, dealId, token, ui }) {
     if (!checks.every((c) => c.querySelector("input").checked)) return toast("Revisa los tres puntos antes de mostrar tu QR.");
     act(show, async () => {
       const r = await api.issuePass(dealId, token);
-      if (r?.pass) ui.pass = r.pass;
+      if (r?.pass) { ui.pass = r.pass; ui.passVersion = undefined; }
     });
   });
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
@@ -395,8 +443,19 @@ function handover({ view, dealId, token, ui }) {
 
 function scan({ view, dealId, token, ui, cleanup }) {
   const code = h("input", { id: "pase", autocomplete: "off", spellcheck: "false", placeholder: "Código del pase" });
-  const confirm = (pass) => act(null, () => api.confirmHandover(dealId, token, pass.trim()));
   const send = h("button", { class: "btn btn-ancho" }, "Confirmar con el código");
+  let sending = false; // the camera and the button must not both send the same code
+  const confirm = async (pass) => {
+    if (sending) return;
+    sending = true;
+    send.disabled = true;
+    try {
+      await act(null, () => api.confirmHandover(dealId, token, pass.trim()));
+    } finally {
+      sending = false;
+      send.disabled = false;
+    }
+  };
   send.addEventListener("click", () => (code.value.trim() ? confirm(code.value) : toast("Escribe el código que te dicta quien compra.")));
 
   let camera = null;
@@ -592,6 +651,13 @@ function pageError(id, e) {
 
 // ---- Bienvenida, Entrar, Crear cuenta, Revisa tu correo ----
 let returnTo = null; // the deal the person came from; set when they leave it to sign in
+let sessionEnded = false; // the server ended the session: Bienvenida says so until the person signs in again
+whenSessionEnds(() => {
+  sessionEnded = true;
+  if (live?.dealId) returnTo = `#/trato/${live.dealId}`;
+  stopLive();
+  go("#/bienvenida");
+});
 const onIpAddress = () => /^[\d.]+$|^\[/.test(location.hostname);
 function passkeyMessage(e) {
   if (!passkeysSupported()) return "Este navegador no puede usar huella ni cara. Entra con tu correo y contraseña.";
@@ -651,6 +717,7 @@ const mailboxNote = (email, what, then = "") =>
 
 // What every way of signing in does next: tie this phone's deals to the account, then go where the person was.
 async function finishSignIn() {
+  sessionEnded = false;
   await claimLocalDeals();
   const back = returnTo;
   returnTo = null;
@@ -662,8 +729,10 @@ const backLink = (id, text = "Volver") => h("button", { class: "enlace", type: "
 function welcome(id) {
   drawTabs(null);
   const guest = h("button", { class: "enlace" }, "Seguir sin cuenta");
-  guest.addEventListener("click", () => { account.continueAsGuest(); go("#/"); });
+  guest.addEventListener("click", () => { sessionEnded = false; account.continueAsGuest(); go("#/"); });
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    sessionEnded ? h("p", { class: "aviso aviso-alerta", role: "alert", id: "sesion-termino" },
+      h("b", {}, "Tu sesión terminó. "), "Por seguridad saliste de tu cuenta. Entra otra vez para seguir con tus tratos.") : null,
     h("div", { class: "hero" },
       h("h1", {}, "Tu dinero, bien cuidado"),
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos.")),
@@ -1280,21 +1349,45 @@ function create() {
       h("p", { class: "suave" }, "En menos de dos minutos quien compra recibe tu invitación.")),
     h("div", { class: "campo" }, h("label", { for: "titulo" }, "¿Qué vendes?"), title),
     h("div", { class: "campo" }, h("label", { for: "monto" }, "Precio"), amount,
-      h("p", { class: "ayuda" }, `Hasta ${formatMxn(MAX_AMOUNT)} por trato, el límite de un cobro CoDi.`)),
+      h("p", { class: "ayuda", id: "monto-lee", "aria-live": "polite" }, `Hasta ${formatMxn(MAX_AMOUNT)} por trato, el límite de un cobro CoDi.`)),
     photos.el,
     h("div", { class: "pila" }, h("span", { class: "lbl" }, "Entrega"),
       h("div", { class: "aviso aviso-vendedor" }, h("b", {}, "En persona con QR. "),
         "Quien compra revisa el artículo y te muestra un QR; al escanearlo recibes tu dinero.")),
     err, go);
+  let confirmed = null; // the amount the person already confirmed after a comma was read
+  const reads = form.querySelector("#monto-lee");
+  const readsDefault = reads.textContent;
+  amount.addEventListener("input", () => {
+    form.querySelector("#confirma-precio")?.remove();
+    confirmed = null;
+    const p = amount.value.trim() ? parseAmount(amount.value) : null;
+    reads.textContent = !p ? readsDefault : p.amount ? `Se cobrarán ${formatMxn(p.amount)} pesos.` : p.hint;
+  });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (go.disabled) return;
     const t = title.value.trim();
-    const a = parseAmount(amount.value);
+    const p = parseAmount(amount.value);
+    const a = p.amount;
     err.textContent = "";
     if (t.length < 3) return (err.textContent = "Escribe qué vendes, por ejemplo “iPhone 13 de 128 GB”."), title.focus();
-    if (!a || Number(a) <= 0) return (err.textContent = "Escribe el precio con números, por ejemplo 4300 o 0.01."), amount.focus();
+    if (!a) return (err.textContent = p.hint), amount.focus();
+    if (Number(a) <= 0) return (err.textContent = "El precio tiene que ser mayor a cero, por ejemplo 4300 o 0.01."), amount.focus();
     if (Number(a) > Number(MAX_AMOUNT)) return (err.textContent = `El precio pasa el límite de ${formatMxn(MAX_AMOUNT)}.`), amount.focus();
     if (!photos.ready()) return (err.textContent = "Espera a que terminen de subir las fotos.");
+    if (p.comma && confirmed !== a) {
+      // A comma was read as a decimal or thousands mark: show what we understood before any deal exists.
+      confirmed = null;
+      const ok = h("button", { class: "btn btn-principal btn-ancho", type: "button" }, "Sí, crear el trato");
+      const fix = h("button", { class: "btn btn-ancho", type: "button" }, "Corregir el precio");
+      const box = h("div", { class: "aviso aviso-alerta pila", role: "alert", id: "confirma-precio" },
+        h("p", {}, h("b", {}, `Escribiste “${p.typed}”. `), "Entendimos ", h("b", {}, `${formatMxn(a)} pesos`), ". ¿Es correcto?"), ok, fix);
+      ok.addEventListener("click", () => { confirmed = a; box.remove(); form.requestSubmit(); });
+      fix.addEventListener("click", () => { box.remove(); amount.focus(); });
+      err.after(box);
+      return ok.focus();
+    }
     go.disabled = true;
     try {
       const r = await api.create(t, a, photos.shas());
@@ -1309,14 +1402,35 @@ function create() {
   title.focus();
 }
 
+const ownInvite = (dealId) => {
+  app.replaceChildren(h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
+    face("PROPOSED", "candado-grande"),
+    h("h1", {}, "Esta invitación es para quien compra"),
+    h("p", { class: "aviso aviso-vendedor" }, h("b", {}, "Tú vendes este trato. "),
+      "No la abras tú: se gastaría y quien compra ya no podría entrar. Mándasela a quien te va a comprar."),
+    h("a", { class: "btn btn-principal btn-ancho", href: `#/trato/${dealId}` }, "Ir a mi trato"),
+    h("a", { class: "btn btn-ancho", href: "#/" }, "Ir a inicio")));
+};
+const badLink = () => {
+  app.replaceChildren(h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
+    face("EXPIRED", "candado-grande"),
+    h("h1", {}, "Este enlace no es válido"),
+    h("p", {}, "Revisa el enlace o pide que te lo manden otra vez. No pagues nada que no veas dentro de la app."),
+    h("a", { class: "btn btn-ancho", href: "#/" }, "Ir a inicio")));
+};
+
 async function join(dealId, invite) {
   const existing = sessions.get(dealId);
   if (existing?.role === "BUYER") return (location.hash = `#/trato/${dealId}`);
+  if (existing?.role === "SELLER") return ownInvite(dealId); // this phone holds the seller token: do not spend the invite
+  const at = stamp;
   try {
     const r = await api.join(dealId, invite);
     sessions.save(dealId, { role: "BUYER", token: r.buyerToken, title: r.title, amount: r.amount, claimed: r.linked });
     location.replace(`#/trato/${dealId}`); // the invite is spent; keep only the buyer's token
   } catch (e) {
+    if (at !== stamp) return;
+    if (e.code === "OWN_DEAL") return ownInvite(dealId);
     if (e.code !== "INVITE_USED") return renderError(e);
     app.replaceChildren(h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
       face("EXPIRED", "candado-grande"),
@@ -1328,12 +1442,15 @@ async function join(dealId, invite) {
 }
 
 async function openDeal(dealId) {
+  const stampAtRoute = stamp;
   const s = sessions.get(dealId);
   const { dev } = await getConfig();
-  live = { dealId, token: s?.token ?? "", role: s?.role ?? null, view: null, ui: {}, cleanup: [], dev, rerender: renderDeal };
+  if (stampAtRoute !== stamp) return; // the person already moved on while the config loaded
+  const mine = { dealId, token: s?.token ?? "", role: s?.role ?? null, view: null, ui: {}, cleanup: [], dev, rerender: renderDeal };
+  live = mine;
   app.replaceChildren(h("p", { class: "cargando", role: "status" }, h("span", { class: "ojos", "aria-hidden": "true" }, h("i"), h("i")), "Abriendo el trato"));
   await refresh(true);
-  live.timer = setInterval(() => document.visibilityState === "visible" && refresh(), POLL_MS);
+  if (live === mine) mine.timer = setInterval(() => document.visibilityState === "visible" && refresh(), POLL_MS);
 }
 
 // ---------- router ----------
@@ -1344,10 +1461,10 @@ async function route() {
   drawTabs(null); // the deal flow and the invite have no tab bar
   const hash = location.hash.slice(1);
   const params = new URLSearchParams(hash);
-  if (params.get("deal") && params.get("invite")) return join(params.get("deal"), params.get("invite"));
-  if (params.get("deal") && params.get("t")) {
-    sessions.save(params.get("deal"), { token: params.get("t") }); // links from the first prototype
-    return location.replace(`#/trato/${params.get("deal")}`);
+  if (params.has("deal") || params.has("invite")) {
+    // An invite link: only a well-formed deal id and invite are ever used. A link never writes a token.
+    const [dealId, invite] = [params.get("deal"), params.get("invite")];
+    return isDealId(dealId) && isInvite(invite) ? join(dealId, invite) : badLink();
   }
   const m = hash.match(/^\/trato\/([0-9a-f]{32})$/);
   if (m) return openDeal(m[1]);
