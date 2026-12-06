@@ -241,18 +241,14 @@ def test_the_table_keeps_no_session_token_in_clear(env: Env) -> None:
     assert made["session"] not in raw
 
 
-def test_charge_is_still_only_the_buyers_when_the_seller_is_signed_in_and_joins_himself(env: Env) -> None:
+def test_a_signed_in_seller_cannot_take_the_buyer_slot_of_his_own_deal(env: Env) -> None:
     session = sign_up(env, Authenticator())["session"]
     made = full_deal(env, session)
     deal_id = made["dealId"]
     own = call(env, "POST", f"/deals/{deal_id}/join", {"invite": made["invite"]}, session=session)
-    assert own["http"] == 201 and own["linked"] is False  # one account cannot be both parties
-    h = call(env, "GET", f"/deals/{deal_id}")["termsHash"]
-    call(env, "POST", f"/deals/{deal_id}/sign", {"termsHash": h}, made["sellerToken"])
-    call(env, "POST", f"/deals/{deal_id}/sign", {"termsHash": h}, own["buyerToken"])
-    env.drain(deal_id)
-    assert "charge" not in call(env, "GET", f"/deals/{deal_id}", session=session)
-    assert "charge" in call(env, "GET", f"/deals/{deal_id}", token=own["buyerToken"], session=session)
+    assert own["http"] == 403 and own["error"] == "OWN_DEAL"  # one account cannot be both parties
+    buyer = call(env, "POST", f"/deals/{deal_id}/join", {"invite": made["invite"]})
+    assert buyer["http"] == 201 and buyer["buyerToken"]  # the invite stays unspent for the real buyer
 
 
 def _strip_account_maps(env: Env, deal_id: str) -> None:
