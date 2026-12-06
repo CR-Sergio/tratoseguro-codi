@@ -3,7 +3,8 @@ Design: docs/design/account-recovery.md. Each test up to "round 3" failed on 521
 failed on da44618 (the review of round 2); each one in "round 4" failed on 2e2c344 (the review of round 3, whose
 attacks are F1 to F3); each one in "round 5" but M1 failed on 74d486e (the review of round 4; M1 guards
 `_remove_device` writing against the account read with its session); each one in "round 6" but S11 and the
-clearing guard failed on da9f2e1 (the review of round 5). No session, however new, changes how anyone gets in:
+clearing guard failed on da9f2e1 (the review of round 5); in "round 7", R3, R4, R5, R5b and the link whose email
+leaves the account failed on 95b79cc (the review of round 6), the rest guard what the fix keeps. No session, however new, changes how anyone gets in:
 every such step carries a proof."""
 
 import copy
@@ -1211,3 +1212,177 @@ def test_a_passkey_removal_racing_the_first_email_leaves_no_removed_id_listed(
     assert fired and fired[0]["http"] == 200
     left = wiring.get().accounts.get(aid) or pytest.fail()
     assert set(left.email_keeps) <= {c.id for c in left.credentials}, got
+
+
+# ---- round 7: the review of round 6. A reset link is bound to the mailbox, not to the session epoch ----
+def _thief_rotates_epoch(ip: str = "6.6.6.6") -> None:
+    """Password only: add a throwaway passkey, then remove it. Each rotates the account's session epoch."""
+    s = login(ANA, PW, ip=ip)["session"]
+    junk = Authenticator()
+    assert add_passkey(s, junk, pw_proof())["http"] == 200
+    assert remove_passkey(s, junk.id, pw_proof())["http"] == 200
+
+
+def _reset_links_to_ana() -> list[str]:
+    return [m.code for m in mailer().sent if m.to == ANA and m.code and "contraseña" in m.subject.lower()]
+
+
+# R4. a password holder rotating the epoch does not kill the link in her inbox
+def test_R4_a_password_thief_rotating_the_epoch_does_not_kill_her_reset_link(env: Env) -> None:
+    verified_account(env)  # email-first: no passkey of hers is older than the email
+    assert call("POST", "/auth/password/forgot", {"email": ANA}, ip="9.9.9.9")["http"] == 202
+    token = mailer().last_code(ANA)
+    _thief_rotates_epoch()
+    assert passkey_sign_in(Authenticator())["http"] == 401  # a sign-in of anyone moves nothing either
+    done = reset(ANA, token, NEW_PW)
+    assert done["http"] == 200, done
+    assert login(ANA, PW, ip="6.6.6.6")["http"] == 401
+
+
+# R5. with the inbox's reset mails spent, every link she holds still works after his rotations
+def test_R5_a_password_thief_cannot_strand_her_with_the_reset_mails_spent(env: Env) -> None:
+    verified_account(env)
+    for ip in ("6.6.6.1", "6.6.6.2", "6.6.6.3", "6.6.6.4"):  # the inbox's 10 reset mails, 3 per IP
+        for _ in range(3):
+            call("POST", "/auth/password/forgot", {"email": ANA}, ip=ip)
+    inbox = _reset_links_to_ana()
+    assert len(inbox) == 10
+    _thief_rotates_epoch()
+    _thief_rotates_epoch("6.6.6.5")
+    assert reset(ANA, inbox[3], NEW_PW)["http"] == 200
+    assert login(ANA, PW, ip="6.6.6.9")["http"] == 401
+    assert reset(ANA, inbox[7], "una tercera contraseña")["http"] == 400  # a reset still makes each link work once
+
+
+# R5b. and with the account's change and removal links spent too
+def test_R5b_a_password_thief_spending_every_budget_still_cannot_strand_her(env: Env) -> None:
+    verified_account(env)
+    for i in range(4):
+        for _ in range(3):
+            call("POST", "/auth/password/forgot", {"email": ANA}, ip=f"6.6.6.{i + 1}")
+    for i in range(5):  # the account's 10 change links, 2 per session (5 password proofs each), own IPs
+        s = login(ANA, PW, ip=f"6.6.7.{i}")["session"]
+        for _ in range(2):
+            body = {"email": f"x{i}@ladron.com", "password": "clave del ladron 99", "proof": pw_proof()}
+            call("POST", "/me/email/change", body, session=s, ip=f"6.6.7.{i}")
+    inbox = _reset_links_to_ana()
+    _thief_rotates_epoch()
+    before = len(mailer().sent)
+    assert call("POST", "/auth/password/forgot", {"email": ANA}, ip="9.9.9.9")["http"] == 202
+    assert len(mailer().sent) == before  # the inbox already holds its ten links
+    assert reset(ANA, inbox[0], NEW_PW)["http"] == 200
+    assert login(ANA, PW, ip="6.6.6.9")["http"] == 401
+
+
+# R3. a reset removes only the dropped passkeys; it never writes back a sign count it read
+def test_R3_a_reset_keeps_a_sign_count_written_after_its_read(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    k1 = Authenticator()
+    s = owner_with_email(k1)
+    aid, real, fired = account_id(s), EmailStore.reset, []
+
+    def sign_in_then_reset(self: EmailStore, *args: Any) -> None:
+        if not fired:
+            fired.append(passkey_sign_in(k1)["http"])
+        real(self, *args)
+
+    monkeypatch.setattr(EmailStore, "reset", sign_in_then_reset)
+    owner_resets()
+    assert fired == [200]
+    stored = (wiring.get().accounts.get(aid) or pytest.fail()).credentials
+    assert [c.id for c in stored] == [k1.id] and stored[0].sign_count == k1.sign_count
+
+
+def test_a_reset_removes_each_passkey_only_where_it_was_read(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    k1, t = Authenticator(), Authenticator()
+    s = owner_with_email(k1)
+    assert add_passkey(login(ANA, PW, ip="6.6.6.6")["session"], t, pw_proof())["http"] == 200
+    aid, real, fired = account_id(s), EmailStore.reset, []
+
+    def swap_then_reset(self: EmailStore, *args: Any) -> None:
+        if not fired:
+            fired.append(True)
+            now = wiring.get().accounts.get(aid) or pytest.fail()
+            swapped = [{"id": c.id, "alg": c.alg, "publicKey": c.public_key, "signCount": c.sign_count,
+                        "createdAt": c.created_at} for c in reversed(now.credentials)]  # fmt: skip
+            _set_on_account(aid, "SET credentials = :c", {":c": swapped})
+        real(self, *args)
+
+    monkeypatch.setattr(EmailStore, "reset", swap_then_reset)
+    owner_resets()
+    assert fired and [c.id for c in (wiring.get().accounts.get(aid) or pytest.fail()).credentials] == [k1.id]
+    assert passkey_sign_in(t)["http"] == 401 and passkey_sign_in(k1)["http"] == 200
+
+
+# the mailbox moves: a link to an address the account no longer holds, or held before, is dead
+def test_a_reset_link_dies_when_its_email_leaves_the_account(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner_with_email(Authenticator())
+    assert forgot(ANA)["http"] == 202
+    token, real = mailer().last_code(ANA), EmailStore.reset
+    aid = (wiring.get().email.get(ANA) or pytest.fail()).account_id
+
+    def move_then_reset(self: EmailStore, *args: Any) -> None:
+        _set_on_account(aid, "SET email = :e", {":e": "otra@correo.com"})
+        real(self, *args)
+
+    monkeypatch.setattr(EmailStore, "reset", move_then_reset)
+    assert reset(ANA, token, NEW_PW)["http"] == 400
+    assert login(ANA, PW)["http"] == 200
+
+
+def test_a_reset_link_dies_when_the_email_is_dropped_and_linked_again(env: Env) -> None:
+    k1 = Authenticator()
+    s = owner_with_email(k1)
+    assert forgot(ANA)["http"] == 202
+    token = mailer().last_code(ANA)
+    assert call("POST", "/me/email/remove", {"proof": passkey_proof(k1)}, session=s)["http"] == 200
+    s = fresh_sign_in(k1)
+    p = call("POST", "/me/email", {"email": ANA, "password": PW, "proof": passkey_proof(k1)}, session=s)
+    assert verify(ANA, p["pendingId"])["http"] == 200
+    assert reset(ANA, token, NEW_PW)["http"] == 400
+    assert login(ANA, PW)["http"] == 200
+
+
+def test_a_reset_link_dies_when_the_email_is_changed_and_changed_back(env: Env) -> None:
+    k1, other = Authenticator(), "ana.nueva@correo.com"
+    owner_with_email(k1)
+    assert forgot(ANA)["http"] == 202
+    token = mailer().last_code(ANA)
+    for to in (other, ANA):  # her older passkey skips the mailbox; the new one confirms with its code
+        s = fresh_sign_in(k1)
+        body = {"email": to, "password": PW, "proof": passkey_proof(k1)}
+        started = call("POST", "/me/email/change", body, session=s)
+        assert started["http"] == 202, started
+        assert verify(to, started["pendingId"])["http"] == 200
+    assert reset(ANA, token, NEW_PW)["http"] == 400
+    assert login(ANA, PW)["http"] == 200
+
+
+# R6. dropping the email takes every planted passkey, not only the last one
+def test_R6_dropping_the_email_removes_every_planted_passkey(env: Env) -> None:
+    k1, t1, t2 = Authenticator(), Authenticator(), Authenticator()
+    owner_with_email(k1)
+    thief = login(ANA, PW, ip="6.6.6.6")["session"]
+    assert add_passkey(thief, t1, pw_proof())["http"] == 200
+    assert add_passkey(thief, t2, pw_proof())["http"] == 200
+    s = fresh_sign_in(k1)
+    assert call("POST", "/me/email/remove", {"proof": passkey_proof(k1)}, session=s)["http"] == 200
+    left = [c["id"] for c in call("GET", "/me/devices", session=fresh_sign_in(k1))["devices"]]
+    assert left == [k1.id]
+    assert passkey_sign_in(t1)["http"] == 401 and passkey_sign_in(t2)["http"] == 401
+
+
+# the link budget comes back only with a reset that took effect
+def test_a_dead_reset_link_does_not_clear_the_link_budget(env: Env) -> None:
+    verified_account(env)
+    assert forgot(ANA)["http"] == 202 and forgot(ANA)["http"] == 202
+    first, second = _reset_links_to_ana()[-2:]
+    assert reset(ANA, first, NEW_PW)["http"] == 200
+    for i in range(5):  # she spends the account's 10 links herself, 2 per session
+        s = login(ANA, NEW_PW, ip=f"9.9.{i}.9")["session"]
+        for _ in range(2):
+            body = {"email": "nuevo@correo.com", "password": NEW_PW, "proof": pw_proof(NEW_PW)}
+            assert call("POST", "/me/email/change", body, session=s, ip=f"9.9.{i}.9")["http"] == 202
+    assert reset(ANA, second, "una tercera contraseña")["http"] == 400
+    s = login(ANA, NEW_PW, ip="9.9.8.9")["session"]
+    body = {"email": "nuevo@correo.com", "password": NEW_PW, "proof": pw_proof(NEW_PW)}
+    assert call("POST", "/me/email/change", body, session=s, ip="9.9.8.9")["http"] == 429
