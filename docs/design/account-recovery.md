@@ -27,8 +27,8 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   a passkey (`/me/devices/verify`), removing one, adding an email, and changing or removing the email each carry
   `proof` in the same request: `{password}` (the account's current one) or `{challengeId, credential}`, an
   assertion of a passkey the account already holds, over a challenge from `/auth/login/options`. Without it
-  `403 PROOF_REQUIRED`; a wrong one `403 PROOF_INVALID`. Wrong passwords count 5 per session per 15 minutes, so a
-  stranger (who has no session of hers) spends nothing of the owner's.
+  `403 PROOF_REQUIRED`; a wrong one `403 PROOF_INVALID`. Password proofs count 5 per session per 15 minutes, so
+  a stranger (who has none of her sessions) spends nothing of the owner's.
 - **The current mailbox confirms.** Changing or removing an existing email only mails a link
   `#/correo/<token>` to the current address (32 random bytes, only its SHA-256 stored, 1 hour, one use, bound to
   the epoch of the session that asked). `POST /auth/email/confirm {token}` then removes the email, or starts the

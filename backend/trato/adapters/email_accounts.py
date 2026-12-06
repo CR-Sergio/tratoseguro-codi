@@ -6,6 +6,8 @@ PENDING#<sha256(email)>     <pendingId>     passwordHash, displayName | accountI
                                             tries, expires, ttl
 RESET#<sha256(token)>       META            email, accountId, epoch, ttl (a reset link: one hour; the reset it
                                             makes rotates the epoch, so it works once)
+EMAILCHG#<sha256(token)>    META            accountId, epoch, email, newEmail? + passwordHash?, ttl (a link to the
+                                            current address that confirms removing or changing it; one hour, one use)
 RATE#<kind>#<key>           <window start>  count, ttl
 
 Only a verified email owns an address: a registration is a pending record until someone types the code
@@ -56,6 +58,22 @@ Claim = NewAccount | ExistingAccount
 
 
 @dataclass(frozen=True, slots=True)
+class NewEmail:
+    email: str
+    password_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class EmailLink:
+    """Confirms, from the current mailbox, removing the email (`change` None) or replacing it."""
+
+    account_id: str
+    epoch: str
+    email: str
+    change: NewEmail | None
+
+
+@dataclass(frozen=True, slots=True)
 class ResetLink:
     email: str
     account_id: str
@@ -88,7 +106,8 @@ class EmailStore:
 
     def link(self, email: str, pending: Pending, account_id: str, now_ms: int, new_epoch: str = "") -> None:
         """Make the inbox's owner: the email row and its account, together or not at all. The account remembers
-        which passkeys it had at this moment (`emailKeeps`): a reset through this mailbox removes only newer ones.
+        which passkeys it had when its first email was linked (`emailKeeps`): a reset through this mailbox removes only
+        newer ones. A change of email inherits that list, so a passkey planted before the change stays newer.
         AccountConflict when the email already has an owner, or the account's email is not the one the claim
         expects; StaleClaim when the account's epoch moved since the claim was made. A change of email also
         rotates the epoch to `new_epoch`."""
@@ -101,8 +120,14 @@ class EmailStore:
                 self._transact([self._put(row), self._put(account)])
             case ExistingAccount(_, epoch, replaces):
                 # A passkey added after this read is missing from `emailKeeps`, so it counts as newer: the safe side.
+                # The epoch condition below makes `current` the account the write lands on.
                 current = AccountStore(self.table, self.db).get(account_id)
-                keeps = [] if current is None else [c.id for c in current.credentials]
+                if current is None:
+                    keeps: list[str] = []
+                elif replaces is None:
+                    keeps = [c.id for c in current.credentials]
+                else:
+                    keeps = list(current.email_keeps)
                 try:
                     self._transact(self._link_existing(row, account_id, keeps, epoch, replaces, now_ms, new_epoch))
                 except AccountConflict:
@@ -153,21 +178,20 @@ class EmailStore:
             }
         }
 
-    def remove_email(self, account: Account, epoch: str) -> None:
-        """The email and its password leave the account, the epoch rotates to `epoch`. Only while the account still
-        has a passkey and its epoch is the one read, so a removal racing another cannot leave no way in.
+    def remove_email(self, account_id: str, email: str, epoch: str, new_epoch: str) -> None:
+        """The email and its password leave the account, the epoch rotates to `new_epoch`. Only while the epoch is
+        still `epoch`: every removal of a passkey rotates it, so the passkey the caller saw is still there.
         AccountConflict otherwise."""
-        assert account.email is not None
-        same, values = epoch_is(account.epoch)
+        same, values = epoch_is(epoch)
         ops = [
-            self._delete_email(account.email, account.id),
+            self._delete_email(email, account_id),
             {
                 "Update": {
                     "TableName": self.table,
-                    "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
+                    "Key": _item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
                     "UpdateExpression": "REMOVE email, emailAt, emailKeeps SET epoch = :new",
-                    "ConditionExpression": f"email = :e AND size(credentials) > :zero AND {same}",
-                    "ExpressionAttributeValues": _item({":new": epoch, ":e": account.email, ":zero": 0, **values}),
+                    "ConditionExpression": f"email = :e AND {same}",
+                    "ExpressionAttributeValues": _item({":new": new_epoch, ":e": email, **values}),
                 }
             },
         ]
@@ -235,6 +259,34 @@ class EmailStore:
             return None
         it = _plain(r["Item"])
         return ResetLink(str(it["email"]), str(it["accountId"]), str(it["epoch"]))
+
+    # ---- email links: only the token's hash is stored; one hour, one use ----
+    def put_email_link(self, token: str, link: EmailLink, now_s: int) -> None:
+        change = (
+            {} if link.change is None else {"newEmail": link.change.email, "passwordHash": link.change.password_hash}
+        )
+        row = {"pk": f"EMAILCHG#{sha256_hex(token)}", "sk": "META", "accountId": link.account_id, "epoch": link.epoch,
+               "email": link.email, **change, "ttl": now_s + RESET_LINK_TTL_S}  # fmt: skip
+        self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
+
+    def take_email_link(self, token: str, now_s: int) -> EmailLink | None:
+        """The live link, deleted in the same call: the second caller finds nothing."""
+        try:
+            r = self.db.delete_item(
+                TableName=self.table,
+                Key=_item({"pk": f"EMAILCHG#{sha256_hex(token)}", "sk": "META"}),
+                ConditionExpression="#t > :now",
+                ExpressionAttributeNames={"#t": "ttl"},
+                ExpressionAttributeValues=_item({":now": now_s}),
+                ReturnValues="ALL_OLD",
+            )
+        except ClientError as e:
+            if _code(e) != CONDITION_FAILED:
+                raise
+            return None
+        it = _plain(r["Attributes"])
+        change = NewEmail(str(it["newEmail"]), str(it["passwordHash"])) if "newEmail" in it else None
+        return EmailLink(str(it["accountId"]), str(it["epoch"]), str(it["email"]), change)
 
     # ---- pending registrations: one per register or /me/email, never blocking another ----
     def put_pending(self, email: str, pending_id: str, pending: Pending, code: str, now_s: int) -> None:

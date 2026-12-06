@@ -10,11 +10,11 @@ import secrets
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlparse
 
 from trato.adapters.accounts import Account, AccountConflict, ChallengeKind, Credential, Session, sha256_hex
-from trato.adapters.email_accounts import ExistingAccount, NewAccount, Pending, StaleClaim
+from trato.adapters.email_accounts import EmailLink, ExistingAccount, NewAccount, NewEmail, Pending, StaleClaim
 from trato.adapters.passwords import (
     DUMMY_HASH,
     hash_password,
@@ -271,13 +271,16 @@ def _login_verify(body: Body) -> Response:
 LOGIN_WINDOW_S, MAIL_WINDOW_S = 15 * 60, 3600
 LOGIN_PER_EMAIL, LOGIN_PER_IP, MAILS_PER_INBOX, MAILS_PER_IP = 5, 20, 3, 10
 LOGIN_PER_DEVICE, MAILS_PER_INBOX_ALL_IPS = 5, 10
-REAUTH_S, MAX_PASSKEYS = 5 * 60, 20
+PROOFS_PER_SESSION, MAX_PASSKEYS = 5, 20
 _SENT = resp(202, {"sent": True})
 _TOO_MANY = resp(429, {"error": "RATE_LIMITED", "detail": "Demasiados intentos. Espera un rato e inténtalo de nuevo."})
 _BAD_LOGIN = resp(401, {"error": "LOGIN_FAILED", "detail": "Correo o contraseña incorrectos."})
 _BAD_CODE = resp(400, {"error": "CODE_INVALID", "detail": "Ese código no sirve. Revisa los números o pide uno nuevo."})
 _BAD_LINK = resp(
     400, {"error": "LINK_INVALID", "detail": "Ese enlace ya no sirve. Pide uno nuevo en “¿Olvidaste tu contraseña?”."}
+)
+_BAD_EMAIL_LINK = resp(
+    400, {"error": "LINK_INVALID", "detail": "Ese enlace ya no sirve. Pídelo otra vez desde Cuenta."}
 )
 _RETRY = resp(409, {"error": "RETRY", "detail": "Tu cuenta cambió mientras tanto. Inténtalo de nuevo."})
 _TAKEN = resp(
@@ -363,11 +366,15 @@ def _mail_pending(email: str, code: str) -> None:
 
 def _start_pending(email: str, pending: Pending) -> Response:
     """A real pending record whether or not the email has an owner, so resend does the same work in every case."""
+    return resp(202, {"sent": True, "pendingId": _pend(email, pending)})
+
+
+def _pend(email: str, pending: Pending) -> str:
     deps = wiring.get()
     pending_id, code = secrets.token_urlsafe(16), new_code()
     deps.email.put_pending(email, pending_id, pending, code, deps.now_ms() // 1000)
     _mail_pending(email, code)
-    return resp(202, {"sent": True, "pendingId": pending_id})
+    return pending_id
 
 
 def _email_register(body: Body, ip: str) -> Response:
@@ -396,30 +403,24 @@ def _email_verify(body: Body) -> Response:
     if pending is None:
         return _BAD_CODE
     replaces: str | None = None
+    epoch = ""  # a new account has none
     match pending.claim:
         case NewAccount():
             account_id = secrets.token_urlsafe(16)
-        case ExistingAccount(existing, _, replaces):
+        case ExistingAccount(existing, epoch, replaces):
             account_id = existing
+    new_epoch = secrets.token_urlsafe(12)
     try:
-        deps.email.link(email, pending, account_id, deps.now_ms(), secrets.token_urlsafe(12))
+        deps.email.link(email, pending, account_id, deps.now_ms(), new_epoch)
     except StaleClaim:
         return _BAD_CODE
     except AccountConflict:
         return _TAKEN  # this person just proved they read the inbox, so saying so reveals nothing
-    if replaces is not None:  # a change of email rotated the epoch: every other device is signed out
-        _mail_email_gone(replaces)
     account = deps.accounts.get(account_id)
-    return _BAD_CODE if account is None else _start_session(account, device=True)
-
-
-def _mail_email_gone(email: str) -> None:
-    _mail(
-        email,
-        "Tu correo ya no está en tu cuenta de TratoSeguro",
-        "Quitaron este correo y su contraseña de tu cuenta de TratoSeguro. Si fuiste tú, todo está bien. Si no, "
-        "entra con tu huella, revisa tus accesos en Cuenta y quita los que no reconozcas.",
-    )
+    if account is None:
+        return _BAD_CODE
+    # the epoch the link checked, or the one a change of email set: a rotation since kills this session too
+    return _start_session(account, epoch=epoch if replaces is None else new_epoch, device=True)
 
 
 def _email_resend(body: Body, ip: str) -> Response:
@@ -524,13 +525,14 @@ def _password_reset(body: Body) -> Response:
     problem = password_problem(body.get("password"), seen.email)
     if problem is not None:
         return resp(400, {"error": "PASSWORD_INVALID", "detail": problem})
-    hashed, link = hash_password(str(body["password"])), seen
+    hashed, link, epoch = hash_password(str(body["password"])), seen, ""
     for _ in range(3):  # a passkey added meanwhile makes the transaction retry with the fresh list
         account = deps.accounts.get(link.account_id)
         if account is None:
             return _BAD_LINK
+        epoch = secrets.token_urlsafe(12)
         try:
-            deps.email.reset(link.email, hashed, account, secrets.token_urlsafe(12), link.epoch)
+            deps.email.reset(link.email, hashed, account, epoch, link.epoch)
             break
         except AccountConflict:
             moved = deps.accounts.get(link.account_id)
@@ -539,40 +541,165 @@ def _password_reset(body: Body) -> Response:
     else:
         return _RETRY
     fresh = deps.accounts.get(link.account_id)
-    return _BAD_LINK if fresh is None else _start_session(fresh, device=True)
+    return _BAD_LINK if fresh is None else _start_session(fresh, epoch=epoch, device=True)
 
 
-def _me_email(account: Account, epoch: str, body: Body, ip: str, change: bool) -> Response:
-    """Add an email and password to a signed-in account, or (`change`) replace its email: a pending record bound
-    to the account and to this session's epoch, linked by verify."""
-    if (account.email is not None) != change:
-        if change:
-            return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta no tiene correo. Agrégalo primero."})
+@dataclass(frozen=True, slots=True)
+class Proven:
+    """A proof that passed: `passkey` is the id of the asserted passkey, None for the password."""
+
+    passkey: str | None
+
+
+_PROOF_REQUIRED = resp(
+    403, {"error": "PROOF_REQUIRED", "detail": "Confirma que eres tú con tu contraseña o tu huella."}
+)
+_PROOF_INVALID = resp(
+    403, {"error": "PROOF_INVALID", "detail": "No pudimos confirmar que eres tú. Revisa tu contraseña o usa tu huella."}
+)
+
+
+def _proof(account: Account, token: str, body: Body) -> Proven | Response:
+    """What every change to how someone gets in carries in the same request: the account's current password, or
+    an assertion of one of its passkeys over a sign-in challenge. A session alone never is one. Password proofs
+    count per session, so a stranger, who has none of the owner's sessions, spends nothing of hers."""
+    deps, raw = wiring.get(), body.get("proof")
+    if not isinstance(raw, dict):
+        return _PROOF_REQUIRED
+    proof = cast(Body, raw)
+    if "password" in proof:
+        password, now_s = proof["password"], deps.now_ms() // 1000
+        row = None if account.email is None else deps.email.get(account.email)
+        if not isinstance(password, str) or len(password) > 1024 or row is None:
+            return _PROOF_INVALID
+        if not deps.email.take("proof", sha256_hex(token), PROOFS_PER_SESSION, LOGIN_WINDOW_S, now_s):
+            return _TOO_MANY
+        return Proven(None) if verify_password(password, row.password_hash) else _PROOF_INVALID
+    rp = _rp()
+    if rp is None:
+        return _NO_ORIGIN
+    try:
+        cred = _parse_credential(proof.get("credential"))
+        ch = deps.accounts.take_challenge(str(proof.get("challengeId", "")), "login", deps.now_ms() // 1000)
+        stored = next((c for c in account.credentials if c.id == cred.id), None)
+        if ch is None or stored is None:
+            return _PROOF_INVALID
+        key = StoredKey(stored.alg, b64url_decode(stored.public_key), stored.sign_count)
+        count = verify_assertion(
+            cred.client_data, cred.authenticator_data, cred.signature, b64url_decode(ch.challenge), *rp, key
+        )
+    except WebAuthnError:
+        return _PROOF_INVALID
+    return Proven(stored.id) if deps.accounts.bump_sign_count(account, stored, count) else _PROOF_INVALID
+
+
+def _older_than_email(account: Account, proven: Proven) -> bool:
+    """A passkey the account had before its first email proves more than that mailbox does."""
+    return proven.passkey is not None and proven.passkey in account.email_keeps
+
+
+def _add_email(account: Account, epoch: str, token: str, body: Body, ip: str) -> Response:
+    """An email and a password for an account without one: a pending record bound to this session's epoch."""
+    if account.email is not None:
         return resp(409, {"error": "EMAIL_EXISTS", "detail": "Tu cuenta ya tiene un correo."})
     got = _credentials(body)
     if isinstance(got, dict):
         return got
     email, password = got
     hashed = hash_password(password)
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
     if _may_mail("signup", email, ip) != "send":
         return _TOO_MANY
-    return _start_pending(email, Pending(hashed, ExistingAccount(account.id, epoch, account.email)))
+    return _start_pending(email, Pending(hashed, ExistingAccount(account.id, epoch)))
 
 
-def _remove_email(account: Account) -> Response:
+def _start_change(link: EmailLink, change: NewEmail, ip: str) -> Response:
+    """The code to the new address; its verify replaces the old one and rotates the epoch."""
+    if _may_mail("signup", change.email, ip) != "send":
+        return _TOO_MANY
+    claim = ExistingAccount(link.account_id, link.epoch, link.email)
+    pending_id = _pend(change.email, Pending(change.password_hash, claim))
+    return resp(202, {"sent": True, "pendingId": pending_id, "email": change.email})
+
+
+def _drop_email(link: EmailLink) -> str | None:
+    """Remove the email while the epoch is the link's; the new epoch, or None when it moved."""
+    epoch = secrets.token_urlsafe(12)
+    try:
+        wiring.get().email.remove_email(link.account_id, link.email, link.epoch, epoch)
+    except AccountConflict:
+        return None
+    return epoch
+
+
+def _mail_email_link(link: EmailLink, ip: str) -> Response:
+    """Only the current mailbox confirms moving or dropping it: a thief with the password but not the mailbox
+    cannot, and the owner learns someone tried."""
+    deps = wiring.get()
+    if _may_mail("signup", link.email, ip) != "send":
+        return _TOO_MANY
+    token = secrets.token_urlsafe(32)
+    deps.email.put_email_link(token, link, deps.now_ms() // 1000)
+    what = "quitar este correo" if link.change is None else f"cambiar este correo por {mask_email(link.change.email)}"
+    _mail(
+        link.email,
+        "Confirma el cambio de correo de TratoSeguro",
+        f"Alguien pidió {what} en tu cuenta de TratoSeguro. Si fuiste tú, ábrelo aquí para confirmarlo:\n"
+        f"{deps.web_origin}/#/correo/{token}\n\nVale 1 hora y sirve una sola vez. Si no fuiste tú, alguien pudo "
+        "entrar a tu cuenta: cambia tu contraseña con “¿Olvidaste tu contraseña?” y revisa tus accesos en Cuenta.",
+        token,
+    )
+    return _SENT
+
+
+def _change_email(account: Account, epoch: str, token: str, body: Body, ip: str) -> Response:
+    if account.email is None:
+        return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta no tiene correo. Agrégalo primero."})
+    got = _credentials(body)
+    if isinstance(got, dict):
+        return got
+    email, password = got
+    change = NewEmail(email, hash_password(password))
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    link = EmailLink(account.id, epoch, account.email, change)
+    return _start_change(link, change, ip) if _older_than_email(account, proven) else _mail_email_link(link, ip)
+
+
+def _remove_email(account: Account, epoch: str, token: str, body: Body, ip: str) -> Response:
     """The email and its password leave the account; every other device is signed out. Not the last way in."""
     deps = wiring.get()
     if account.email is None:
         return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta ya no tiene correo."})
     if not account.credentials:
         return resp(409, {"error": "LAST_ACCESS", "detail": "Es tu única forma de entrar. Agrega tu huella antes."})
-    try:
-        deps.email.remove_email(account, secrets.token_urlsafe(12))
-    except AccountConflict:
-        return _RETRY
-    _mail_email_gone(account.email)
-    fresh = deps.accounts.get(account.id)
-    return resp(401, {"error": "SESSION_INVALID"}) if fresh is None else _start_session(fresh)
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    link = EmailLink(account.id, epoch, account.email, None)
+    if not _older_than_email(account, proven):
+        return _mail_email_link(link, ip)
+    new_epoch = _drop_email(link)
+    fresh = None if new_epoch is None else deps.accounts.get(account.id)
+    return _RETRY if new_epoch is None or fresh is None else _start_session(fresh, epoch=new_epoch)
+
+
+def _email_confirm(body: Body, ip: str) -> Response:
+    """A link from the current mailbox: removes the email, or mails the code to the new one. Dead once used, after an
+    hour, or once the epoch moved (a reset, a removal)."""
+    deps, token = wiring.get(), body.get("token")
+    if not isinstance(token, str) or not 20 <= len(token) <= 128:
+        return _BAD_EMAIL_LINK
+    link = deps.email.take_email_link(token, deps.now_ms() // 1000)
+    account = None if link is None else deps.accounts.get(link.account_id)
+    if link is None or account is None or account.epoch != link.epoch:
+        return _BAD_EMAIL_LINK
+    if link.change is not None:
+        return _start_change(link, link.change, ip)
+    return _BAD_EMAIL_LINK if _drop_email(link) is None else resp(200, {"removed": True})
 
 
 def _logout(headers: dict[str, str]) -> Response:
@@ -651,31 +778,24 @@ def _me(account: Account) -> Response:
     return resp(200, {"account": _account_json(account), "stats": stats})
 
 
-_NEEDS_FRESH = frozenset({"/me/devices/options", "/me/devices/remove", "/me/email", "/me/email/change",
-                          "/me/email/remove"})  # fmt: skip
-_REAUTH = resp(
-    403,
-    {
-        "error": "REAUTH_REQUIRED",
-        "detail": "Por seguridad, vuelve a entrar con tu contraseña o tu huella y repite este paso.",
-    },
-)
-
-
-def _remove_device(account: Account, body: Body) -> Response:
-    """Remove one passkey. The epoch rotates, so every other device is signed out; this one gets a new session.
-    The only way into an account without email cannot be removed."""
+def _remove_device(account: Account, token: str, body: Body) -> Response:
+    """Remove one passkey. The epoch rotates, so every other device is signed out; this one gets a session at the
+    new epoch. The only way into an account without email cannot be removed."""
     deps, cred_id = wiring.get(), body.get("id")
     if not isinstance(cred_id, str) or not any(c.id == cred_id for c in account.credentials):
         return resp(404, {"error": "PASSKEY_NOT_FOUND", "detail": "Ese acceso ya no está en tu cuenta."})
     if account.email is None and len(account.credentials) == 1:
         return resp(409, {"error": "LAST_ACCESS", "detail": "Es tu única forma de entrar. Agrega otra antes."})
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    epoch = secrets.token_urlsafe(12)
     try:
-        deps.accounts.remove_credential(account, cred_id, secrets.token_urlsafe(12))
+        deps.accounts.remove_credential(account, cred_id, epoch)
     except AccountConflict:
         return _RETRY
     fresh = deps.accounts.get(account.id)
-    return resp(401, {"error": "SESSION_INVALID"}) if fresh is None else _start_session(fresh)
+    return resp(401, {"error": "SESSION_INVALID"}) if fresh is None else _start_session(fresh, epoch=epoch)
 
 
 def handle(
@@ -703,6 +823,8 @@ def handle(
         return _password_forgot(body, ip)
     if method == "POST" and path == "/auth/password/reset":
         return _password_reset(body)
+    if method == "POST" and path == "/auth/email/confirm":
+        return _email_confirm(body, ip)
     if method == "POST" and path == "/auth/logout":
         return _logout(headers)
     if not (path == "/me" or path.startswith("/me/")):
@@ -711,9 +833,7 @@ def handle(
     account = None if found is None else deps.accounts.get(found.account_id)
     if found is None or account is None:
         return resp(401, {"error": "SESSION_INVALID", "detail": "send X-Trato-Session; sign in again"})
-    fresh = deps.now_ms() // 1000 - found.issued_at <= REAUTH_S
-    if method == "POST" and path in _NEEDS_FRESH and not fresh:
-        return _REAUTH
+    token = header(headers, "x-trato-session")
     if method == "GET" and path == "/me":
         return _me(account)
     if method == "POST" and path == "/me":
@@ -725,10 +845,12 @@ def handle(
     if method == "GET" and path == "/me/deals":
         shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1")
         return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in shown]})
-    if method == "POST" and path in ("/me/email", "/me/email/change"):
-        return _me_email(account, found.epoch, body, ip, change=path == "/me/email/change")
+    if method == "POST" and path == "/me/email":
+        return _add_email(account, found.epoch, token, body, ip)
+    if method == "POST" and path == "/me/email/change":
+        return _change_email(account, found.epoch, token, body, ip)
     if method == "POST" and path == "/me/email/remove":
-        return _remove_email(account)
+        return _remove_email(account, found.epoch, token, body, ip)
     hiding = _DEAL_PATH.match(path)
     if method == "POST" and hiding:
         return _hide(account.id, hiding.group(1), hiding.group(2) == "hide")
@@ -736,7 +858,7 @@ def handle(
         devices = [{"id": c.id, "alg": c.alg, "createdAt": c.created_at} for c in account.credentials]
         return resp(200, {"devices": devices})
     if method == "POST" and path == "/me/devices/remove":
-        return _remove_device(account, body)
+        return _remove_device(account, token, body)
     if method == "POST" and path == "/me/devices/options":
         if len(account.credentials) >= MAX_PASSKEYS:
             return resp(409, {"error": "TOO_MANY_PASSKEYS", "detail": "Quita un acceso antes de agregar otro."})
@@ -745,6 +867,9 @@ def handle(
         made = _new_credential(body, "device", account.id, found.epoch)
         if isinstance(made, dict):
             return made
+        proven = _proof(account, token, body)
+        if not isinstance(proven, Proven):
+            return proven
         try:  # only in the epoch this session was checked against: an add racing a reset loses
             deps.accounts.add_credential(account.id, made[2], found.epoch)
         except AccountConflict:

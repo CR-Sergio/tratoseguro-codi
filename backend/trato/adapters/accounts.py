@@ -6,7 +6,7 @@ ACCOUNT#<id>        META                displayName, createdAt, epoch, credentia
 ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?, hiddenAtVersion?
 CRED#<credentialId> META                accountId
 CHALLENGE#<id>      META                kind, challenge, accountId, displayName, epoch, ttl (one use)
-SESSION#<sha256>    META                accountId, issuedAt, epoch, ttl
+SESSION#<sha256>    META                accountId, epoch, ttl
 ACCOUNT#<id>        SESSION#<sha256>    ttl (index: a password reset revokes every session of the account)
 DEAL#<id>           META                accounts {accountId: party}, linked {party: accountId}
 DEVICE#<sha256>     META                accountId, epoch, ttl (a phone that signed in with the password)
@@ -63,7 +63,6 @@ class Account:
 @dataclass(frozen=True, slots=True)
 class Session:
     account_id: str
-    issued_at: int
     epoch: str = ""
 
 
@@ -263,8 +262,7 @@ class AccountStore:
         conditions of the same transaction (the password still being the one checked). AccountConflict if any
         fails."""
         digest, ttl = sha256_hex(token), now_s + SESSION_TTL_S
-        row = {"pk": f"SESSION#{digest}", "sk": "META", "accountId": account_id, "issuedAt": now_s, "epoch": epoch,
-               "ttl": ttl}  # fmt: skip
+        row = {"pk": f"SESSION#{digest}", "sk": "META", "accountId": account_id, "epoch": epoch, "ttl": ttl}
         self._transact(
             [self._put(row), self._put({"pk": f"ACCOUNT#{account_id}", "sk": f"SESSION#{digest}", "ttl": ttl}), *checks]
         )
@@ -296,7 +294,7 @@ class AccountStore:
         epoch = str(it.get("epoch", ""))
         if epoch != self._epoch(account_id):
             return None  # signed in before a reset or a passkey removal
-        return Session(account_id, int(it.get("issuedAt", 0)), epoch)
+        return Session(account_id, epoch)
 
     def _epoch(self, account_id: str) -> str | None:
         r = self.db.get_item(
