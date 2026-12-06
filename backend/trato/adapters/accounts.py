@@ -1,8 +1,9 @@
 """Accounts on the deal table (same table, new key families; see docs/design/accounts.md).
 
 pk                  sk                  what
-ACCOUNT#<id>        META                displayName, createdAt, epoch, credentials [{id, alg, publicKey, signCount,
-                                        createdAt}], email?, emailAt?, emailKeeps? (held passkeys older than it)
+ACCOUNT#<id>        META                displayName, createdAt, epoch, recovery?, credentials [{id, alg, publicKey,
+                                        signCount, createdAt}], email?, emailAt?, emailKeeps? (held passkeys older
+                                        than it)
 ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?, hiddenAtVersion?
 CRED#<credentialId> META                accountId
 CHALLENGE#<id>      META                kind, challenge, accountId, displayName, epoch, ttl (one use)
@@ -13,7 +14,9 @@ DEVICE#<sha256>     META                accountId, epoch, ttl (a phone that sign
 
 Session and device tokens are stored only as SHA-256. DynamoDB TTL deletes lazily, so every read also checks
 `ttl`. A session, device, challenge or pending email whose `epoch` is not the account's is dead: a reset, a
-removed passkey or a removed or changed email rotates it (docs/design/account-recovery.md). A missing `epoch`
+removed passkey or a removed or changed email rotates it (docs/design/account-recovery.md). `recovery` is the
+generation reset links are bound to: only a reset or a change or removal of the email rotates it, so nothing a
+password holder does with passkeys or sign-ins kills a link in the owner's inbox. A missing `epoch` or `recovery`
 reads as ""."""
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ class Account:
     epoch: str = ""
     email_at: int | None = None
     email_keeps: tuple[str, ...] = ()
+    recovery: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +136,7 @@ class AccountStore:
             str(it.get("epoch", "")),
             None if email_at is None else int(email_at),
             tuple(str(i) for i in it.get("emailKeeps", [])),
+            str(it.get("recovery", "")),
         )
 
     def account_for_credential(self, credential_id: str) -> str | None:

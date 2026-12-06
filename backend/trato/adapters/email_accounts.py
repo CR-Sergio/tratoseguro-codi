@@ -4,15 +4,17 @@ pk                          sk              what
 EMAIL#<email>               META            accountId, passwordHash, verifiedAt; written only by a right verify
 PENDING#<sha256(email)>     <pendingId>     passwordHash, displayName | accountId + epoch + replaces?, codeHash,
                                             tries, expires, ttl
-RESET#<sha256(token)>       META            email, accountId, epoch, ttl (a reset link: one hour; the reset it
-                                            makes rotates the epoch, so it works once)
+RESET#<sha256(token)>       META            email, accountId, recovery, ttl (a reset link: one hour; bound to the
+                                            mailbox, not the session epoch; the reset rotates `recovery`, so
+                                            each link works once)
 EMAILCHG#<sha256(token)>    META            accountId, epoch, email, newEmail? + passwordHash?, ttl (a link to the
                                             current address that confirms removing or changing it; one hour, one use)
 RATE#<kind>#<key>           <window start>  count, ttl
 
 Only a verified email owns an address: a registration is a pending record until someone types the code
 mailed for that very record. Nothing here holds a password, a code or a token in clear. A reset link and a
-pending record made by a signed-in account are bound to the account's epoch (docs/design/account-recovery.md).
+pending record made by a signed-in account is bound to the account's epoch; a reset link to its `recovery`
+generation and its email (docs/design/account-recovery.md).
 DynamoDB TTL deletes lazily, so reads also check the times."""
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from trato.adapters.accounts import Account, AccountConflict, AccountStore, _code, _cred_item, epoch_is, sha256_hex
+from trato.adapters.accounts import Account, AccountConflict, AccountStore, _code, epoch_is, sha256_hex
 from trato.adapters.passwords import code_hash
 from trato.adapters.store import _item, _plain
 
@@ -75,9 +77,12 @@ class EmailLink:
 
 @dataclass(frozen=True, slots=True)
 class ResetLink:
+    """Bound to the mailbox: the email it was sent to and the account's `recovery` then. Passkeys, password proofs
+    and sign-ins never move either, so a password holder cannot kill it."""
+
     email: str
     account_id: str
-    epoch: str
+    recovery: str
 
 
 class StaleClaim(Exception):
@@ -110,7 +115,8 @@ class EmailStore:
         newer ones. A change of email inherits that list, so a passkey planted before the change stays newer.
         AccountConflict when the email already has an owner, or the account's email is not the one the claim
         expects; StaleClaim when the account's epoch moved since the claim was made. A change of email also
-        rotates the epoch to `new_epoch`."""
+        rotates the epoch and the recovery generation to `new_epoch` (fresh, so both move): the new mailbox proved
+        itself, and a reset link to the old one stays dead even if that address comes back."""
         row = {"pk": f"EMAIL#{email}", "sk": "META", "accountId": account_id,
                "passwordHash": pending.password_hash, "createdAt": now_ms, "verifiedAt": now_ms}  # fmt: skip
         match pending.claim:
@@ -149,7 +155,9 @@ class EmailStore:
         """Only while the account's email is the one the claim expects and its epoch the one the claim was made in."""
         same, values = epoch_is(epoch)
         had = "attribute_not_exists(email)" if replaces is None else "email = :old"
-        update = "SET email = :e, emailAt = :t, emailKeeps = :k" + (", epoch = :new" if replaces else "")
+        update = "SET email = :e, emailAt = :t, emailKeeps = :k" + (
+            ", epoch = :new, recovery = :new" if replaces else ""
+        )
         values = {":e": row["pk"].removeprefix("EMAIL#"), ":t": now_ms, ":k": keeps, **values,
                   **({":old": replaces, ":new": new_epoch} if replaces else {})}  # fmt: skip
         ops: list[dict[str, Any]] = [
@@ -180,10 +188,11 @@ class EmailStore:
 
     def remove_email(self, account: Account, email: str, epoch: str, new_epoch: str) -> None:
         """The email and its password leave the account with every passkey registered after it, as a reset removes
-        them, and the epoch rotates to `new_epoch`. What stays is older than the email, so the next first email may
-        count every passkey as older. Only while the epoch is still `epoch` and the passkeys are the ones in
-        `account`. AccountConflict otherwise. Only the dropped entries are removed, each by its place and id: the
-        kept ones are not written back, so a sign count bumped after `account` was read (the proof's) stays."""
+        them, and the epoch and `recovery` rotate to `new_epoch` (fresh: a reset link to this address stays dead if it
+        is linked again). What stays is older than the email, so the next first email may count every passkey as older.
+        Only while the epoch is still `epoch` and the passkeys are the ones in `account`. AccountConflict otherwise.
+        Only the dropped entries are removed, each by its place and id: the kept ones are not written back, so a sign
+        count bumped after `account` was read (the proof's) stays."""
         dropped = [(i, c) for i, c in enumerate(account.credentials) if c.id not in account.email_keeps]
         removed = [c for _, c in dropped]
         same, values = epoch_is(epoch)
@@ -195,7 +204,7 @@ class EmailStore:
                 "Update": {
                     "TableName": self.table,
                     "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
-                    "UpdateExpression": f"{update} SET epoch = :new",
+                    "UpdateExpression": f"{update} SET epoch = :new, recovery = :new",
                     "ConditionExpression": f"email = :e AND size(credentials) = :n{ids} AND {same}",
                     "ExpressionAttributeValues": _item(
                         {
@@ -226,20 +235,24 @@ class EmailStore:
             }
         }
 
-    def reset(self, email: str, password_hash: str, account: Account, epoch: str, link_epoch: str) -> None:
-        """A reset proves the mailbox: the new password, a new epoch, and the passkeys registered after this email
-        was linked removed, together or not at all. The older ones stay: a thief who links his own email cannot
-        reset the owner's passkeys away. Only while the epoch is still the link's (any change of email or removal
-        rotates it, so the email row is still this account's). AccountConflict when that or the passkeys changed
-        since `account` was read."""
-        removed = [c for c in account.credentials if c.id not in account.email_keeps]
-        kept = [_cred_item(c) for c in account.credentials if c.id in account.email_keeps]
-        same, values = epoch_is(link_epoch)
+    def reset(self, link: ResetLink, password_hash: str, account: Account, epoch: str) -> None:
+        """A reset proves the mailbox: the new password, `epoch` (fresh) as both the session epoch and the recovery
+        generation (so the link works once), and the passkeys registered after this email was linked removed, together
+        or not at all. The older ones stay: a thief who links his own email cannot reset the owner's passkeys away.
+        Only while the account still holds the link's email at the link's recovery generation and the passkeys are the
+        ones in `account`. The session epoch is not checked: a password holder rotating it cannot kill the link. Only
+        the dropped entries are removed, each by its place and id; the kept ones are not written back, so a sign count
+        bumped after `account` was read stays. AccountConflict otherwise."""
+        dropped = [(i, c) for i, c in enumerate(account.credentials) if c.id not in account.email_keeps]
+        removed = [c for _, c in dropped]
+        same, values = epoch_is(link.recovery, "recovery")
+        drops = " REMOVE " + ", ".join(f"credentials[{i}]" for i, _ in dropped) if dropped else ""
+        ids = " AND ".join(["", *(f"credentials[{i}].id = :d{i}" for i, _ in dropped)])
         ops: list[dict[str, Any]] = [
             {
                 "Update": {
                     "TableName": self.table,
-                    "Key": _item({"pk": f"EMAIL#{email}", "sk": "META"}),
+                    "Key": _item({"pk": f"EMAIL#{link.email}", "sk": "META"}),
                     "UpdateExpression": "SET passwordHash = :h",
                     "ExpressionAttributeValues": _item({":h": password_hash}),
                 }
@@ -248,10 +261,16 @@ class EmailStore:
                 "Update": {
                     "TableName": self.table,
                     "Key": _item({"pk": f"ACCOUNT#{account.id}", "sk": "META"}),
-                    "UpdateExpression": "SET epoch = :e, credentials = :kept",
-                    "ConditionExpression": f"size(credentials) = :n AND {same}",
+                    "UpdateExpression": f"SET epoch = :e, recovery = :e{drops}",
+                    "ConditionExpression": f"email = :mail AND size(credentials) = :n{ids} AND {same}",
                     "ExpressionAttributeValues": _item(
-                        {":e": epoch, ":kept": kept, ":n": len(account.credentials), **values}
+                        {
+                            ":e": epoch,
+                            ":mail": link.email,
+                            ":n": len(account.credentials),
+                            **values,
+                            **{f":d{i}": c.id for i, c in dropped},
+                        }
                     ),
                 }
             },
@@ -262,10 +281,10 @@ class EmailStore:
         ]
         self._transact(ops)
 
-    # ---- reset links: only the token's hash is stored; one hour, dead once the epoch moves (any reset) ----
-    def put_reset_link(self, token: str, email: str, account_id: str, epoch: str, now_s: int) -> None:
+    # ---- reset links: only the token's hash is stored; one hour, dead once `recovery` moves (any reset) ----
+    def put_reset_link(self, token: str, email: str, account_id: str, recovery: str, now_s: int) -> None:
         row = {"pk": f"RESET#{sha256_hex(token)}", "sk": "META", "email": email, "accountId": account_id,
-               "epoch": epoch, "ttl": now_s + RESET_LINK_TTL_S}  # fmt: skip
+               "recovery": recovery, "ttl": now_s + RESET_LINK_TTL_S}  # fmt: skip
         self.db.put_item(TableName=self.table, Item=_item(row), ConditionExpression="attribute_not_exists(pk)")
 
     def reset_link(self, token: str, now_s: int) -> ResetLink | None:
@@ -276,7 +295,7 @@ class EmailStore:
         if "Item" not in r or int(_plain(r["Item"])["ttl"]) <= now_s:
             return None
         it = _plain(r["Item"])
-        return ResetLink(str(it["email"]), str(it["accountId"]), str(it["epoch"]))
+        return ResetLink(str(it["email"]), str(it["accountId"]), str(it.get("recovery", "")))
 
     # ---- email links: only the token's hash is stored; one hour, one use ----
     def put_email_link(self, token: str, link: EmailLink, now_s: int) -> None:

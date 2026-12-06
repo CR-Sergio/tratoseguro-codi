@@ -465,7 +465,7 @@ def _password_forgot(body: Body, ip: str) -> Response:
     account = None if row is None else deps.accounts.get(row.account_id)
     if account is not None:
         token = secrets.token_urlsafe(32)
-        deps.email.put_reset_link(token, email, account.id, account.epoch, deps.now_ms() // 1000)
+        deps.email.put_reset_link(token, email, account.id, account.recovery, deps.now_ms() // 1000)
         _mail(
             email,
             "Cambia tu contraseña de TratoSeguro",
@@ -523,8 +523,10 @@ def _email_login(body: Body, ip: str) -> Response:
 
 def _password_reset(body: Body) -> Response:
     """The link proves the mailbox: new password, the passkeys added after this email was linked removed, every
-    session and device signed out. Nothing to guess, so nothing to count. A link works once: the reset rotates the
-    epoch it is bound to, which kills it and every other link (docs/design/account-recovery.md)."""
+    session and device signed out. Nothing to guess, so nothing to count. A link is bound to the mailbox (its email
+    and the account's recovery generation), never to the session epoch, so a password holder rotating that cannot
+    kill it. It works once: the reset rotates the generation, which kills it and every other link
+    (docs/design/account-recovery.md)."""
     deps = wiring.get()
     token = body.get("token")
     if not isinstance(token, str) or not 20 <= len(token) <= 128:
@@ -542,12 +544,12 @@ def _password_reset(body: Body) -> Response:
             return _BAD_LINK
         epoch = secrets.token_urlsafe(12)
         try:
-            deps.email.reset(link.email, hashed, account, epoch, link.epoch)
+            deps.email.reset(link, hashed, account, epoch)
             break
         except AccountConflict:
             moved = deps.accounts.get(link.account_id)
-            if moved is None or moved.epoch != link.epoch:
-                return _BAD_LINK  # another link was used, or a passkey or the email was removed since
+            if moved is None or (moved.recovery, moved.email) != (link.recovery, link.email):
+                return _BAD_LINK  # another link was used, or the email was changed or removed since
     else:
         return _RETRY
     # The reset proves the mailbox: whoever spent this account's change and removal links (the password) is out.

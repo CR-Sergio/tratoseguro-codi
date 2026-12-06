@@ -28,6 +28,11 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
    password removed the owner's older passkey and registered his own key under its id: it counted as older than the
    email, survived her reset and dropped her email without the mailbox. Dropping the email with a passkey wrote back
    the passkey list read before the proof bumped its sign count. A password holder spent her link budget past her reset.
+9. (review of round 6) Reset links were bound to the session epoch, and a password holder rotates it at will (add a
+   throwaway passkey with a password proof, remove it). One rotation killed every link in her inbox; with the inbox's
+   10 reset mails spent, her `forgot` sent nothing, and he repeated it every hour. The premise that failed: "anything
+   that rotates the session epoch may also kill reset links". A reset also wrote back the passkey list it read, so a
+   sign-in between its read and its write lost its sign count.
 
 ## Rules
 
@@ -49,13 +54,20 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
   it checked.
 - **Reset is recovery, through a link.** `forgot` mails a one-time link `#/restablecer/<token>` (32 random
   bytes; only its SHA-256 is stored, 1 hour, one use). Nothing to guess, so there is no wrong-code limit and a
-  stranger has nothing to burn: every link he triggers lands in the owner's inbox and stays valid. A link is
-  bound to the account's epoch and email: once any link is used, or a passkey or the email is removed or
-  changed, every other link is dead. The reset sets the new password, a new epoch, ends every session, and
+  stranger has nothing to burn: every link a stranger or a password thief triggers lands in the owner's inbox and
+  works. A link is bound to the mailbox, not to the session epoch: to the email it was sent to and the account's
+  `recovery` generation, which only actions that prove the mailbox move (a reset, a change of email confirmed by the
+  new address's code, a removal of the email). Passkey adds and removals, password proofs and sign-ins rotate the
+  session epoch but never kill a reset link, so a password thief cannot strand her (threat 9). Once any link is
+  used, or the email is changed or removed, every other link is dead; the generation is fresh each time, so a link
+  stays dead even if its address comes back. The reset sets the new password, a new epoch and generation, ends every
+  session, and
   removes **only the passkeys registered after the first email was linked** (`emailKeeps` lists the passkeys the
   account had when an email was linked to an account without one). A change of email inherits `emailKeeps`
   as it is, never recomputed, so a passkey planted before the change still counts as newer. A thief who links
-  his own email and resets through it cannot remove the owner's older passkeys.
+  his own email and resets through it cannot remove the owner's older passkeys. It removes only the dropped entries,
+  each by its place and id (passkey count unchanged since the read); the kept ones are not written back, so a sign
+  count stored by a sign-in in between stays.
 - **`emailKeeps` names keys that still exist and were registered before the email.** An id alone is not trusted:
   the authenticator chooses it, so anyone can register a new key under the id of a removed one. Removing a passkey
   removes its id from `emailKeeps` in the same conditional write, and adding a passkey is conditional on its id not
@@ -106,15 +118,15 @@ this file wins. Everything else in them (no enumeration, one mail per request, s
 
 | pk | sk | adds |
 |---|---|---|
-| `ACCOUNT#<id>` | `META` | `epoch`, `emailAt`, `emailKeeps` (ids of passkeys that still exist and were registered before the email); each credential gains `createdAt` |
-| `RESET#<sha256(token)>` | `META` | `email`, `accountId`, `epoch`, `ttl` (1 hour); replaces `CODE#…/RESET` |
+| `ACCOUNT#<id>` | `META` | `epoch`, `recovery` (reset-link generation), `emailAt`, `emailKeeps` (ids of passkeys that still exist and were registered before the email); each credential gains `createdAt` |
+| `RESET#<sha256(token)>` | `META` | `email`, `accountId`, `recovery`, `ttl` (1 hour); replaces `CODE#…/RESET` |
 | `PENDING#…`, `CHALLENGE#…` | | `epoch` when made by a signed-in account; `replaces` on a change of email |
 | `SESSION#<sha256>` | `META` | `epoch` |
 | `EMAILCHG#<sha256(token)>` | `META` | `accountId`, `epoch`, `email` (current), `newEmail?` + `passwordHash?` (a change), `ttl` (1 hour) |
 | `DEVICE#<sha256>` | `META` | `accountId`, `epoch`, `ttl` (180 days) |
 | `RATE#…` | | `mail-reset`, `mail-signup` keyed by inbox and IP, `mail-reset-all`, `mail-signup-all`; `mail-link` per account; `proof` per session |
 
-A missing `epoch` reads as `""`, so rows written before this change stay valid.
+A missing `epoch` or `recovery` reads as `""`, so rows written before this change stay valid.
 
 ## Routes
 
@@ -123,7 +135,7 @@ A missing `epoch` reads as `""`, so rows written before this change stay valid.
 | `POST /auth/email/login` | body may carry `device`; answer carries a new `device` |
 | `POST /auth/email/verify`, `POST /auth/password/reset` | answer carries `device` |
 | `POST /auth/password/forgot` | mails a link instead of a code |
-| `POST /auth/password/reset` | `{token, password}`; removes the passkeys newer than the email, rotates the epoch, ends every session, clears the account's link budget; `400 LINK_INVALID` |
+| `POST /auth/password/reset` | `{token, password}`; removes the passkeys newer than the email, rotates the epoch and the recovery generation, ends every session, then clears the account's link budget; `400 LINK_INVALID` |
 | `GET /me/devices` | `{devices: [{id, alg, createdAt}]}` |
 | `POST /me/devices/verify`, `POST /me/email` | need `proof` (`403 PROOF_REQUIRED`, `403 PROOF_INVALID`) |
 | `POST /me/devices/remove` | `{id, proof}`: `{session, account}`; `404` unknown id, `409 LAST_ACCESS` |
