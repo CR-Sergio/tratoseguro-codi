@@ -5,7 +5,7 @@ import { api, sessions, account, passkeys, passkeysSupported, claimLocalDeals, g
 const app = document.getElementById("app");
 const POLL_MS = 3000;
 let installPrompt = null; // the browser's deferred "install app" offer, if any
-const MAX_AMOUNT = "8000.00"; // mirrors Policy.max_amount; the API rejects above it either way
+let maxAmount = null; // the API's own limit: config.json at first, corrected by an AMOUNT_OVER_LIMIT answer; never a literal here
 
 // ---------- tiny DOM helper ----------
 function h(tag, props, ...kids) {
@@ -133,7 +133,8 @@ const MESSAGES = {
   CANCELLED: "Este trato se canceló. Nadie paga nada por él.",
   INVITE_USED: "Esta invitación ya se usó. No pagues nada; pide un trato nuevo.",
   OWN_DEAL: "Este trato es tuyo: la invitación es para quien compra.",
-  AMOUNT_OVER_LIMIT: `El precio pasa el límite de ${formatMxn(MAX_AMOUNT)}.`,
+  AMOUNT_OVER_LIMIT: "El precio pasa el límite por trato.",
+  AMOUNT_INVALID: "El precio tiene que ser mayor a cero, por ejemplo 4300 o 0.01.",
   NOT_ACCEPTED_IN_STATE: "Eso ya no se puede hacer en este paso del trato.",
   TERMS_CHANGED: "El trato cambió. Vuelve a leerlo antes de firmar.",
   UNKNOWN_CHARGE: "No reconocemos ese cobro. No pagues nada que no veas aquí.",
@@ -156,6 +157,7 @@ const MESSAGES = {
   SESSION_INVALID: "Tu sesión terminó. Entra otra vez.",
 };
 function explain(e) {
+  if (e.code === "AMOUNT_OVER_LIMIT" && e.maxAmount) return `El precio pasa el límite de ${formatMxn(e.maxAmount)} por trato.`;
   if (e.code in MESSAGES && MESSAGES[e.code] === null) return e.message;
   return MESSAGES[e.code] ?? (e.status === 409 ? "El trato cambió mientras tanto. Ya lo actualizamos." : "Algo falló. Inténtalo de nuevo.");
 }
@@ -403,6 +405,13 @@ function inviteCard(dealId, invite) {
     shareButton(link));
 }
 
+function demoNotice() {
+  const el = h("p", { class: "aviso aviso-custodia chico", role: "note", id: "aviso-demo", hidden: true },
+    h("b", {}, "Demo del hackatón. "), "Los pagos son transferencias CoDi reales: usa montos pequeños.");
+  getConfig().then((c) => { el.hidden = !c.demo; });
+  return el;
+}
+
 function pay({ view, dealId }) {
   const charge = view.charge;
   const partial = view.received && view.received !== "0.00";
@@ -429,6 +438,7 @@ function pay({ view, dealId }) {
       h("div", {}, h("div", { class: "chico suave" }, partial ? "Falta por pagar" : "Total a guardar"),
         h("div", { class: "monto" }, formatMxn(view.due ?? view.amount)),
         partial ? h("div", { class: "mono suave" }, `RECIBIDO ${formatMxn(view.received)}`) : null)),
+    demoNotice(),
     body,
     h("p", { class: "aviso aviso-alerta chico" },
       "Paga solo el QR que ves aquí. Si alguien te manda un QR de este trato por otro lado, no lo pagues."),
@@ -840,6 +850,7 @@ function welcome(id) {
     h("div", { class: "hero" },
       h("h1", {}, "Tu dinero, bien cuidado"),
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos.")),
+    demoNotice(),
     h("div", { class: "pila" },
       h("button", { class: "btn btn-principal btn-ancho", onClick: () => crearCuenta(id) }, "Crear cuenta"),
       h("button", { class: "btn btn-ancho", onClick: () => entrar(id) }, "Ya tengo cuenta"),
@@ -1120,6 +1131,7 @@ async function inicio(id) {
   const kept = me.stats.protectedAmount;
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("h1", {}, `Hola, ${me.account.displayName}`),
+    demoNotice(),
     h("div", { class: "tarjeta-tinta pila", style: "gap:var(--esp-2)" },
       h("span", { class: "etiqueta" }, "Protegido ahora"),
       h("div", { class: "monto" }, formatMxn(kept)),
@@ -1168,6 +1180,7 @@ function guestHome(id) {
   const installButton = h("button", { class: "btn btn-ancho", "data-instalar": "", onClick: install }, "Instalar app");
   installButton.hidden = !installPrompt;
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    demoNotice(),
     h("div", { class: "hero" },
       h("h1", {}, "Tu dinero, bien cuidado"),
       h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos."),
@@ -1454,7 +1467,7 @@ function create() {
       h("p", { class: "suave" }, "En menos de dos minutos quien compra recibe tu invitación.")),
     h("div", { class: "campo" }, h("label", { for: "titulo" }, "¿Qué vendes?"), title),
     h("div", { class: "campo" }, h("label", { for: "monto" }, "Precio"), amount,
-      h("p", { class: "ayuda", id: "monto-lee", "aria-live": "polite" }, `Hasta ${formatMxn(MAX_AMOUNT)} por trato, el límite de un cobro CoDi.`)),
+      h("p", { class: "ayuda", id: "monto-lee", "aria-live": "polite" }, "El precio en pesos que pagará quien compra.")),
     photos.el,
     h("div", { class: "pila" }, h("span", { class: "lbl" }, "Entrega"),
       h("div", { class: "aviso aviso-vendedor" }, h("b", {}, "En persona con QR. "),
@@ -1462,7 +1475,14 @@ function create() {
     err, go);
   let confirmed = null; // the amount the person already confirmed after a comma was read
   const reads = form.querySelector("#monto-lee");
-  const readsDefault = reads.textContent;
+  const readsBase = reads.textContent;
+  let readsDefault = readsBase;
+  const showCap = () => {
+    if (!maxAmount) return;
+    readsDefault = `${readsBase} Máximo ${formatMxn(maxAmount)} por trato.`;
+    if (!amount.value.trim()) reads.textContent = readsDefault;
+  };
+  getConfig().then((c) => { maxAmount = maxAmount ?? c.maxAmount; showCap(); });
   amount.addEventListener("input", () => {
     form.querySelector("#confirma-precio")?.remove();
     confirmed = null;
@@ -1479,7 +1499,7 @@ function create() {
     if (t.length < 3) return (err.textContent = "Escribe qué vendes, por ejemplo “iPhone 13 de 128 GB”."), title.focus();
     if (!a) return (err.textContent = p.hint), amount.focus();
     if (Number(a) <= 0) return (err.textContent = "El precio tiene que ser mayor a cero, por ejemplo 4300 o 0.01."), amount.focus();
-    if (Number(a) > Number(MAX_AMOUNT)) return (err.textContent = `El precio pasa el límite de ${formatMxn(MAX_AMOUNT)}.`), amount.focus();
+    if (maxAmount && Number(a) > Number(maxAmount)) return (err.textContent = `El precio pasa el límite de ${formatMxn(maxAmount)} por trato.`), amount.focus();
     if (!photos.ready()) return (err.textContent = "Espera a que terminen de subir las fotos.");
     if (p.comma && confirmed !== a) {
       // A comma was read as a decimal or thousands mark: show what we understood before any deal exists.
@@ -1499,6 +1519,10 @@ function create() {
       sessions.save(r.dealId, { role: "SELLER", token: r.sellerToken, invite: r.invite, title: r.title, amount: r.amount, claimed: r.linked });
       location.hash = `#/trato/${r.dealId}`;
     } catch (ex) {
+      if (ex instanceof ApiError && ex.maxAmount) {
+        maxAmount = ex.maxAmount;
+        showCap();
+      }
       err.textContent = ex instanceof ApiError ? explain(ex) : "No pudimos crear el trato. Inténtalo de nuevo.";
       go.disabled = false;
     }

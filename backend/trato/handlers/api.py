@@ -182,6 +182,8 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         amount = parse_mxn(str(body["amount"]))
     except (KeyError, MoneyError) as e:
         return _resp(400, {"error": f"bad request: {e}"})
+    if amount.centavos <= 0:
+        return _resp(400, {"error": "AMOUNT_INVALID", "detail": "amount: more than zero"})
     raw_title = body.get("title")
     title = raw_title.strip() if isinstance(raw_title, str) else ""
     if not title or len(title) > MAX_TITLE:
@@ -205,6 +207,9 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     deps.store.create(deal, _token_hash(seller), _token_hash(invite))
     deps.photos.release(tuple(photos))
     proposed = apply(deps.store, deal.id, Propose(), "SELLER", now)
+    if isinstance(proposed, Rejected) and proposed.code == "AMOUNT_OVER_LIMIT":
+        limit = to_decimal_string(deal.policy.max_amount)
+        return _resp(409, {"error": proposed.code, "detail": proposed.detail, "maxAmount": limit})
     if not isinstance(proposed, Applied):
         return _outcome(proposed, "SELLER")
     linked = account_id is not None and _link(account_id, proposed.deal, "SELLER")

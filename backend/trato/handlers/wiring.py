@@ -13,17 +13,18 @@ from trato.adapters.accounts import AccountStore
 from trato.adapters.email_accounts import EmailStore
 from trato.adapters.fakes import FakeMailer, FakePhotoStore
 from trato.adapters.store import DealStore
+from trato.config import CODI_MAX, parse_max_amount
 from trato.domain.model import Policy
-from trato.domain.money import parse_mxn
+from trato.domain.money import Mxn, parse_mxn
 from trato.ports import Mailer, PayoutPort, PeyPort, PhotoStore, SchedulerPort
 
 HOUR_MS = 3_600_000
 
 
-def default_policy(hour_ms: int = HOUR_MS) -> Policy:
+def default_policy(hour_ms: int = HOUR_MS, max_amount: Mxn | None = None) -> Policy:
     """DEMO_HOUR_MS shrinks hours to minutes for the live demo; the policy is frozen per deal."""
     return Policy(
-        max_amount=parse_mxn("8000.00"),  # Banxico CoDi guidance; under the MTU default
+        max_amount=max_amount if max_amount is not None else parse_mxn(CODI_MAX),
         proposal_ttl_ms=48 * hour_ms,
         funding_ttl_ms=24 * hour_ms,
         meetup_ttl_ms=72 * hour_ms,
@@ -80,7 +81,9 @@ def get() -> Deps:
                 os.environ.get("SCHEDULER_ROLE_ARN", ""),
             ),
             webhook_secret=pey_secret.webhook_secret,
-            policy=default_policy(int(os.environ.get("DEMO_HOUR_MS", str(HOUR_MS)))),
+            policy=default_policy(
+                int(os.environ.get("DEMO_HOUR_MS", str(HOUR_MS))), parse_max_amount(os.environ.get("MAX_AMOUNT_MXN"))
+            ),
             web_origin=os.environ.get("WEB_ORIGIN", "").rstrip("/"),
             mailer=SesMailer(os.environ.get("MAIL_FROM", "")),
             photos=S3PhotoStore(os.environ["PHOTOS_BUCKET"]),

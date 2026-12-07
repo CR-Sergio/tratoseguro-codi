@@ -24,9 +24,32 @@ from aws_cdk import aws_scheduler as scheduler
 from aws_cdk import aws_secretsmanager as secretsmanager
 from constructs import Construct
 
+from trato.config import parse_max_amount
+from trato.domain.money import to_decimal_string
+
 ROOT = Path(__file__).resolve().parent.parent
 RUNTIME = lambda_.Runtime.PYTHON_3_13
 PEY_SECRET_NAME = "tratoseguro/pey"  # noqa: S105 - a name, not a value
+# Stage-wide limits for every public route (one bucket for the whole API, not per caller). 20 req/s sustained
+# covers ~60 phones polling a deal every 3 s; burst 40 absorbs a page load. A hostile caller can spend the
+# bucket, but cannot run up cost beyond 20 req/s of 256 MB Lambdas.
+DEFAULT_RATE, DEFAULT_BURST = 20, 40
+# The pey webhook has its own route-level bucket, so public traffic can never starve a real payment notice.
+WEBHOOK_RATE, WEBHOOK_BURST = 100, 200
+WEBHOOK_ROUTE_KEY = "POST /webhooks/pey"
+
+
+def _limit(scope: Construct, key: str, default: int) -> int:
+    raw = scope.node.try_get_context(key)
+    if raw is None:
+        return default
+    try:
+        value = int(str(raw))
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"CDK context {key}={raw!r} must be a whole number of at least 1; e.g. -c {key}={default}")
+    return value
 
 
 class TratoSeguroStack(Stack):
@@ -40,6 +63,9 @@ class TratoSeguroStack(Stack):
         **kwargs: object,
     ) -> None:
         super().__init__(scope, cid, **kwargs)
+        raw_cap = self.node.try_get_context("maxAmountMxn")  # None means unset; 0 and False are values, and refused
+        cap = parse_max_amount(None if raw_cap is None else str(raw_cap))  # refuses 1.00..8000.00 breaches at synth
+        max_amount = None if raw_cap is None else str(raw_cap).strip()
 
         table = dynamodb.Table(
             self,
@@ -79,6 +105,7 @@ class TratoSeguroStack(Stack):
                     "PEY_SECRET_NAME": pey_secret_name,
                     "SCHEDULE_GROUP": group.ref,
                     "DEMO_HOUR_MS": str(demo_hour_ms),
+                    **({"MAX_AMOUNT_MXN": max_amount} if max_amount is not None else {}),
                 },
             )
             table.grant_read_write_data(f)
@@ -100,6 +127,7 @@ class TratoSeguroStack(Stack):
         api_fn.add_environment("PHOTOS_BUCKET", photos.bucket_name)
         # Email codes go out through SES from one verified sender. Set it with `cdk synth -c mailFrom=...`; the
         # placeholder keeps `pnpm synth` offline. Verifying it in SES (and leaving the sandbox) is a human step.
+        demo = str(self.node.try_get_context("demo")).lower() in ("true", "1", "yes")
         mail_from = str(self.node.try_get_context("mailFrom") or "no-reply@example.invalid")
         api_fn.add_environment("MAIL_FROM", mail_from)
         api_fn.add_to_role_policy(
@@ -157,11 +185,28 @@ class TratoSeguroStack(Stack):
         for route in ("/auth/{proxy+}", "/me/{proxy+}"):
             api.add_routes(path=route, methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/me", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
-        api.add_routes(
+        (webhook_route,) = api.add_routes(
             path="/webhooks/pey",
             methods=[apigw.HttpMethod.POST],
             integration=integrations.HttpLambdaIntegration("PeyWebhookIntegration", webhook_fn),
         )
+
+        rate, burst = _limit(self, "apiRateLimit", DEFAULT_RATE), _limit(self, "apiBurstLimit", DEFAULT_BURST)
+        hook_rate = _limit(self, "webhookRateLimit", WEBHOOK_RATE)
+        hook_burst = _limit(self, "webhookBurstLimit", WEBHOOK_BURST)
+        stage = api.default_stage
+        assert stage is not None
+        cfn_stage = stage.node.default_child
+        assert isinstance(cfn_stage, apigw.CfnStage)
+        cfn_stage.default_route_settings = apigw.CfnStage.RouteSettingsProperty(
+            throttling_rate_limit=rate, throttling_burst_limit=burst
+        )
+        # RouteSettings is a free-form map in the L1, so its keys are the CloudFormation names.
+        cfn_stage.route_settings = {
+            WEBHOOK_ROUTE_KEY: {"ThrottlingRateLimit": hook_rate, "ThrottlingBurstLimit": hook_burst}
+        }
+
+        cfn_stage.node.add_dependency(webhook_route)
 
         site = s3.Bucket(
             self,
@@ -190,7 +235,9 @@ class TratoSeguroStack(Stack):
             cache_control=no_cache,
             sources=[
                 s3deploy.Source.asset(str(ROOT / "web"), exclude=["manifest.webmanifest"]),
-                s3deploy.Source.json_data("config.json", {"apiUrl": api.api_endpoint}),
+                s3deploy.Source.json_data(
+                    "config.json", {"apiUrl": api.api_endpoint, "demo": demo, "maxAmount": to_decimal_string(cap)}
+                ),
             ],
         )
         manifest_deploy = s3deploy.BucketDeployment(
