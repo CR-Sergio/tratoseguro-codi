@@ -8,3 +8,6 @@ cdk.out/
 .venv/
 __pycache__/
 .hypothesis/
+
+# Run evidence (screenshots, PDFs, logs) stays on disk; only the receipt JSON is committed.
+.agents/runs/*/
