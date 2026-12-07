@@ -110,6 +110,12 @@ class DevServer:
         assert mails, f"no mail to {to} at /dev/mail"
         return mails[-1]["code"]
 
+    def mail_link(self, to: str, subject: str) -> str:
+        """The one-use token in the latest mail to `to` whose subject has `subject` (link mails keep it in `code`)."""
+        mails = [m for m in self.get_json("/dev/mail")["mail"] if m["to"] == to and subject in m["subject"]]
+        assert mails, f"no mail to {to} with subject {subject!r} at /dev/mail"
+        return mails[-1]["code"]
+
     def stop(self) -> None:
         if self.proc.poll() is None:
             try:
@@ -587,6 +593,201 @@ def pay_release(run: Run) -> bool:
     return run.finish(failed, pages)
 
 
+def recovery(run: Run) -> bool:
+    """Forgot password: mailed link, token leaves the address bar, new password signs in, link works once."""
+    base, failed, pages = run.server.base, None, []
+    mail, first, second = "rita@ejemplo.test", "una-clave-larga-42", "otra-clave-larga-77"
+    try:
+        page = run.phone("recovery")
+        pages.append(page)
+        run.step("sign up by email", lambda: sign_up_email(run, page, "Rita Recupera", mail, first))
+        run.step("sign out", lambda: sign_out(page))
+
+        def ask_link() -> None:
+            page.evaluate("localStorage.clear()")
+            page.goto(base)
+            btn(page, "Ya tengo cuenta").click()
+            page.fill("#correo", mail)
+            page.get_by_role("button", name="¿Olvidaste tu contraseña?").click()
+            expect(page.get_by_role("heading", name="Nueva contraseña")).to_be_visible()
+            btn(page, "Mandar enlace").click()
+            expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
+            expect(page.get_by_text("Vale 1 hora")).to_be_visible()
+
+        run.step("'¿Olvidaste tu contraseña?' mails a link and says to check the mail", ask_link)
+        run.shot(page, "revisa-enlace")
+        token: list[str] = []
+
+        def open_link() -> None:
+            token.append(run.server.mail_link(mail, "Cambia tu contraseña"))
+            page.goto(f"{base}/#/restablecer/{token[0]}")
+            expect(page.get_by_role("heading", name="Elige tu contraseña nueva")).to_be_visible()
+            _assert(token[0] not in page.url, "the token is still in the address bar")
+            _assert(page.url.endswith("#/restablecer"), f"unexpected address {page.url}")
+
+        run.step("the link opens 'Elige tu contraseña nueva' and the token leaves the address bar", open_link)
+        run.shot(page, "elige-clave")
+
+        def reset() -> None:
+            page.fill("#clave", second)
+            btn(page, "Cambiar contraseña").click()
+            expect(page.get_by_role("heading", name="Cuenta")).to_be_visible()
+            expect(btn(page, "Cerrar sesión")).to_be_visible()
+
+        run.step("a new password lands signed in on Cuenta", reset)
+        run.shot(page, "dentro")
+
+        def reuse() -> None:
+            page.goto(f"{base}/#/restablecer/{token[0]}")
+            expect(page.get_by_role("heading", name="Elige tu contraseña nueva")).to_be_visible()
+            page.fill("#clave", "tercera-clave-larga-99")
+            btn(page, "Cambiar contraseña").click()
+            expect(page.locator("p.error[role=alert]")).not_to_be_empty()
+            expect(btn(page, "Pedir otro enlace")).to_be_visible()
+
+        run.step("the same link again is refused with 'Pedir otro enlace'", reuse)
+        run.shot(page, "enlace-usado")
+        run.step(
+            "'Pedir otro enlace' leads back to asking for a link",
+            lambda: (
+                btn(page, "Pedir otro enlace").click(),
+                expect(page.get_by_role("heading", name="Nueva contraseña")).to_be_visible(),
+            ),
+        )
+
+        def new_password_works() -> None:
+            sign_out_url = page.url.split("#")[0]
+            page.evaluate("localStorage.clear()")
+            page.goto(sign_out_url + "#/bienvenida")
+            page.reload()
+            btn(page, "Ya tengo cuenta").click()
+            page.fill("#correo", mail)
+            page.fill("#clave", second)
+            btn(page, "Entrar").click()
+            expect(page.get_by_role("heading", name="Hola, Rita Recupera")).to_be_visible()
+
+        run.step("the new password signs in on a fresh phone", new_password_works)
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def proof(run: Run) -> bool:
+    """Adding a passkey asks for the password: wrong is refused in Spanish, right adds it; removing it asks again."""
+    base, failed, pages = run.server.base, None, []
+    password = "una-clave-larga-42"  # noqa: S105
+    try:
+        page = run.phone("proof", passkey=True)
+        pages.append(page)
+        run.step("sign up by email", lambda: sign_up_email(run, page, "Pablo Prueba", "pablo@ejemplo.test", password))
+
+        def open_proof() -> None:
+            page.goto(base + "/#/cuenta")
+            btn(page, "Agregar este teléfono").click()
+            expect(page.get_by_text("confirma que eres tú")).to_be_visible()
+            expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
+
+        run.step("Cuenta > 'Agregar este teléfono' asks for the current password", open_proof)
+        run.shot(page, "pide-clave")
+
+        def wrong() -> None:
+            page.get_by_label("Tu contraseña de ahora").fill("mal-clave-12345")
+            btn(page, "Agregar este teléfono").click()
+            expect(page.locator("p.error[role=alert]")).to_contain_text("No pudimos confirmar que eres tú")
+            expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
+            expect(btn(page, "Agregar este teléfono")).to_be_enabled()
+            _assert(page.get_by_text("Acceso 1").count() == 0, "a wrong proof added a passkey")
+
+        run.step("a wrong password shows an error and keeps the field to try again", wrong)
+        run.shot(page, "clave-mala")
+
+        def right() -> None:
+            page.get_by_label("Tu contraseña de ahora").fill(password)
+            btn(page, "Agregar este teléfono").click()
+            expect(page.get_by_text("Acceso 1")).to_be_visible()
+            expect(page.get_by_text("Este teléfono ya puede entrar a tu cuenta")).to_be_visible()
+
+        run.step("the right password adds the passkey: 'Acceso 1' is listed", right)
+        run.shot(page, "huella-agregada")
+
+        def remove() -> None:
+            btn(page, "Quitar").click()
+            expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
+            run.shot(page, "quitar-pide-clave")
+            page.get_by_label("Tu contraseña de ahora").fill(password)
+            page.locator("form").get_by_role("button", name="Quitar", exact=True).click()
+            expect(page.get_by_text("Acceso 1")).to_have_count(0)
+
+        run.step("'Quitar' asks for the password and removes the passkey", remove)
+
+        def asked_again() -> None:
+            btn(page, "Agregar este teléfono").click()
+            expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
+
+        run.step("adding again asks for the proof again", asked_again)
+        run.shot(page, "pide-clave-otra-vez")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def email_change(run: Run) -> bool:
+    """Change the email: proof, link to the current mailbox, code to the new address, Cuenta shows the new one."""
+    base, failed, pages = run.server.base, None, []
+    MASK = {"olga@ejemplo.test": "ol***@ejemplo.test", "marta@ejemplo.test": "ma***@ejemplo.test"}
+    old, new, password = "olga@ejemplo.test", "marta@ejemplo.test", "una-clave-larga-42"
+    try:
+        page = run.phone("email-change")
+        pages.append(page)
+        run.step("sign up by email", lambda: sign_up_email(run, page, "Olga Cambia", old, password))
+
+        def request_change() -> None:
+            page.goto(base + "/#/cuenta")
+            expect(page.get_by_text(MASK[old], exact=True)).to_be_visible()  # Cuenta masks the address
+            btn(page, "Cambiar correo").click()
+            page.fill("#correo", new)
+            page.fill("#clave", "clave-nueva-larga-55")
+            btn(page, "Cambiar correo").click()
+            page.get_by_label("Tu contraseña de ahora").fill(password)
+            page.locator("form").get_by_role("button", name="Cambiar correo", exact=True).last.click()
+            expect(page.get_by_text("Revisa tu correo de ahora")).to_be_visible()
+            expect(page.get_by_text(f"Te mandamos un enlace a {MASK[old]}")).to_be_visible()
+
+        run.step("change asks for the password, then says to confirm from the current mailbox", request_change)
+        run.shot(page, "confirma-desde-correo-actual")
+
+        def open_link() -> None:
+            token = run.server.mail_link(old, "Confirma el cambio de correo")
+            page.goto(f"{base}/#/correo/{token}")
+            expect(page.get_by_role("heading", name="Confirma tu correo")).to_be_visible()
+            _assert(token not in page.url, "the token is still in the address bar")
+            btn(page, "Confirmar cambio").click()
+            expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
+            expect(page.get_by_text(new).first).to_be_visible()
+
+        run.step("the link from the current mailbox asks for the code sent to the new address", open_link)
+        run.shot(page, "codigo-correo-nuevo")
+
+        def confirm_code() -> None:
+            boxes = page.locator("input[inputmode=numeric]")
+            for i, digit in enumerate(run.server.mail_code(new)):
+                boxes.nth(i).fill(digit)
+            btn(page, "Confirmar correo").click()
+            expect(page.get_by_role("heading", name="Cuenta")).to_be_visible()
+
+        run.step("the code from the new address confirms and returns to Cuenta", confirm_code)
+
+        def shows_new() -> None:
+            expect(page.get_by_text(MASK[new], exact=True)).to_be_visible()
+            expect(page.get_by_text(MASK[old], exact=True)).to_have_count(0)
+
+        run.step("Cuenta shows the new address and no longer the old one", shows_new)
+        run.shot(page, "cuenta-correo-nuevo")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
 def _assert(cond: bool, why: str) -> None:
     if not cond:
         raise AssertionError(why)
@@ -595,6 +796,9 @@ def _assert(cond: bool, why: str) -> None:
 JOURNEYS: dict[str, Callable[[Run], bool]] = {
     "passkey": passkey,
     "email": email,
+    "recovery": recovery,
+    "proof": proof,
+    "email-change": email_change,
     "hide": hide,
     "photos": photos,
     "theme": theme,
