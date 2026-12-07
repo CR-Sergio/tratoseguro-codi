@@ -14,6 +14,8 @@ from typing import assert_never
 from trato.domain import ledger
 from trato.domain.model import (
     AwaitingFunds,
+    Cancel,
+    Cancelled,
     Changed,
     ChargeIssued,
     ChargeSettled,
@@ -80,8 +82,14 @@ def transition(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
             return _settling(deal, s, inp, ctx)
         case Closed() | Expired():
             return _terminal(deal, s, inp)
+        case Cancelled():
+            return _cancelled(s, inp)
         case _:
             assert_never(s)
+
+
+def _other(party: Party) -> Party:
+    return "SELLER" if party == "BUYER" else "BUYER"
 
 
 def _reject(state: object, inp: object) -> Rejected:
@@ -117,7 +125,15 @@ def _draft(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
             )
         case TimerFired():
             return NoOp("STALE_TIMER")
-        case Sign() | ChargeIssued() | ChargeSettled() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
+        case (
+            Sign()
+            | Cancel()
+            | ChargeIssued()
+            | ChargeSettled()
+            | IssueHandoverPass()
+            | ConfirmHandover()
+            | PayoutConfirmed()
+        ):
             return _reject(deal.state, inp)
         case _:
             assert_never(inp)
@@ -144,6 +160,10 @@ def _proposed(deal: Deal, s: Proposed | PartiallySigned, inp: DealInput, ctx: Ct
             if inp.timer != "PROPOSAL" or ctx.now < s.expires_at:
                 return NoOp("STALE_TIMER")
             return Changed(Expired(ctx.now, ()), "ProposalExpired", (Notify("SELLER", "EXPIRED"),))
+        case Cancel():
+            if ctx.actor == "SYSTEM":
+                return Rejected("WRONG_ACTOR", "only a party cancels")
+            return Changed(Cancelled(ctx.now, ctx.actor), "Cancelled", (Notify(_other(ctx.actor), "CANCELLED"),))
         case Propose() | ChargeIssued() | ChargeSettled() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
             return _reject(s, inp)
         case _:
@@ -207,7 +227,7 @@ def _awaiting_funds(deal: Deal, s: AwaitingFunds, inp: DealInput, ctx: Ctx) -> T
             if s.received == ZERO:
                 return Changed(Expired(ctx.now, ()), "FundingExpired", (Notify("BUYER", "EXPIRED"),))
             return _settle(deal, s.received, ZERO, s.received, "FUNDING_LAPSED_PARTIAL", s.credited)
-        case Propose() | Sign() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
+        case Propose() | Sign() | Cancel() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -233,7 +253,7 @@ def _funded_in_person(deal: Deal, s: FundedInPerson, inp: DealInput, ctx: Ctx) -
             if inp.timer != "MEETUP" or ctx.now < s.meetup_deadline:
                 return NoOp("STALE_TIMER")
             return _settle(deal, s.funded, ZERO, s.funded, "MEETUP_DEADLINE_MISSED", s.credited)
-        case Propose() | Sign() | ChargeIssued() | PayoutConfirmed():
+        case Propose() | Sign() | Cancel() | ChargeIssued() | PayoutConfirmed():
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -271,6 +291,8 @@ def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
             return _late_funds(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
+        case Cancel():
+            return _reject(s, inp)
         case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
             return _reject(s, inp)
         case _:
@@ -283,7 +305,28 @@ def _terminal(deal: Deal, s: Closed | Expired, inp: DealInput) -> Transition:
             return _late_funds(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
-        case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
+        case (
+            Propose() | Sign() | Cancel() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed()
+        ):
+            return _reject(s, inp)
+        case _:
+            assert_never(inp)
+
+
+def _cancelled(s: Cancelled, inp: DealInput) -> Transition:
+    match inp:
+        case TimerFired():
+            return NoOp("STALE_TIMER")
+        case (
+            Propose()
+            | Sign()
+            | Cancel()
+            | ChargeIssued()
+            | ChargeSettled()
+            | IssueHandoverPass()
+            | ConfirmHandover()
+            | PayoutConfirmed()
+        ):
             return _reject(s, inp)
         case _:
             assert_never(inp)

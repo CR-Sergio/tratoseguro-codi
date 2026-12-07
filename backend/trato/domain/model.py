@@ -17,7 +17,9 @@ Party = Literal["BUYER", "SELLER"]
 Actor = Literal["BUYER", "SELLER", "SYSTEM"]
 TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP"]
 SettlementReason = Literal["HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED"]
-NotifyTemplate = Literal["PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS"]
+NotifyTemplate = Literal[
+    "PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS", "CANCELLED"
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +128,15 @@ class Expired:
     credited: tuple[str, ...]
 
 
-DealState = Draft | Proposed | PartiallySigned | AwaitingFunds | FundedInPerson | Settling | Closed | Expired
+@dataclass(frozen=True, slots=True)
+class Cancelled:
+    at: int
+    by: Party
+
+
+DealState = (
+    Draft | Proposed | PartiallySigned | AwaitingFunds | FundedInPerson | Settling | Closed | Expired | Cancelled
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +158,11 @@ class Propose:
 @dataclass(frozen=True, slots=True)
 class Sign:
     terms_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class Cancel:
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,7 +201,15 @@ class TimerFired:
 
 
 DealInput = (
-    Propose | Sign | ChargeIssued | ChargeSettled | IssueHandoverPass | ConfirmHandover | PayoutConfirmed | TimerFired
+    Propose
+    | Sign
+    | Cancel
+    | ChargeIssued
+    | ChargeSettled
+    | IssueHandoverPass
+    | ConfirmHandover
+    | PayoutConfirmed
+    | TimerFired
 )
 
 

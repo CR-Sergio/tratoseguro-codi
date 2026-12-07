@@ -42,6 +42,7 @@ const LOOK = {
   REFUNDING: ["e-reembolso", "Reembolsado", "reembolsado"],
   REFUNDED: ["e-reembolso", "Reembolsado", "reembolsado"],
   EXPIRED: ["e-reembolso", "Expirado", "reembolsado"],
+  CANCELLED: ["e-reembolso", "Cancelado", "reembolsado"],
 };
 const look = (status) => LOOK[status] ?? LOOK.PROPOSED;
 const badge = (status) => {
@@ -129,6 +130,7 @@ const MESSAGES = {
   BAD_HANDOVER_PASS: "Ese QR no es el de este trato. Pide que lo muestren de nuevo.",
   NO_HANDOVER_PASS: "Todavía no hay pase. Quien compra lo genera al revisar el artículo.",
   WRONG_ACTOR: "Esta acción le toca a la otra persona del trato.",
+  CANCELLED: "Este trato se canceló. Nadie paga nada por él.",
   INVITE_USED: "Esta invitación ya se usó. No pagues nada; pide un trato nuevo.",
   OWN_DEAL: "Este trato es tuyo: la invitación es para quien compra.",
   AMOUNT_OVER_LIMIT: `El precio pasa el límite de ${formatMxn(MAX_AMOUNT)}.`,
@@ -210,6 +212,7 @@ const SCREENS = {
   Settling: settled,
   Closed: settled,
   Expired: expired,
+  Cancelled: cancelled,
 };
 function pick(view, role) {
   const s = SCREENS[view.state];
@@ -331,7 +334,34 @@ function contract({ view, role, dealId, token }) {
           `Ya firmaste. Falta que firme ${OTHER[role]}. Esta pantalla se actualiza sola.`)
       : h("div", { class: "pila" },
           h("label", { class: "check", for: "acepto" }, agree, "Leí el trato y estoy de acuerdo"),
-          signBtn));
+          signBtn),
+    cancelControl({ view, role, dealId, token }));
+}
+
+// "Cancelar trato": only while no CoDi charge exists (Proposed, PartiallySigned); asks once. The API has the last word.
+function cancelControl({ view, role, dealId, token }) {
+  if (!role || !["Proposed", "PartiallySigned"].includes(view.state)) return null;
+  const box = h("div", { class: "pila", style: "gap:var(--esp-2)" });
+  const idle = () => box.replaceChildren(h("button", { type: "button", class: "btn btn-ancho", onClick: ask }, "Cancelar trato"));
+  const ask = () => box.replaceChildren(
+    h("p", { class: "aviso chico", role: "status" },
+      "Si cancelas, la invitación deja de funcionar y nadie paga nada. No se puede deshacer."),
+    h("button", { type: "button", class: "btn btn-principal btn-ancho", onClick: (ev) => act(ev.currentTarget, () => api.cancel(dealId, token)) }, "Sí, cancelar"),
+    h("button", { type: "button", class: "btn btn-ancho", onClick: idle }, "No, volver"));
+  idle();
+  return box;
+}
+
+function cancelled({ view, role }) {
+  const mine = view.cancelledBy === role;
+  const who = mine ? "Cancelaste este trato." : `${view.cancelledBy === "SELLER" ? "Quien vende" : "Quien compra"} canceló este trato.`;
+  return h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
+    face("CANCELLED", "candado-grande"), badge("CANCELLED"),
+    h("h1", {}, "Trato cancelado"),
+    h("p", {}, who),
+    h("p", {}, "No se movió dinero y la invitación ya no funciona. Pueden crear otro trato cuando quieran."),
+    h("p", { class: "mono suave" }, view.title.toUpperCase()),
+    h("a", { class: "btn btn-principal btn-ancho", href: "#/" }, "Ir a Inicio"));
 }
 
 const inviteLink = (dealId, invite) => `${location.origin}${location.pathname}#deal=${dealId}&invite=${invite}`;
@@ -400,7 +430,8 @@ function waitForPayment({ view }) {
       h("p", {}, "Ahora quien compra paga con CoDi. En cuanto el dinero quede guardado te avisamos aquí."),
       h("p", { class: "cargando", role: "status", style: "padding:var(--esp-4) 0" },
         h("span", { class: "ojos", "aria-hidden": "true" }, h("i"), h("i")), "Esperando el pago")),
-    view.deadline ? h("p", { class: "chico suave centro" }, "Tiene ", countdown(view.deadline), " para pagar.") : null);
+    view.deadline ? h("p", { class: "chico suave centro" }, "Tiene ", countdown(view.deadline), " para pagar.") : null,
+    h("p", { class: "chico suave" }, "Ya no se puede cancelar a mano: el cobro CoDi puede estar activo. Si nadie paga antes del plazo, el trato termina solo."));
 }
 
 function handover({ view, dealId, token, ui }) {
@@ -601,7 +632,7 @@ const loading = (text) =>
   app.replaceChildren(h("p", { class: "cargando", role: "status" }, h("span", { class: "ojos", "aria-hidden": "true" }, h("i"), h("i")), text));
 const go = (hash) => (location.hash === hash ? route() : (location.hash = hash));
 
-const isClosed = (d) => d.state === "Closed" || d.state === "Expired";
+const isClosed = (d) => d.state === "Closed" || d.state === "Expired" || d.state === "Cancelled";
 // What this person has to do next, by deal state and role. Anything not listed is waiting on someone else.
 const TOCA = {
   AwaitingFunds: { BUYER: "Te toca pagar" },
@@ -1095,6 +1126,7 @@ function whereMoney(d) {
     case "REFUNDING": return seller ? "El trato se canceló. El dinero regresa a quien compra." : "Tu dinero está regresando a ti.";
     case "REFUNDED": return seller ? "El trato se canceló. El dinero regresó a quien compra." : "Tu dinero regresó completo.";
     case "EXPIRED": return "Nadie pagó. No se movió dinero.";
+    case "CANCELLED": return "El trato se canceló. No se movió dinero.";
     case "SIGNED": return "Todavía no hay dinero. Falta el pago de quien compra.";
     default: return "Todavía no hay dinero en este trato.";
   }
@@ -1431,6 +1463,14 @@ async function join(dealId, invite) {
   } catch (e) {
     if (at !== stamp) return;
     if (e.code === "OWN_DEAL") return ownInvite(dealId);
+    if (e.code === "CANCELLED") {
+      return app.replaceChildren(h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
+        face("CANCELLED", "candado-grande"), badge("CANCELLED"),
+        h("h1", {}, "Este trato se canceló"),
+        h("p", { class: "aviso aviso-alerta" }, h("b", {}, "No pagues nada para este trato. "),
+          "La invitación ya no funciona y no se movió dinero."),
+        h("a", { class: "btn btn-principal btn-ancho", href: "#/" }, "Ir a Inicio")));
+    }
     if (e.code !== "INVITE_USED") return renderError(e);
     app.replaceChildren(h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
       face("EXPIRED", "candado-grande"),

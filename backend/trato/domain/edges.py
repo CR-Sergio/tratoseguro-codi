@@ -7,6 +7,7 @@ from typing import assert_never
 
 from trato.domain.model import (
     AwaitingFunds,
+    Cancelled,
     Closed,
     DealState,
     Draft,
@@ -22,8 +23,10 @@ TRANSITION_EDGES: frozenset[tuple[str, str, str]] = frozenset(
         ("Draft", "Propose", "Proposed"),
         ("Proposed", "Sign", "PartiallySigned"),
         ("Proposed", "TimerFired", "Expired"),
+        ("Proposed", "Cancel", "Cancelled"),
         ("PartiallySigned", "Sign", "AwaitingFunds"),
         ("PartiallySigned", "TimerFired", "Expired"),
+        ("PartiallySigned", "Cancel", "Cancelled"),
         ("AwaitingFunds", "ChargeIssued", "AwaitingFunds"),
         ("AwaitingFunds", "ChargeSettled", "AwaitingFunds"),
         ("AwaitingFunds", "ChargeSettled", "FundedInPerson"),
@@ -59,6 +62,8 @@ def public_status(s: DealState) -> str:
             return "RELEASED" if s.settlement.to_seller.centavos > 0 else "REFUNDED"
         case Expired():
             return "EXPIRED"
+        case Cancelled():
+            return "CANCELLED"
         case _:
             assert_never(s)
 
@@ -69,7 +74,7 @@ def can_hold_money(s: DealState) -> bool:
     match s:
         case AwaitingFunds() | FundedInPerson() | Settling():
             return True
-        case Draft() | Proposed() | PartiallySigned() | Closed() | Expired():
+        case Draft() | Proposed() | PartiallySigned() | Closed() | Expired() | Cancelled():
             return False
         case _:
             assert_never(s)

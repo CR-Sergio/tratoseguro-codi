@@ -35,7 +35,7 @@ from trato.adapters.webauthn import (
 )
 from trato.domain.edges import can_hold_money, public_status
 from trato.domain.ledger import balances, hold, late_funds, payable
-from trato.domain.model import Closed, Expired
+from trato.domain.model import Cancelled, Closed, Expired
 from trato.domain.money import ZERO, Mxn, to_decimal_string
 from trato.handlers import wiring
 from trato.ports import Mail
@@ -804,7 +804,7 @@ def resurface(deal_id: str) -> None:
 
 def _me(account: Account) -> Response:
     deals = _my_deals(account.id)
-    done = [d for d in deals if d["state"] in (Closed.__name__, Expired.__name__)]
+    done = [d for d in deals if d["state"] in (Closed.__name__, Expired.__name__, Cancelled.__name__)]
     held = sum(int(d["held"]) for d in deals if d not in done)
     stats = {"active": len(deals) - len(done), "closed": len(done), "protectedAmount": to_decimal_string(Mxn(held))}
     return resp(200, {"account": _account_json(account), "stats": stats})
