@@ -183,3 +183,17 @@ article.tarjeta .trato-fila .titulo, .tarjeta-tinta .trato-fila .titulo { white-
 .foto-grande { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
   padding: var(--esp-4); background: var(--tinta); cursor: zoom-out; }
 .foto-grande img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--radio-chico); }
+
+/* ---- closing receipt ---- */
+.huella { word-break: break-all; user-select: all; }
+.renglon { display: flex; flex-direction: column; gap: 2px; }
+@media print {
+  @page { margin: 14mm; }
+  html, body { background: var(--papel); max-width: none; display: block; padding: 0; }
+  .barra, .tabs, .toast, .aviso-legal, .sin-imprimir, .foto-grande { display: none !important; }
+  main { padding: 0; }
+  .comprobante { gap: var(--esp-4) !important; }
+  .comprobante .tarjeta { break-inside: avoid; padding: var(--esp-4); }
+  .comprobante .monto { font-size: 36px; }
+  .comprobante .foto { width: 64px; height: 64px; }
+}

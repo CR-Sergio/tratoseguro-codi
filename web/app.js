@@ -195,9 +195,9 @@ function renderDeal() {
   const { view, role } = live;
   live.cleanup.forEach((f) => f());
   live.cleanup = [];
-  const screen = role ? pick(view, role) : outsider;
+  const screen = role && live.ui.receipt && view.receipt ? receipt : role ? pick(view, role) : outsider;
   const el = screen({ ...live });
-  const offer = role === "BUYER" && !account.signedIn() && !sessions.get(live.dealId)?.noOffer ? saveOffer(live.dealId) : null;
+  const offer = role === "BUYER" && !(live.ui.receipt && view.receipt) && !account.signedIn() && !sessions.get(live.dealId)?.noOffer ? saveOffer(live.dealId) : null;
   if (offer) el.append(offer);
   app.replaceChildren(el);
 }
@@ -301,6 +301,23 @@ function photoPicker() {
 
 // ---------- screens ----------
 const clause = (...text) => h("li", {}, h("span", {}, ...text));
+const clauses = () =>
+  h("ul", { class: "clausulas" },
+    clause("La entrega es ", h("b", {}, "en persona"), ". Quien compra revisa el artículo ahí mismo."),
+    clause("Quien compra paga con CoDi y el dinero queda ", h("b", {}, "guardado"), ". Nadie lo puede mover."),
+    clause("Si todo cuadra, quien vende escanea el QR de quien compra y recibe su dinero."),
+    clause("Si no se ven antes del plazo, el dinero ", h("b", {}, "regresa completo"), " a quien compra."));
+
+function copyButton(text, label) {
+  return h("button", { type: "button", class: "btn btn-ancho sin-imprimir", onClick: async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Huella copiada.");
+    } catch {
+      toast("No pudimos copiarla. Mantén presionada la huella para seleccionarla.");
+    }
+  } }, label);
+}
 function contract({ view, role, dealId, token }) {
   const session = sessions.get(dealId);
   const mine = (view.signedBy ?? []).includes(role);
@@ -320,14 +337,11 @@ function contract({ view, role, dealId, token }) {
     shareCard,
     h("div", { class: "tarjeta pila" },
       h("span", { class: "etiqueta suave" }, "Contrato de confianza"),
-      h("ul", { class: "clausulas" },
-        clause("La entrega es ", h("b", {}, "en persona"), ". Quien compra revisa el artículo ahí mismo."),
-        clause("Quien compra paga con CoDi y el dinero queda ", h("b", {}, "guardado"), ". Nadie lo puede mover."),
-        clause("Si todo cuadra, quien vende escanea el QR de quien compra y recibe su dinero."),
-        clause("Si no se ven antes del plazo, el dinero ", h("b", {}, "regresa completo"), " a quien compra.")),
+      clauses(),
       h("div", { class: "firmas" }, sig("SELLER", "Vende", "chip-vendedor"), sig("BUYER", "Compra", "chip-comprador")),
       view.deadline ? h("p", { class: "chico suave" }, "La propuesta vence en ", countdown(view.deadline)) : null,
-      h("p", { class: "mono suave" }, `HUELLA ${view.termsHash?.slice(0, 16) ?? ""}…`),
+      h("span", { class: "etiqueta suave" }, "Huella del contrato"),
+      h("p", { class: "mono huella", id: "huella" }, view.termsHash ?? ""),
       view.photos ? h("p", { class: "mono suave", id: "sellos" }, `Fotos selladas: ${view.photos.length} · ${view.termsHash?.slice(0, 8) ?? ""}`) : null),
     mine
       ? h("p", { class: "aviso aviso-custodia", role: "status" },
@@ -550,6 +564,7 @@ function settled({ view, role }) {
         h("h2", {}, line),
         h("p", { class: "mono suave" }, view.status === "RELEASING" ? "LIBERANDO · SIMULADO (MODELO C)" : "LIBERADO · SIMULADO (MODELO C)"),
         h("p", { class: "chico" }, view.title))),
+    receiptLink(view),
     h("a", { class: "btn btn-fiesta btn-ancho", href: "#/nuevo" }, "Crear otro trato"),
     h("a", { class: "btn btn-ancho", href: "#/" }, "Ver mis tratos"));
 }
@@ -564,6 +579,7 @@ function refunded(view, role, st) {
     h("h1", {}, role === "BUYER" ? `Te regresamos ${formatMxn(st.toBuyer)}` : "El trato se canceló"),
     h("p", {}, REFUND_WHY[st.reason] ?? "El dinero regresó a quien compra."),
     h("p", { class: "mono suave" }, view.title.toUpperCase()),
+    receiptLink(view),
     h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear otro trato"));
 }
 
@@ -573,7 +589,64 @@ function expired({ view }) {
     h("h1", {}, "Este trato venció"),
     h("p", {}, "No se completó a tiempo, así que nadie pagó nada. Pueden crear uno nuevo cuando quieran."),
     h("p", { class: "mono suave" }, view.title.toUpperCase()),
+    receiptLink(view),
     h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear otro trato"));
+}
+
+const receiptLink = (view) =>
+  view.receipt ? h("a", { class: "btn btn-ancho", href: `#/trato/${view.dealId}/comprobante` }, "Ver comprobante") : null;
+
+const when = (ms) => new Date(ms).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" });
+const WHO = { SELLER: "Quien vende", BUYER: "Quien compra" };
+const ENDED = {
+  ProposalExpired: "Nadie terminó de firmar a tiempo, así que el trato venció. Nadie pagó nada.",
+  FundingExpired: "No se pagó a tiempo, así que el trato venció. Nadie pagó nada.",
+};
+const row = (label, ...value) => h("div", { class: "renglon" }, h("span", { class: "etiqueta suave" }, label), h("div", {}, ...value));
+
+function howItEnded(view, r) {
+  const st = r.settlement;
+  if (!st) return [row("Cómo terminó", ENDED[r.endedBy] ?? "El trato venció."), row("Fecha", when(r.closedAt))];
+  const released = st.reason === "HANDOVER_CONFIRMED";
+  return [
+    row("Cómo terminó", released
+      ? `Se liberó a quien vende: ${formatMxn(st.toSeller)}. Quien vende escaneó el QR de quien compra.`
+      : `Se reembolsó a quien compra: ${formatMxn(st.toBuyer)}. ${REFUND_WHY[st.reason] ?? ""}`),
+    Number(st.fee) > 0 ? row("Comisión", formatMxn(st.fee)) : null,
+    row("Fecha", when(r.closedAt)),
+  ];
+}
+
+function receipt({ view }) {
+  const r = view.receipt;
+  const signed = ["SELLER", "BUYER"].map((party) => {
+    const sig = r.signatures.find((x) => x.party === party);
+    return row(`Firma · ${WHO[party].toLowerCase()}`, sig ? when(sig.at) : "No firmó");
+  });
+  return h("article", { class: "pila comprobante", style: "gap:var(--esp-6)", "aria-label": "Comprobante del trato" },
+    h("div", { class: "pila" },
+      h("span", { class: "etiqueta suave" }, "Comprobante de trato"),
+      h("h1", {}, view.title),
+      h("div", { class: "monto" }, formatMxn(view.amount)),
+      h("div", { class: "fila" }, badge(view.status), h("span", { class: "mono suave" }, `Nº ${view.dealId.toUpperCase()}`)),
+      gallery(view.photos)),
+    h("div", { class: "tarjeta pila" },
+      h("span", { class: "etiqueta suave" }, "Contrato de confianza"),
+      clauses()),
+    h("div", { class: "tarjeta pila" },
+      h("span", { class: "etiqueta suave" }, "Huella del contrato"),
+      h("p", { class: "mono huella", id: "huella" }, r.termsHash),
+      h("p", { class: "chico" }, "Esta huella se calcula con el contrato exacto que firmaron. Si cambiara una sola palabra, el monto o una foto, la huella sería otra."),
+      copyButton(r.termsHash, "Copiar huella")),
+    h("div", { class: "tarjeta pila" },
+      h("span", { class: "etiqueta suave" }, "Firmas y pago"),
+      ...signed,
+      r.paid ? row("Pago recibido", `${formatMxn(r.paid.amount)} · ${when(r.paid.at)}`) : row("Pago recibido", "Nadie pagó"),
+      ...howItEnded(view, r)),
+    h("p", { class: "mono suave" }, `Comprobante visto el ${when(Date.now())} · Prototipo académico: el dinero de las pruebas es simbólico.`),
+    h("div", { class: "pila sin-imprimir" },
+      h("button", { type: "button", class: "btn btn-principal btn-ancho", onClick: () => window.print() }, "Guardar o imprimir"),
+      h("a", { class: "btn btn-ancho", href: `#/trato/${view.dealId}` }, "Volver al trato")));
 }
 
 function outsider({ view }) {
@@ -1481,12 +1554,12 @@ async function join(dealId, invite) {
   }
 }
 
-async function openDeal(dealId) {
+async function openDeal(dealId, showReceipt = false) {
   const stampAtRoute = stamp;
   const s = sessions.get(dealId);
   const { dev } = await getConfig();
   if (stampAtRoute !== stamp) return; // the person already moved on while the config loaded
-  const mine = { dealId, token: s?.token ?? "", role: s?.role ?? null, view: null, ui: {}, cleanup: [], dev, rerender: renderDeal };
+  const mine = { dealId, token: s?.token ?? "", role: s?.role ?? null, view: null, ui: { receipt: showReceipt }, cleanup: [], dev, rerender: renderDeal };
   live = mine;
   app.replaceChildren(h("p", { class: "cargando", role: "status" }, h("span", { class: "ojos", "aria-hidden": "true" }, h("i"), h("i")), "Abriendo el trato"));
   await refresh(true);
@@ -1506,8 +1579,8 @@ async function route() {
     const [dealId, invite] = [params.get("deal"), params.get("invite")];
     return isDealId(dealId) && isInvite(invite) ? join(dealId, invite) : badLink();
   }
-  const m = hash.match(/^\/trato\/([0-9a-f]{32})$/);
-  if (m) return openDeal(m[1]);
+  const m = hash.match(/^\/trato\/([0-9a-f]{32})(\/comprobante)?$/);
+  if (m) return openDeal(m[1], Boolean(m[2]));
   const link = hash.match(/^\/restablecer\/([A-Za-z0-9_-]{20,128})$/);
   if (link) {
     window.history.replaceState(null, "", "#/restablecer"); // no hashchange: the token stays only in this page
