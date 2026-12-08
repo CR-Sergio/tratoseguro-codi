@@ -84,7 +84,7 @@ def test_a_stale_copy_does_not_overwrite_newer_work(tmp_path: Path, capsys: pyte
     target = tmp_path / "ledger.py"
     control = Control("stale", target, "return total\n", "return total + 1\n", "true", "x")
     # A killed run left its copy and the hash of its mutated bytes ...
-    backup = negative_controls._backup(control)
+    backup = negative_controls._backup(control)  # pyright: ignore[reportPrivateUsage]
     backup.write_text(ORIGINAL)
     backup.with_suffix(".sha256").write_text(hashlib.sha256(MUTATED.encode()).hexdigest())
     # ... then someone edited the file before the next gate run.
