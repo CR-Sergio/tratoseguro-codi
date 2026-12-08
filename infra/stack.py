@@ -66,7 +66,9 @@ class TratoSeguroStack(Stack):
         raw_cap = self.node.try_get_context("maxAmountMxn")  # None means unset; 0 and False are values, and refused
         cap = parse_max_amount(None if raw_cap is None else str(raw_cap))  # refuses 1.00..8000.00 breaches at synth
         max_amount = None if raw_cap is None else str(raw_cap).strip()
-        raw_mediators = self.node.try_get_context("mediators")  # account ids from GET /me; never in the repo
+        raw_mediators = self.node.try_get_context(
+            "mediators"
+        )  # <accountId>:<fingerprint> from GET /me; never in the repo
         mediators = parse_mediators(None if raw_mediators is None else str(raw_mediators))  # a bad id fails synth
 
         table = dynamodb.Table(

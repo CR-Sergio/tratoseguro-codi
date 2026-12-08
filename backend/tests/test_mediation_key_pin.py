@@ -153,3 +153,12 @@ def test_the_owners_own_pinned_passkey_still_rules(env: Env) -> None:
     assert r["http"] == 200, r
     env.drain(case.id)
     assert isinstance(case.state(), Closed)
+
+
+def test_me_lists_the_fingerprint_of_each_passkey_to_pin(env: Env) -> None:
+    phone, owner = passkey_person(env, "Mediadora")
+    found = wiring.get().accounts.get(owner.id)
+    assert found is not None
+    listed = call("GET", "/me", session=owner.session)["account"]["credentials"]
+    assert [c["fingerprint"] for c in listed] == [fingerprint(c.public_key) for c in found.credentials]
+    assert all(len(c["fingerprint"]) == 43 for c in listed) and phone.id in {c["id"] for c in listed}

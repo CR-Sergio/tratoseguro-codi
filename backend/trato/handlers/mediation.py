@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from trato.config import key_fingerprint
 from trato.domain.model import Closed, Deal, Disputed, NoOp, Rejected, Rule, Settling
 from trato.domain.money import to_decimal_string
 from trato.domain.transition import terms_hash
@@ -142,9 +143,10 @@ def _rule(account_id: str, deal_id: str, body: dict[str, Any], headers: dict[str
     proven = accounts_routes._proof(account, header(headers, "x-trato-session"), body)
     if not isinstance(proven, Proven):
         return proven
-    if proven.passkey is None:
+    if proven.public_key is None:
         return _PASSKEY_REQUIRED
-    if proven.passkey not in deps.mediators.get(account_id, frozenset()):
+    # the pin is the key: the credential id is chosen by whoever registers it, so it is never compared
+    if key_fingerprint(proven.public_key) not in deps.mediators.get(account_id, frozenset()):
         return _PASSKEY_REQUIRED
     # per clock hour: the window is the hour on the clock, not the last 60 minutes. Counted only after a pinned
     # passkey proved itself, so a thief with a session cannot burn the owner's budget.

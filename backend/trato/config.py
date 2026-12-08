@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 
 from trato.domain.money import MoneyError, Mxn, parse_mxn
@@ -27,34 +29,42 @@ def parse_max_amount(raw: str | None) -> Mxn:
 
 
 _ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # secrets.token_urlsafe(16), how the app makes account ids
-_CREDENTIAL_ID = re.compile(r"[A-Za-z0-9_-]{16,1024}")  # a passkey's credential id, base64url
+_FINGERPRINT = re.compile(r"[A-Za-z0-9_-]{43}")  # base64url of a SHA-256, no padding
+
+
+def key_fingerprint(public_key: str) -> str:
+    """The pin of a passkey: base64url of the SHA-256 of its stored public key's bytes, 43 characters. A credential
+    id is chosen by the authenticator and proves nothing; the key is what only her device can sign with. The ruling
+    check, GET /me and POST /dev/mediator all compute it here."""
+    raw = base64.b64decode(public_key + "=" * (-len(public_key) % 4), altchars=b"-_", validate=True)
+    return base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).rstrip(b"=").decode()
 
 
 def parse_mediators(raw: str | None) -> dict[str, frozenset[str]]:
-    """MEDIATOR_ACCOUNT_IDS (from the CDK context `mediators`): comma-separated `<accountId>:<credentialId>`. An
-    account may appear with several credentials. Only an assertion by a pinned passkey of that same account can
-    rule, so a passkey added later by a password or a mailbox rules nothing. Empty means nobody can decide a
-    dispute, so new deals are signed without dispute rules. A bad entry stops the deploy and the cold start."""
+    """MEDIATOR_ACCOUNT_IDS (from the CDK context `mediators`): comma-separated `<accountId>:<fingerprint>`, the
+    fingerprint being `key_fingerprint` of a passkey. An account may appear with several. Only an assertion by a
+    stored passkey of that same account whose fingerprint is pinned can rule, so a key added later by a password or
+    a mailbox, even under the same credential id, rules nothing. Empty means nobody can decide a dispute, so new
+    deals are signed without dispute rules. A bad entry stops the deploy and the cold start."""
     text = (raw or "").strip()
     if not text:
         return {}
     fix = (
-        "set the CDK context mediators (MEDIATOR_ACCOUNT_IDS) to account id and credential id pairs from "
-        "GET /me (account.id and account.credentials[].id), e.g. -c mediators=<accountId>:<credentialId>,..."
+        "set the CDK context mediators (MEDIATOR_ACCOUNT_IDS) to account id and key fingerprint pairs: read "
+        "account.id and account.credentials[].fingerprint from GET /me, e.g. -c mediators=<accountId>:<fingerprint>,..."
     )
     pinned: dict[str, set[str]] = {}
     for part in text.split(","):
         one = part.strip()
-        account_id, sep, credential_id = one.partition(":")
+        account_id, sep, fingerprint = one.partition(":")
         if not sep or not _ACCOUNT_ID.fullmatch(account_id):
             raise ValueError(
-                f"MEDIATOR_ACCOUNT_IDS has {one!r}, which is not <accountId>:<credentialId> with an account id "
+                f"MEDIATOR_ACCOUNT_IDS has {one!r}, which is not <accountId>:<fingerprint> with an account id "
                 f"of 22 URL-safe characters; {fix}"
             )
-        if not _CREDENTIAL_ID.fullmatch(credential_id):
+        if not _FINGERPRINT.fullmatch(fingerprint):
             raise ValueError(
-                f"MEDIATOR_ACCOUNT_IDS has {one!r}, whose credential id is not base64url of 16 to 1024 "
-                f"characters; {fix}"
+                f"MEDIATOR_ACCOUNT_IDS has {one!r}, whose fingerprint is not exactly 43 base64url characters; {fix}"
             )
-        pinned.setdefault(account_id, set()).add(credential_id)
+        pinned.setdefault(account_id, set()).add(fingerprint)
     return {account_id: frozenset(ids) for account_id, ids in pinned.items()}
