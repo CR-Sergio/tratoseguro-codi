@@ -9,7 +9,7 @@ from trato.domain.model import TimerFired, TimerKind
 from trato.handlers import wiring
 from trato.service import apply
 
-_KINDS: dict[str, TimerKind] = {"PROPOSAL": "PROPOSAL", "FUNDING": "FUNDING", "MEETUP": "MEETUP"}
+_KINDS: dict[str, TimerKind] = {"PROPOSAL": "PROPOSAL", "FUNDING": "FUNDING", "MEETUP": "MEETUP", "DISPUTE": "DISPUTE"}
 
 
 def handler(event: dict[str, Any], _context: object = None) -> dict[str, str]:

@@ -10,15 +10,31 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from trato.domain.dispute_model import Disputed, DisputeRules, Outcome, Ruling
+from trato.domain.dispute_model import EvidenceRef as EvidenceRef
 from trato.domain.ledger import LedgerTx
 from trato.domain.money import Mxn
 
 Party = Literal["BUYER", "SELLER"]
-Actor = Literal["BUYER", "SELLER", "SYSTEM"]
-TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP"]
-SettlementReason = Literal["HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED"]
+Actor = Literal["BUYER", "SELLER", "SYSTEM", "MEDIATOR"]
+TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP", "DISPUTE"]
+SettlementReason = Literal[
+    "HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED", "DISPUTE_RULING", "DISPUTE_LAPSED"
+]
 NotifyTemplate = Literal[
-    "PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS", "CANCELLED"
+    "PROPOSED",
+    "FUNDING_REQUESTED",
+    "FUNDED",
+    "RELEASED",
+    "REFUNDED",
+    "EXPIRED",
+    "LATE_FUNDS",
+    "CANCELLED",
+    "DISPUTE_OPENED",
+    "DISPUTE_EVIDENCE",
+    "RULED_RELEASE",
+    "RULED_REFUND",
+    "DISPUTE_LAPSED",
 ]
 
 
@@ -31,6 +47,7 @@ class Policy:
     funding_ttl_ms: int
     meetup_ttl_ms: int
     qr_expiration_s: int  # pey minimum is 360
+    disputes: DisputeRules | None = None  # None: signed before disputes existed
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +85,16 @@ class Settlement:
     to_buyer: Mxn
     fee: Mxn
     reason: SettlementReason
+    ruling: Ruling | None = None
+
+    def __post_init__(self) -> None:
+        """A ruling exists exactly when the reason is DISPUTE_RULING, and its outcome matches who is paid."""
+        if (self.reason == "DISPUTE_RULING") != (self.ruling is not None):
+            raise ValueError("a settlement carries a ruling exactly when its reason is DISPUTE_RULING")
+        if self.ruling is not None:
+            paid_seller, paid_buyer = self.to_seller.centavos > 0, self.to_buyer.centavos > 0
+            if (paid_seller, paid_buyer) != (self.ruling.outcome == "RELEASE", self.ruling.outcome == "REFUND"):
+                raise ValueError("the ruling outcome does not match the amounts")
 
 
 # ---- states ----
@@ -141,7 +168,16 @@ class Cancelled:
 
 
 DealState = (
-    Draft | Proposed | PartiallySigned | AwaitingFunds | FundedInPerson | Settling | Closed | Expired | Cancelled
+    Draft
+    | Proposed
+    | PartiallySigned
+    | AwaitingFunds
+    | FundedInPerson
+    | Disputed
+    | Settling
+    | Closed
+    | Expired
+    | Cancelled
 )
 
 
@@ -202,6 +238,25 @@ class PayoutConfirmed:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenDispute:
+    statement: str
+    photos: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AddEvidence:
+    statement: str
+    photos: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    outcome: Outcome
+    mediator: str
+    note: str
+
+
+@dataclass(frozen=True, slots=True)
 class TimerFired:
     timer: TimerKind  # carries no deadline: the state's own deadline decides
 
@@ -215,6 +270,9 @@ DealInput = (
     | IssueHandoverPass
     | ConfirmHandover
     | PayoutConfirmed
+    | OpenDispute
+    | AddEvidence
+    | Rule
     | TimerFired
 )
 
@@ -229,6 +287,19 @@ class LedgerPost:
 class IndexCharge:
     qr_id: str
     qr_image: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class FileEvidence:
+    by: Party
+    statement: str
+    photos: tuple[str, ...]
+    at: int
+
+
+@dataclass(frozen=True, slots=True)
+class IndexDispute:
+    opened_at: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,18 +326,20 @@ class Notify:
     template: NotifyTemplate
 
 
-InTxEffect = LedgerPost | IndexCharge  # written in the same DynamoDB transaction as the state
+InTxEffect = (
+    LedgerPost | IndexCharge | FileEvidence | IndexDispute
+)  # written in the same DynamoDB transaction as the state
 OutboxEffect = RequestCodiCharge | ScheduleTimer | RequestPayout | Notify  # written as OUTBOX# items
 Effect = InTxEffect | OutboxEffect
 
 
+# ---- results ----
 @dataclass(frozen=True, slots=True)
 class Ctx:
     now: int  # epoch ms, read by the adapter, never by domain/
     actor: Actor
 
 
-# ---- results ----
 @dataclass(frozen=True, slots=True)
 class Changed:
     next: DealState
@@ -288,6 +361,11 @@ RejectCode = Literal[
     "NO_HANDOVER_PASS",
     "BAD_HANDOVER_PASS",
     "HAS_FUNDS",
+    "DISPUTES_OFF",
+    "MEETUP_OVER",
+    "EVIDENCE_LIMIT",
+    "AWAITING_ANSWER",
+    "DISPUTE_OVER",
 ]
 
 

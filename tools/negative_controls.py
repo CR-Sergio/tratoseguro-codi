@@ -55,7 +55,7 @@ CONTROLS = (
     ),
     Control(
         "release pays the seller twice",
-        TRANSITION,
+        Path("backend/trato/domain/settle.py"),
         "    shares: tuple[tuple[Party, Mxn], ...] = (",
         "    to_seller = to_seller + to_seller\n    shares: tuple[tuple[Party, Mxn], ...] = (",
         f"{PY} tools/check_py.py pytest",

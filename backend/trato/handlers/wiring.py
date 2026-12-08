@@ -14,7 +14,7 @@ from trato.adapters.email_accounts import EmailStore
 from trato.adapters.fakes import FakeMailer, FakePhotoStore
 from trato.adapters.store import DealStore
 from trato.config import CODI_MAX, parse_max_amount
-from trato.domain.model import Policy
+from trato.domain.model import DisputeRules, Policy
 from trato.domain.money import Mxn, parse_mxn
 from trato.ports import Mailer, PayoutPort, PeyPort, PhotoStore, SchedulerPort
 
@@ -29,6 +29,7 @@ def default_policy(hour_ms: int = HOUR_MS, max_amount: Mxn | None = None) -> Pol
         funding_ttl_ms=24 * hour_ms,
         meetup_ttl_ms=72 * hour_ms,
         qr_expiration_s=max(360, 24 * hour_ms // 1000),
+        disputes=DisputeRules(answer_ms=24 * hour_ms, decision_ms=48 * hour_ms, max_entries=3),
     )
 
 
