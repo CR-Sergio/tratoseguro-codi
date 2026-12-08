@@ -13,7 +13,9 @@ from trato.domain.model import (
     Ctx,
     Disputed,
     FileEvidence,
+    FundedInPerson,
     IndexDispute,
+    IssueHandoverPass,
     NoOp,
     OpenDispute,
     Rule,
@@ -21,6 +23,7 @@ from trato.domain.model import (
     TimerFired,
 )
 from trato.domain.money import ZERO
+from trato.domain.settle import pass_hash
 from trato.domain.transition import transition
 from trato.handlers import timers
 from trato.service import Applied, apply
@@ -77,6 +80,31 @@ def test_a_lost_race_writes_no_case_entry_and_no_index(env: Env) -> None:
     with pytest.raises(VersionConflict):
         env.store.commit(deal, changed, "OpenDispute", "SELLER", env.clock[0], ())
     assert len(env.store.case_file(deal_id)) == 1 and env.store.disputes() == [deal_id]
+
+
+def test_an_opening_that_loses_to_a_different_change_writes_no_case_entry_and_no_index(env: Env) -> None:
+    deal_id, _ = funded_deal(env)
+    loaded = env.store.load(deal_id)
+    assert loaded is not None
+    deal = loaded[0]
+    env.clock[0] += 3_600_000
+    opening = transition(deal, OPEN, Ctx(env.clock[0], "SELLER"))
+    other = transition(deal, IssueHandoverPass(pass_hash("p")), Ctx(env.clock[0], "BUYER"))
+    assert isinstance(opening, Changed) and isinstance(other, Changed)
+    env.store.commit(deal, other, "IssueHandoverPass", "BUYER", env.clock[0], ())
+    with pytest.raises(VersionConflict):
+        env.store.commit(deal, opening, "OpenDispute", "SELLER", env.clock[0], ())
+    assert isinstance(state(env, deal_id), FundedInPerson)
+    assert env.store.case_file(deal_id) == []
+    assert env.store.disputes() == []
+
+
+def test_disputes_lists_the_newest_first(env: Env) -> None:
+    first, _ = funded_deal(env)
+    second, _ = funded_deal(env)
+    for deal_id in (first, second):
+        open_dispute(env, deal_id)
+    assert env.store.disputes() == [second, first]
 
 
 def test_the_dispute_timer_lapses_into_a_refund_through_the_timers_lambda(env: Env) -> None:

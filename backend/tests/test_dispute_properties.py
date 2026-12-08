@@ -105,6 +105,7 @@ def test_random_disputes_keep_every_invariant(data: st.DataObject) -> None:
     now = deal.created_at
     posted: list[LedgerTx] = [ledger.post("FUNDING", ledger.CLEARING, [(ledger.hold(DEAL_ID), amount)])]
     closed_seen = False
+    applied_tx: set[str] = set(deal.state.credited)
     for n in range(data.draw(st.integers(5, 40))):
         pool = NOISE if data.draw(st.integers(0, 9)) < 3 else progress(deal, n)
         inp, fixed = data.draw(st.sampled_from(pool))
@@ -118,6 +119,9 @@ def test_random_disputes_keep_every_invariant(data: st.DataObject) -> None:
         edge = (type(before).__name__, type(inp).__name__, type(result.next).__name__)
         assert edge in TRANSITION_EDGES, f"undeclared edge {edge}"
         assert not closed_seen or isinstance(result.next, Closed), "Closed is absorbing"
+        if isinstance(inp, ChargeSettled):
+            assert inp.transaction_id not in applied_tx, f"transaction {inp.transaction_id} changed the deal twice"
+            applied_tx.add(inp.transaction_id)
         if isinstance(before, Disputed) and isinstance(result.next, Settling):
             by_ruling = isinstance(inp, Rule) and actor == "MEDIATOR" and now < before.decide_by
             by_lapse = isinstance(inp, TimerFired) and inp.timer == "DISPUTE" and now >= before.decide_by

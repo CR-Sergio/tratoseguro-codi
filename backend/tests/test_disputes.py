@@ -182,6 +182,23 @@ def test_a_repeated_entry_is_a_noop_even_at_the_limit() -> None:
     assert transition(d, AddEvidence(OPEN.statement, OPEN.photos), ctx(T0 + 3 * HOUR, "SELLER")) == NoOp(
         "DUPLICATE_FACT"
     )
+    last = AddEvidence("s1", ())
+    for i in range(2):
+        d, _ = step(d, AddEvidence(f"s{i}", ()), "SELLER", T0 + 3 * HOUR)
+    assert [e.by for e in state(d).entries].count("SELLER") == RULES.max_entries
+    assert transition(d, last, ctx(T0 + 4 * HOUR, "SELLER")) == NoOp("DUPLICATE_FACT")
+    rejected(d, AddEvidence("a new one", ()), "SELLER", T0 + 4 * HOUR, "EVIDENCE_LIMIT")
+
+
+def test_new_photos_with_the_same_words_are_a_new_entry() -> None:
+    d, _ = step(opened(), AddEvidence("mismo texto", ()), "BUYER", T0 + 2 * HOUR)
+    r = transition(d, AddEvidence("mismo texto", ("b" * 64,)), ctx(T0 + 3 * HOUR, "BUYER"))
+    assert isinstance(r, Changed) and isinstance(r.next, Disputed) and len(r.next.entries) == 3
+
+
+def test_the_funding_payment_replayed_during_a_dispute_is_not_new_money() -> None:
+    r = transition(opened(), ChargeSettled("tx1", "qr1", parse_mxn("1500.00")), ctx(T0 + 2 * HOUR, "SYSTEM"))
+    assert r == NoOp("DUPLICATE_FACT"), r
 
 
 def test_a_party_has_at_most_max_entries_the_opening_included() -> None:
