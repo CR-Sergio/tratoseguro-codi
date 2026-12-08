@@ -29,7 +29,12 @@ def png() -> str:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
     rows = b"".join(b"\x00" + bytes([200, 120, 40]) * 16 for _ in range(16))
-    data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
     path = Path(tempfile.mkdtemp()) / "prueba.png"
     path.write_bytes(data)
     return str(path)
@@ -50,7 +55,9 @@ def funded(c: Ctx, seller: Page | None = None, buyer: Page | None = None) -> tup
     sign(buyer)
     buyer.get_by_role("button", name=re.compile("Simular pago")).click()
     expect(buyer.get_by_role("heading", name="Tu dinero está guardado")).to_be_visible()
-    expect(seller.get_by_role("button", name="Escanear QR de quien compra").or_(seller.locator("#pase"))).to_be_visible()
+    expect(
+        seller.get_by_role("button", name="Escanear QR de quien compra").or_(seller.locator("#pase"))
+    ).to_be_visible()
     return deal_id, seller, buyer
 
 
@@ -86,7 +93,7 @@ def main() -> int:
     with session(Server(SERVER)) as c:
 
         def hidden_without_mediators() -> str | None:
-            deal_id, seller, buyer = funded(c)
+            _, seller, _ = funded(c)
             seller.route("**/config.json", lambda r: r.fulfill(json={"apiUrl": "", "dev": True, "disputes": False}))
             seller.reload()
             expect(seller.locator("#pase")).to_be_visible()
@@ -113,7 +120,9 @@ def main() -> int:
             expect(buyer.get_by_role("heading", name="Algo no cuadra. Lo revisamos juntos.")).to_be_visible()
             expect(buyer.locator("#te-toca")).to_contain_text("Te toca responder")
             expect(buyer.get_by_role("button", name="Ya lo tengo, mostrar QR")).to_be_visible()
-            expect(buyer.get_by_text("Si ya tienes el artículo, muéstrale tu QR y el dinero se libera a quien vende.")).to_be_visible()
+            expect(
+                buyer.get_by_text("Si ya tienes el artículo, muéstrale tu QR y el dinero se libera a quien vende.")
+            ).to_be_visible()
             c.shot(buyer, "04-buyer-te-toca-responder")
             answer(buyer)
             expect(buyer.locator("#te-toca")).to_have_count(0)
@@ -170,7 +179,9 @@ def main() -> int:
             c.shot(seller, "12-seller-pass-release")
             seller.get_by_role("link", name="Ver comprobante").click()
             expect(seller.locator("#disputa")).to_contain_text("Quien compra mostró su QR y quien vende lo escaneó.")
-            expect(seller.get_by_text("Se liberó a quien vende: $1,500. Quien vende escaneó el QR de quien compra.")).to_be_visible()
+            expect(
+                seller.get_by_text("Se liberó a quien vende: $1,500. Quien vende escaneó el QR de quien compra.")
+            ).to_be_visible()
             return None
 
         def inicio_for_a_buyer_with_an_account() -> str | None:
@@ -195,7 +206,7 @@ def main() -> int:
         code = run(
             {
                 "the report button is hidden while config.disputes is false": hidden_without_mediators,
-                "seller reports with a photo, buyer answers, both follow the case, a ruling ends it": report_answer_and_follow,
+                "seller reports, buyer answers, both follow the case, a ruling ends it": report_answer_and_follow,
                 "a refund ruling never says the deal was cancelled": refund_ruling_never_says_cancelled,
                 "a release by the pass during a dispute is a release, not a mix-up": pass_release_during_a_dispute,
                 "Inicio and Historial: Te toca responder, En revisión": inicio_for_a_buyer_with_an_account,
@@ -225,7 +236,9 @@ def main() -> int:
                         return f"{bad!r} shows on a lapsed dispute"
                 c.shot(page, name)
             seller.get_by_role("link", name="Ver comprobante").click()
-            expect(seller.locator("#disputa")).to_contain_text("Nadie decidió a tiempo, así que el dinero regresó a quien compra.")
+            expect(seller.locator("#disputa")).to_contain_text(
+                "Nadie decidió a tiempo, así que el dinero regresó a quien compra."
+            )
             expect(seller.get_by_text("Se reembolsó a quien compra: $1,500. " + line)).to_be_visible()
             c.shot(seller, "17-receipt-lapse")
             return None

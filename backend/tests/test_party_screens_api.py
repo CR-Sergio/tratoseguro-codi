@@ -14,10 +14,14 @@ from trato.handlers.wiring import default_policy
 
 
 def test_a_deal_made_with_no_mediators_answers_disputes_off(env: Env) -> None:
-    wiring.use(replace(wiring.get(), policy=default_policy(disputes=False)))
-    deal_id, seller, _, _ = funded_with_tokens(env)
-    env.clock[0] += 3_600_000
-    r = file(env, deal_id, "dispute", seller, "Entregué")
+    deps = wiring.get()
+    wiring.use(replace(deps, policy=default_policy(disputes=False)))
+    try:
+        deal_id, seller, _, _ = funded_with_tokens(env)
+        env.clock[0] += 3_600_000
+        r = file(env, deal_id, "dispute", seller, "Entregué")
+    finally:
+        wiring.use(deps)
     assert r["http"] == 409 and r["error"] == "DISPUTES_OFF"
 
 
@@ -52,5 +56,11 @@ def test_a_release_through_a_dispute_counts_in_neither_reputation(env: Env) -> N
     assert cuenta == 1
 
     made = call(env, "POST", "/deals", {"title": "Bici", "amount": "20.00"}, session=p.seller)
-    joined = call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=sign_up(env, Authenticator(), "C")["session"])
+    joined = call(
+        env,
+        "POST",
+        f"/deals/{made['dealId']}/join",
+        {"invite": made["invite"]},
+        session=sign_up(env, Authenticator(), "C")["session"],
+    )
     assert joined["counterpart"]["released"] == 1

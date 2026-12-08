@@ -30,6 +30,10 @@ def counterpart(store: DealStore, accounts: AccountStore, deal_id: str, viewer: 
     released = 0
     for link in accounts.linked_deals(account_id)[:MAX_LINKS]:
         found = store.load(link.deal_id)
-        if found is not None and public_status(found[0].state) == "RELEASED" and "DisputeOpened" not in store.events(link.deal_id):
+        if (
+            found is not None
+            and public_status(found[0].state) == "RELEASED"
+            and "DisputeOpened" not in store.events(link.deal_id)
+        ):
             released += 1
     return {"account": True, "released": released, "since": account.created_at}
