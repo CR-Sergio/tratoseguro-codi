@@ -16,6 +16,7 @@ import sys
 import time
 from dataclasses import dataclass
 
+import negative_controls
 from repo_venv import ROOT, ensure_venv
 
 TAIL_LINES = 40
@@ -108,6 +109,7 @@ def run(step: Step, failed: set[str]) -> bool:
 
 def main(argv: list[str]) -> int:
     ensure_venv()
+    negative_controls.heal()  # a killed check:full may have left a control's mutation
     fast, full = steps(sys.executable)
     chosen = full if "--full" in argv else fast
     only = [a for a in argv if not a.startswith("--")]
