@@ -27,22 +27,34 @@ def parse_max_amount(raw: str | None) -> Mxn:
 
 
 _ACCOUNT_ID = re.compile(r"[A-Za-z0-9_-]{22}")  # secrets.token_urlsafe(16), how the app makes account ids
+_CREDENTIAL_ID = re.compile(r"[A-Za-z0-9_-]{16,1024}")  # a passkey's credential id, base64url
 
 
-def parse_mediators(raw: str | None) -> frozenset[str]:
-    """MEDIATOR_ACCOUNT_IDS (from the CDK context `mediators`): comma-separated account ids. Empty means nobody can
-    decide a dispute, so new deals are signed without dispute rules. A bad id stops the deploy and the cold start."""
+def parse_mediators(raw: str | None) -> dict[str, frozenset[str]]:
+    """MEDIATOR_ACCOUNT_IDS (from the CDK context `mediators`): comma-separated `<accountId>:<credentialId>`. An
+    account may appear with several credentials. Only an assertion by a pinned passkey of that same account can
+    rule, so a passkey added later by a password or a mailbox rules nothing. Empty means nobody can decide a
+    dispute, so new deals are signed without dispute rules. A bad entry stops the deploy and the cold start."""
     text = (raw or "").strip()
     if not text:
-        return frozenset()
+        return {}
     fix = (
-        "set the CDK context mediators (MEDIATOR_ACCOUNT_IDS) to account ids from GET /me (account.id), "
-        "separated by commas, e.g. -c mediators=<id>,<id>"
+        "set the CDK context mediators (MEDIATOR_ACCOUNT_IDS) to account id and credential id pairs from "
+        "GET /me (account.id and account.credentials[].id), e.g. -c mediators=<accountId>:<credentialId>,..."
     )
-    ids = [part.strip() for part in text.split(",")]
-    for one in ids:
-        if not _ACCOUNT_ID.fullmatch(one):
+    pinned: dict[str, set[str]] = {}
+    for part in text.split(","):
+        one = part.strip()
+        account_id, sep, credential_id = one.partition(":")
+        if not sep or not _ACCOUNT_ID.fullmatch(account_id):
             raise ValueError(
-                f"MEDIATOR_ACCOUNT_IDS has {one!r}, which is not an account id (22 URL-safe characters); {fix}"
+                f"MEDIATOR_ACCOUNT_IDS has {one!r}, which is not <accountId>:<credentialId> with an account id "
+                f"of 22 URL-safe characters; {fix}"
             )
-    return frozenset(ids)
+        if not _CREDENTIAL_ID.fullmatch(credential_id):
+            raise ValueError(
+                f"MEDIATOR_ACCOUNT_IDS has {one!r}, whose credential id is not base64url of 16 to 1024 "
+                f"characters; {fix}"
+            )
+        pinned.setdefault(account_id, set()).add(credential_id)
+    return {account_id: frozenset(ids) for account_id, ids in pinned.items()}

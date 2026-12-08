@@ -10,6 +10,7 @@ from aws_cdk.assertions import Template
 from stack import TratoSeguroStack
 
 A, B = "A" * 22, "b_-" + "c" * 19
+X, Y, Z = "x" * 22, "y_-" + "z" * 19, "w" * 30
 
 
 def synth(**context: object) -> Template:
@@ -46,9 +47,9 @@ def test_get_and_post_mediation_proxy_to_the_api_lambda() -> None:
 
 
 def test_the_context_reaches_the_api_lambda_and_only_it() -> None:
-    t = synth(mediators=f"{B}, {A}")
+    t = synth(mediators=f"{B}:{Y}, {A}:{X},{A}:{Z}")
     _, env = api_function(t)
-    assert env["MEDIATOR_ACCOUNT_IDS"] == f"{A},{B}"
+    assert env["MEDIATOR_ACCOUNT_IDS"] == ",".join([f"{A}:{Z}", f"{A}:{X}", f"{B}:{Y}"])
     others = [
         f["Properties"]["Environment"]["Variables"]
         for f in t.find_resources("AWS::Lambda::Function").values()
@@ -66,10 +67,12 @@ def test_no_mediators_leaves_the_variable_empty() -> None:
 def test_config_json_says_whether_disputes_are_on(tmp_path: Path) -> None:
     assert config_json(tmp_path / "off")["disputes"] is False
     assert config_json(tmp_path / "empty", mediators="")["disputes"] is False
-    assert config_json(tmp_path / "on", mediators=A)["disputes"] is True
+    assert config_json(tmp_path / "on", mediators=f"{A}:{X}")["disputes"] is True
 
 
-@pytest.mark.parametrize("bad", ["nope", f"{A},nope", f"{A},", "A" * 23, 7, False])
+@pytest.mark.parametrize(
+    "bad", ["nope", f"{A}", f"{A}:", f"{A}:{X},nope", f"{A}:{X},", f"{A}:short", f"{A}:{X}+", f"{A}x:{X}", 7, False]
+)
 def test_a_bad_id_fails_synth_and_names_the_fix(bad: object) -> None:
     with pytest.raises(ValueError, match=r"-c mediators="):
         synth(mediators=bad)

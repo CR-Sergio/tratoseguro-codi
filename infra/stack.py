@@ -127,7 +127,9 @@ class TratoSeguroStack(Stack):
         )
         photos.grant_read_write(api_fn)  # read, write and copy (copy is read + write) for this Lambda only
         api_fn.add_environment("PHOTOS_BUCKET", photos.bucket_name)
-        api_fn.add_environment("MEDIATOR_ACCOUNT_IDS", ",".join(sorted(mediators)))
+        api_fn.add_environment(
+            "MEDIATOR_ACCOUNT_IDS", ",".join(f"{a}:{c}" for a, ids in sorted(mediators.items()) for c in sorted(ids))
+        )
         # Email codes go out through SES from one verified sender. Set it with `cdk synth -c mailFrom=...`; the
         # placeholder keeps `pnpm synth` offline. Verifying it in SES (and leaving the sandbox) is a human step.
         demo = str(self.node.try_get_context("demo")).lower() in ("true", "1", "yes")

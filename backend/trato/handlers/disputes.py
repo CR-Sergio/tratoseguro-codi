@@ -25,6 +25,8 @@ def _bad(error: str, detail: str) -> dict[str, Any]:
 def submit(deal_id: str, action: str, body: dict[str, Any], party: Party) -> object:
     """The apply result for the transition, or a 400 response when the body or a photo is wrong."""
     deps = wiring.get()
+    if action == "dispute" and not deps.mediators:
+        return resp(409, {"error": "DISPUTES_OFF", "detail": "nobody can decide a dispute right now"})
     statement = body.get("statement")
     photos = body.get("photos", [])
     if not isinstance(statement, str) or not 1 <= len(statement.strip()) <= MAX_STATEMENT:
