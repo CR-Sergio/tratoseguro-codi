@@ -372,6 +372,12 @@ function cancelControl({ view, role, dealId, token }) {
   return box;
 }
 
+const lateNote = (events) =>
+  events.includes("LateRefundPaid")
+    ? "Llegó un pago después de que el trato terminó y ya se devolvió a quien pagó."
+    : "Llegó un pago después de que el trato terminó. Se devuelve solo a quien pagó.";
+const hadLatePayment = (view) => (view.events ?? []).includes("LateFundsRecorded");
+
 function cancelled({ view, role }) {
   const mine = view.cancelledBy === role;
   const who = mine ? "Cancelaste este trato." : `${view.cancelledBy === "SELLER" ? "Quien vende" : "Quien compra"} canceló este trato.`;
@@ -379,7 +385,7 @@ function cancelled({ view, role }) {
     face("CANCELLED", "candado-grande"), badge("CANCELLED"),
     h("h1", {}, "Trato cancelado"),
     h("p", {}, who),
-    h("p", {}, "No se movió dinero y la invitación ya no funciona. Pueden crear otro trato cuando quieran."),
+    h("p", {}, hadLatePayment(view) ? `${lateNote(view.events)} La invitación ya no funciona.` : "No se movió dinero y la invitación ya no funciona. Pueden crear otro trato cuando quieran."),
     h("p", { class: "mono suave" }, view.title.toUpperCase()),
     h("a", { class: "btn btn-principal btn-ancho", href: "#/" }, "Ir a Inicio"));
 }
@@ -603,7 +609,7 @@ function expired({ view }) {
   return h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
     face("EXPIRED", "candado-grande"), badge("EXPIRED"),
     h("h1", {}, "Este trato venció"),
-    h("p", {}, "No se completó a tiempo, así que nadie pagó nada. Pueden crear uno nuevo cuando quieran."),
+    h("p", {}, hadLatePayment(view) ? `No se completó a tiempo. ${lateNote(view.events)}` : "No se completó a tiempo, así que nadie pagó nada. Pueden crear uno nuevo cuando quieran."),
     h("p", { class: "mono suave" }, view.title.toUpperCase()),
     receiptLink(view),
     h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear otro trato"));
@@ -1208,17 +1214,23 @@ const MOVE = {
   FUNDING_LAPSED_PARTIAL: "Regresado a quien compra",
   MEETUP_DEADLINE_MISSED: "Regresado a quien compra",
   PAYOUT: "Depositado (simulado)",
+  LATE_REFUND: "Pago tardío devuelto",
 };
 function whereMoney(d) {
   const seller = d.role === "SELLER";
+  const sum = (reason) => d.movements.filter((m) => m.reason === reason).reduce((n, m) => n + Math.round(Number(m.amount) * 100), 0);
+  const arrived = sum("LATE_FUNDS");
+  const late = sum("LATE_REFUND") >= arrived
+    ? "Llegó un pago después de que el trato terminó y ya se devolvió a quien pagó."
+    : "Llegó un pago después de que el trato terminó. Se devuelve solo a quien pagó.";
   switch (d.status) {
     case "FUNDED": return seller ? "El dinero de quien compra está guardado. Es tuyo al entregar." : "Tu dinero está guardado. Nadie lo puede mover.";
     case "RELEASING": return seller ? "Estamos depositando tu dinero." : "Estamos liberando el dinero a quien vende.";
     case "RELEASED": return seller ? "Recibiste tu dinero." : "Quien vende ya recibió su dinero.";
     case "REFUNDING": return seller ? "El trato se canceló. El dinero regresa a quien compra." : "Tu dinero está regresando a ti.";
     case "REFUNDED": return seller ? "El trato se canceló. El dinero regresó a quien compra." : "Tu dinero regresó completo.";
-    case "EXPIRED": return "Nadie pagó. No se movió dinero.";
-    case "CANCELLED": return "El trato se canceló. No se movió dinero.";
+    case "EXPIRED": return arrived ? late : "Nadie pagó. No se movió dinero.";
+    case "CANCELLED": return arrived ? `El trato se canceló. ${late}` : "El trato se canceló. No se movió dinero.";
     case "SIGNED": return "Todavía no hay dinero. Falta el pago de quien compra.";
     default: return "Todavía no hay dinero en este trato.";
   }
