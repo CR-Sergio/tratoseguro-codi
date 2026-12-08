@@ -76,3 +76,29 @@ def test_a_clean_file_is_left_alone(tmp_path: Path) -> None:
     assert heal is not None, "negative_controls has no heal()"
     heal((control,))
     assert target.read_text() == ORIGINAL
+
+
+def test_a_stale_copy_does_not_overwrite_newer_work(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    import hashlib
+
+    target = tmp_path / "ledger.py"
+    control = Control("stale", target, "return total\n", "return total + 1\n", "true", "x")
+    # A killed run left its copy and the hash of its mutated bytes ...
+    backup = negative_controls._backup(control)
+    backup.write_text(ORIGINAL)
+    backup.with_suffix(".sha256").write_text(hashlib.sha256(MUTATED.encode()).hexdigest())
+    # ... then someone edited the file before the next gate run.
+    newer = ORIGINAL + "# newer work\n"
+    target.write_text(newer)
+
+    try:
+        negative_controls.heal((control,))
+        out = capsys.readouterr().out
+        assert target.read_text() == newer, "heal() overwrote work done after the kill"
+        assert not backup.exists(), "the stale copy was kept"
+        assert not backup.with_suffix(".sha256").exists(), "the stale hash was kept"
+        assert str(target) in out
+        assert "git diff" in out
+    finally:
+        backup.unlink(missing_ok=True)
+        backup.with_suffix(".sha256").unlink(missing_ok=True)

@@ -101,6 +101,10 @@ def _backup(c: Control) -> Path:
     return Path(tempfile.gettempdir()) / f"negctl-{key}.orig"
 
 
+def _hash_file(backup: Path) -> Path:
+    return backup.with_suffix(".sha256")
+
+
 def heal(controls: tuple[Control, ...] = CONTROLS) -> list[Path]:
     """Put back any file a killed control left mutated: `new` present and `old` absent, or a backup left."""
     healed: list[Path] = []
@@ -111,11 +115,22 @@ def heal(controls: tuple[Control, ...] = CONTROLS) -> list[Path]:
         text = c.path.read_text(encoding="utf-8")
         if backup.exists():
             original = backup.read_bytes()
-            if c.path.read_bytes() != original:
+            current = c.path.read_bytes()
+            hash_file = _hash_file(backup)
+            mutated = hash_file.read_text().strip() if hash_file.exists() else ""
+            if current == original:
+                pass
+            elif hashlib.sha256(current).hexdigest() == mutated:
                 c.path.write_bytes(original)
                 print(f"healed {c.path}: a killed run of '{c.name}' left its mutation; original put back")  # noqa: T201
                 healed.append(c.path)
+            else:
+                print(  # noqa: T201
+                    f"WARNING {c.path}: a killed run of '{c.name}' left a copy, but the file changed after the kill; "
+                    "left as it is, stale copy deleted. Check it with `git diff`."
+                )
             backup.unlink()
+            hash_file.unlink(missing_ok=True)
         elif c.new and c.new in text and c.old not in text:
             c.path.write_text(text.replace(c.new, c.old), encoding="utf-8")
             print(f"healed {c.path}: found the mutation of '{c.name}'; original put back")  # noqa: T201
@@ -137,14 +152,17 @@ def run(c: Control) -> bool:
     previous = {n: signal.signal(getattr(signal, n), _raise_exit) for n in names if hasattr(signal, n)}
     backup = _backup(c)
     try:
+        mutated = text.replace(c.old, c.new).encode()
         backup.write_bytes(original)
-        c.path.write_bytes(text.replace(c.old, c.new).encode())
+        _hash_file(backup).write_text(hashlib.sha256(mutated).hexdigest())
+        c.path.write_bytes(mutated)
         r = subprocess.run(  # noqa: S602
             c.command, shell=True, capture_output=True, text=True, check=False, env={**os.environ, IN_CONTROL: "1"}
         )
     finally:
         c.path.write_bytes(original)
         backup.unlink(missing_ok=True)
+        _hash_file(backup).unlink(missing_ok=True)
         for n, handler in previous.items():
             signal.signal(getattr(signal, n), handler)
     out = r.stdout + r.stderr
