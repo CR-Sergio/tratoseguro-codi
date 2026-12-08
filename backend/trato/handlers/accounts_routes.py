@@ -65,11 +65,17 @@ def _session(headers: dict[str, str]) -> Session | None:
     return deps.accounts.session(header(headers, "x-trato-session"), deps.now_ms() // 1000)
 
 
+def _can_remove_email(a: Account) -> bool:
+    """Some passkey is older than the email, so removing it leaves a way in."""
+    return any(c.id in a.email_keeps for c in a.credentials)
+
+
 def _account_json(a: Account) -> Body:
     creds = [{"id": c.id, "alg": c.alg, "signCount": c.sign_count} for c in a.credentials]
     email = None if a.email is None else mask_email(a.email)
     return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds, "email": email,
-            "emailAt": a.email_at}  # fmt: skip
+            "emailAt": a.email_at,
+            "canRemoveEmail": a.email is not None and _can_remove_email(a)}  # fmt: skip
 
 
 def _display_name(body: Body) -> str | None:
@@ -694,7 +700,7 @@ def _remove_email(account: Account, epoch: str, token: str, body: Body, ip: str)
     deps = wiring.get()
     if account.email is None:
         return resp(404, {"error": "EMAIL_NOT_FOUND", "detail": "Tu cuenta ya no tiene correo."})
-    if not any(c.id in account.email_keeps for c in account.credentials):
+    if not _can_remove_email(account):
         why = "Tus huellas se agregaron después de él y se irían con él, así que" if account.credentials else "Por eso"
         detail = (
             f"Tu correo es como recuperas tu cuenta. {why} no puedes quitarlo. "
