@@ -109,7 +109,8 @@ def run(step: Step, failed: set[str]) -> bool:
 
 def main(argv: list[str]) -> int:
     ensure_venv()
-    negative_controls.heal()  # a killed check:full may have left a control's mutation
+    if not os.environ.get(negative_controls.IN_CONTROL):  # a control's own gate run must see its mutation
+        negative_controls.heal()  # a killed check:full may have left one behind
     fast, full = steps(sys.executable)
     chosen = full if "--full" in argv else fast
     only = [a for a in argv if not a.startswith("--")]

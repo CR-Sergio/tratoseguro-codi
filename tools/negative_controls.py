@@ -8,6 +8,7 @@ it also proves the gate surfaces the message. Run by `pnpm check:full`; output g
 from __future__ import annotations
 
 import hashlib
+import os
 import signal
 import subprocess
 import sys
@@ -18,6 +19,8 @@ from pathlib import Path
 TRANSITION = Path("backend/trato/domain/transition.py")
 STACK = Path("infra/stack.py")
 PY = f'"{Path(sys.executable).as_posix()}"'  # the venv interpreter; Windows has no python3
+
+IN_CONTROL = "NEGATIVE_CONTROL_RUNNING"  # set for a control's gate: it must see the mutation, not heal it
 
 
 @dataclass(frozen=True)
@@ -136,7 +139,9 @@ def run(c: Control) -> bool:
     try:
         backup.write_bytes(original)
         c.path.write_bytes(text.replace(c.old, c.new).encode())
-        r = subprocess.run(c.command, shell=True, capture_output=True, text=True, check=False)  # noqa: S602
+        r = subprocess.run(  # noqa: S602
+            c.command, shell=True, capture_output=True, text=True, check=False, env={**os.environ, IN_CONTROL: "1"}
+        )
     finally:
         c.path.write_bytes(original)
         backup.unlink(missing_ok=True)
