@@ -125,7 +125,12 @@ entry. The state keeps one `EvidenceRef` per entry, enough for the caps and the 
   the opening included. The default is 3.
 - Evidence photos use `PhotoStore` unchanged. The client uploads each photo with `POST /photos`, which
   keeps its limit of 30 per IP per hour. The evidence request names the hashes, and the API seals them
-  before the transition, as `POST /deals` does. A hash that nobody uploaded gets `400 PHOTO_UNKNOWN`.
+  before the transition, as `POST /deals` does. A hash with no pending copy gets `400 PHOTO_UNKNOWN`.
+  `seal` reads the pending copy and `release` deletes it, so a photo sealed before (an item photo, or a
+  photo of an earlier entry) has no pending copy. The client therefore uploads every photo of an entry
+  just before filing it, even one it sent before. Uploads are content-addressed, so the bytes are
+  stored once, and a repeated entry uploads again and then reaches the domain's `NoOp`.
+- An entry has at most 4 photos: a new constant beside `MAX_PHOTOS` (6, for `POST /deals`).
 
 ## A dispute freezes the refund, not the pass
 
@@ -529,22 +534,24 @@ estimates.
 
 | Task | Zone | Size | Scope | After | Proof |
 |---|---|---|---|---|---|
-| F-28 | red | L | Domain and store. The first commit moves `_settle` and `_late_funds` to `domain/settle.py` with no change in behavior. Then the types, `transition_disputed.py`, the edges, the status, the policy rules, the two store effects and reads, the DISPUTE timer kind, the notice copy, and the edges and divergences in `docs/hackathon/ARCHITECTURE.md` | F-26 and F-22 merged | `test_disputes.py`, `test_dispute_properties.py`, the decode test, `pnpm check:full` |
-| F-29 | green | M | Party API. The two routes with photo sealing, the view block, the receipt section, the `disputed` flag, and the ops report | F-28 | party slice tests, `pnpm check:full` |
-| F-30 | red | M | Mediator API. The allowlist parser, `/mediation/*`, `mediator_view`, the ruling with a passkey proof, `OWN_DEAL`, the hourly limit, the `mediator` flag, the CDK route and variables, and `POST /dev/mediator` | F-28, beside F-29 | mediator slice tests, `infra/tests/test_stack_disputes.py`, `pnpm check:full` |
+| F-28 | red | L | Domain and store. The first commit moves `_settle` and `_late_funds` to `domain/settle.py` with no change in behavior. Then the types, `transition_disputed.py`, the edges, the status, the policy rules, the two store effects and reads, `"DISPUTE"` in `handlers/timers.py#_KINDS`, the notice copy, `_late_funds` widened to take `Disputed`, and in `docs/hackathon/ARCHITECTURE.md` the new edges plus edits to its existing rows (the `Disputed` "not built" row, Property 5, the divergences table) | F-26 and F-22 merged | `test_disputes.py`, `test_dispute_properties.py`, the decode test, a `test_disputes_slice.py` that fires the lapse through `timers.handler`, `pnpm check:full` |
+| F-29 | green | M | Party API. `dispute` and `evidence` added to `api.py#_ACTION`, the two routes with photo sealing, the view block, the receipt section, the `disputed` flag, and the ops report | F-28 | party slice tests in `test_disputes_slice.py`, `pnpm check:full` |
+| F-30 | red | M | Mediator API. The allowlist parser, `/mediation/*`, `mediator_view`, the ruling with a passkey proof, `OWN_DEAL`, the hourly limit, the `mediator` flag, the CDK route and variables, and `POST /dev/mediator` in `backend/tests/dev_server.py` (a judge file: the brief authorizes that edit) | F-28, beside F-29 | mediator slice tests, `infra/tests/test_stack_disputes.py`, `pnpm check:full` |
 | F-31 | green | M | Party screens, settled and receipt copy, and the reputation fix | F-29 | the party steps of `ui_dispute.py`, `pnpm check:fast` |
-| F-32 | green | M | Mediación screens | F-30 and F-31 | all of `ui_dispute.py`, `pnpm check:fast` |
+| F-32 | green | M | Mediación screens, and the `dispute` journey in `.claude/skills/verify/drive.py` (a judge file: the brief authorizes that edit, as F-21 and F-24 did) | F-30 and F-31 | all of `ui_dispute.py`, `drive.py dispute`, `pnpm check:fast` |
 
 F-30 is red because it decides who may move held money. F-29 and F-30 each add a line to
 `api.py#_route`, and F-31 and F-32 both edit `web/app.js`. In each pair, the task that merges second
 rebases on the first.
 
-Four steps stay with the humans:
+Three steps stay with the humans:
 
 - Create each mediator account with a passkey.
 - Deploy with `-c mediators=` and the account ids.
-- Add the `dispute` journey to `drive.py`.
 - Name dispute evidence in the privacy notice, which the app does not have yet.
+
+The lead amended this table, the photo rule, and the human steps after an independent fact-check of
+commit 7b0d421 found no false claim about the code and these gaps.
 
 ## Divergences from the long-term spec
 
