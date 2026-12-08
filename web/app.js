@@ -320,6 +320,22 @@ function copyButton(text, label) {
     }
   } }, label);
 }
+const MONTHS = ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sep.", "oct.", "nov.", "dic."];
+function counterpartBlock(view) {
+  const c = view.counterpart;
+  if (!c) return null;
+  let line;
+  if (!c.account) line = "Entró solo con el enlace, sin cuenta: no tiene historial con nosotros.";
+  else {
+    const at = new Date(c.since);
+    const deals = c.released === 0 ? "Todavía no cierra tratos" : `${c.released} ${c.released === 1 ? "trato cerrado" : "tratos cerrados"} sin disputa`;
+    line = `${deals} · con cuenta desde ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
+  }
+  return h("div", { class: "pila", id: "otra-parte", style: "gap:var(--esp-1)" },
+    h("p", { class: "chico" }, h("b", {}, "La otra parte: "), line),
+    h("p", { class: "chico suave" }, "Esto no comprueba su identidad."));
+}
+
 function contract({ view, role, dealId, token }) {
   const session = sessions.get(dealId);
   const mine = (view.signedBy ?? []).includes(role);
@@ -335,7 +351,7 @@ function contract({ view, role, dealId, token }) {
   });
   const shareCard = role === "SELLER" && session?.invite ? inviteCard(dealId, session.invite) : null;
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
-    h("div", { class: "tarjeta pila" }, head(view, role)),
+    h("div", { class: "tarjeta pila" }, head(view, role), counterpartBlock(view)),
     shareCard,
     h("div", { class: "tarjeta pila" },
       h("span", { class: "etiqueta suave" }, "Contrato de confianza"),
@@ -1305,6 +1321,14 @@ function addEmailCard(me, change = false) {
   const step = h("div", { class: "pila" });
   const addr = () => mail.querySelector("input").value.trim();
   let pendingId = "";
+  const cancel = h("button", { class: "enlace", type: "button", hidden: true }, "Cancelar cambio");
+  let waitingFor = "";
+  cancel.addEventListener("click", () => {
+    route();
+    toast(waitingFor === "code"
+      ? "Cancelamos el cambio. El código que te mandamos deja de servir en 10 minutos."
+      : "Cancelamos el cambio. El enlace que te mandamos deja de servir en una hora.");
+  });
   const form = h("form", { class: "pila", novalidate: true }, mail, pass,
     h("p", { class: "ayuda" }, change ? "Tu correo y contraseña de ahora dejan de servir al confirmar el nuevo." : "Para entrar sin huella. Mínimo 10 caracteres."), err, next);
   form.addEventListener("submit", (ev) => {
@@ -1315,8 +1339,10 @@ function addEmailCard(me, change = false) {
     step.replaceChildren(proofPanel(me, change ? "Cambiar correo" : "Agregar correo", async (proof) => {
       const r = await (change ? api.changeEmail : api.addEmail)(addr(), pass.querySelector("input").value, proof);
       form.hidden = true;
-      if (!r.pendingId) return step.replaceChildren(mailboxNote(me.account.email, "confirmar el cambio", " Luego te pedimos el código que llegue al correo nuevo."));
+      cancel.hidden = false;
+      if (!r.pendingId) return waitingFor = "link", step.replaceChildren(mailboxNote(me.account.email, "confirmar el cambio", " Luego te pedimos el código que llegue al correo nuevo."));
       ({ pendingId } = r);
+      waitingFor = "code";
       step.replaceChildren();
       sent.hidden = false;
       boxes.focus();
@@ -1334,7 +1360,7 @@ function addEmailCard(me, change = false) {
       confirm.disabled = false;
     }
   });
-  return h("div", { class: change ? "pila" : "tarjeta pila" }, change ? null : h("h2", {}, "Correo y contraseña"), form, step, err, sent);
+  return h("div", { class: change ? "pila" : "tarjeta pila" }, change ? null : h("h2", {}, "Correo y contraseña"), form, step, err, sent, change ? cancel : null);
 }
 
 // The link mailed to the current address: removes the email, or sends the code to the new one.
@@ -1423,9 +1449,11 @@ async function cuenta(id) {
     ? h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"),
         h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, confirmed))),
         h("div", { style: "display:flex;gap:var(--esp-6)" }, changeMail,
-          removeButton("Quitar correo", (proof) => api.removeEmail(proof), "Listo. Quitamos tu correo, su contraseña y los accesos agregados después de él, y cerramos tu sesión en los demás teléfonos.", mailStep)),
+          !me.account.canRemoveEmail ? null : removeButton("Quitar correo", (proof) => api.removeEmail(proof), "Listo. Quitamos tu correo, su contraseña y los accesos agregados después de él, y cerramos tu sesión en los demás teléfonos.", mailStep)),
         mailStep,
-        h("p", { class: "chico" }, "Cambiarlo o quitarlo se confirma desde ese correo, con un enlace que te mandamos. Quitarlo también quita los accesos con huella que se agregaron después de ese correo."))
+        me.account.canRemoveEmail
+          ? h("p", { class: "chico" }, "Cambiarlo o quitarlo se confirma desde ese correo, con un enlace que te mandamos. Quitarlo también quita los accesos con huella que se agregaron después de ese correo.")
+          : h("p", { class: "chico", id: "sin-quitar-correo" }, "Este correo es tu forma de recuperar la cuenta, así que no se puede quitar. Si quieres usar otro, usa “Cambiar correo”."))
     : addEmailCard(me);
   changeMail.addEventListener("click", () => { changeMail.replaceWith(h("span")); mailStep.replaceChildren(addEmailCard(me, true)); });
   const out = h("button", { class: "btn btn-ancho" }, "Cerrar sesión");
@@ -1503,6 +1531,7 @@ function create() {
   getConfig().then((c) => { maxAmount = maxAmount ?? c.maxAmount; showCap(); });
   amount.addEventListener("input", () => {
     form.querySelector("#confirma-precio")?.remove();
+    go.hidden = false;
     confirmed = null;
     const p = amount.value.trim() ? parseAmount(amount.value) : null;
     reads.textContent = !p ? readsDefault : p.amount ? `Se cobrarán ${formatMxn(p.amount)} pesos.` : p.hint;
@@ -1526,8 +1555,9 @@ function create() {
       const fix = h("button", { class: "btn btn-ancho", type: "button" }, "Corregir el precio");
       const box = h("div", { class: "aviso aviso-alerta pila", role: "alert", id: "confirma-precio" },
         h("p", {}, h("b", {}, `Escribiste “${p.typed}”. `), "Entendimos ", h("b", {}, `${formatMxn(a)} pesos`), ". ¿Es correcto?"), ok, fix);
-      ok.addEventListener("click", () => { confirmed = a; box.remove(); form.requestSubmit(); });
-      fix.addEventListener("click", () => { box.remove(); amount.focus(); });
+      ok.addEventListener("click", () => { confirmed = a; box.remove(); go.hidden = false; form.requestSubmit(); });
+      fix.addEventListener("click", () => { box.remove(); go.hidden = false; amount.focus(); });
+      go.hidden = true;
       err.after(box);
       return ok.focus();
     }

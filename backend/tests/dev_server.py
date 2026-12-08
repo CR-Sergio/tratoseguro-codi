@@ -108,7 +108,7 @@ class Dev:
 
 
 def vars_of(mail: Mail) -> dict[str, str]:
-    return {"to": mail.to, "subject": mail.subject, "code": mail.code}
+    return {"to": mail.to, "subject": mail.subject, "code": mail.code, "body": mail.body}
 
 
 def api_event(method: str, target: str, headers: dict[str, str], body: str, ip: str) -> dict[str, Any]:

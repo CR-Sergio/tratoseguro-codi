@@ -45,6 +45,7 @@ from trato.domain.transition import pass_hash, terms_hash
 from trato.handlers import accounts_routes, wiring
 from trato.handlers.accounts_routes import header, resp, session_account
 from trato.ports import PhotoUnknown
+from trato.reputation import counterpart
 from trato.service import Applied, NotFound, apply
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,10 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
         "ledger": {k: to_decimal_string(v) for k, v in balances(deps.store.ledger(deal.id)).items()},
     }
     out["you"] = viewer
+    if viewer is not None:
+        record = counterpart(deps.store, deps.accounts, deal.id, viewer)
+        if record is not None:
+            out["counterpart"] = record
     if viewer is not None:  # the URLs are for the deal's parties only; the hashes alone are in termsHash
         out["photos"] = [{"sha256": sha, "url": deps.photos.url(sha)} for sha in deal.terms.photos]
     if isinstance(s, Proposed):
