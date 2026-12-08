@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 
 from harness import create_deal, guest, run, session
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 
 
 def main() -> int:
@@ -52,7 +52,7 @@ def main() -> int:
             expect(buyer.get_by_role("heading", name="Trato cancelado")).to_be_visible(timeout=20000)
             return None
 
-        def sign_both() -> tuple[str, object, object]:
+        def sign_both() -> tuple[str, Page, Page]:
             _, seller = c.phone()
             guest(c, seller)
             deal_id, d = create_deal(c, seller)
