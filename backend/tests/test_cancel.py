@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import pytest
 from builders import T0, new_deal, step
-from test_transition import HOUR, charged, funded, signed
+from test_transition import HOUR, funded
 
 from trato.domain.edges import TRANSITION_EDGES, can_hold_money, public_status
 from trato.domain.model import (
@@ -61,8 +61,8 @@ def test_the_system_cannot_cancel() -> None:
     assert isinstance(r, Rejected) and r.code == "WRONG_ACTOR"
 
 
-@pytest.mark.parametrize("make", [signed, charged, funded])
-def test_no_cancel_once_a_charge_may_exist(make: Callable[[], Deal]) -> None:
+@pytest.mark.parametrize("make", [funded])
+def test_no_cancel_once_money_is_held(make: Callable[[], Deal]) -> None:
     d = make()
     for actor in ("SELLER", "BUYER"):
         after, r = step(d, Cancel(), actor)
@@ -98,4 +98,7 @@ def test_cancelled_is_a_public_status_and_is_hideable() -> None:
 def test_edges_are_declared() -> None:
     assert ("Proposed", "Cancel", "Cancelled") in TRANSITION_EDGES
     assert ("PartiallySigned", "Cancel", "Cancelled") in TRANSITION_EDGES
-    assert not any(e[1] == "Cancel" and e[0] not in ("Proposed", "PartiallySigned") for e in TRANSITION_EDGES)
+    assert ("AwaitingFunds", "Cancel", "Cancelled") in TRANSITION_EDGES
+    assert not any(
+        e[1] == "Cancel" and e[0] not in ("Proposed", "PartiallySigned", "AwaitingFunds") for e in TRANSITION_EDGES
+    )

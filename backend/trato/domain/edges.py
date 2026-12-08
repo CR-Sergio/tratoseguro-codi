@@ -27,6 +27,7 @@ TRANSITION_EDGES: frozenset[tuple[str, str, str]] = frozenset(
         ("PartiallySigned", "Sign", "AwaitingFunds"),
         ("PartiallySigned", "TimerFired", "Expired"),
         ("PartiallySigned", "Cancel", "Cancelled"),
+        ("AwaitingFunds", "Cancel", "Cancelled"),
         ("AwaitingFunds", "ChargeIssued", "AwaitingFunds"),
         ("AwaitingFunds", "ChargeSettled", "AwaitingFunds"),
         ("AwaitingFunds", "ChargeSettled", "FundedInPerson"),
@@ -41,6 +42,11 @@ TRANSITION_EDGES: frozenset[tuple[str, str, str]] = frozenset(
         ("Settling", "ChargeSettled", "Settling"),
         ("Closed", "ChargeSettled", "Closed"),
         ("Expired", "ChargeSettled", "Expired"),
+        ("Cancelled", "ChargeSettled", "Cancelled"),
+        ("FundedInPerson", "PayoutConfirmed", "FundedInPerson"),
+        ("Closed", "PayoutConfirmed", "Closed"),
+        ("Expired", "PayoutConfirmed", "Expired"),
+        ("Cancelled", "PayoutConfirmed", "Cancelled"),
     }
 )
 
@@ -69,12 +75,14 @@ def public_status(s: DealState) -> str:
 
 
 def can_hold_money(s: DealState) -> bool:
-    """True while funds may be in custody or on their way. One `match` over every state, so a new state fails
-    pyright here instead of becoming hideable by accident."""
+    """True while funds may be in custody or on their way, or a late-funds refund is unconfirmed. One `match`
+    over every state, so a new state fails pyright here instead of becoming hideable by accident."""
     match s:
         case AwaitingFunds() | FundedInPerson() | Settling():
             return True
-        case Draft() | Proposed() | PartiallySigned() | Closed() | Expired() | Cancelled():
+        case Closed() | Expired() | Cancelled():
+            return bool(s.refunding)
+        case Draft() | Proposed() | PartiallySigned():
             return False
         case _:
             assert_never(s)

@@ -41,17 +41,15 @@ def test_cancel_after_one_signature(env: Env) -> None:
     assert env.call("POST", f"/deals/{r['dealId']}/cancel", {}, r["sellerToken"])["status"] == "CANCELLED"
 
 
-def test_cancel_in_awaiting_funds_is_refused(env: Env) -> None:
+def test_cancel_in_awaiting_funds_with_nothing_paid_is_allowed(env: Env) -> None:
     r = create(env)
     deal_id = r["dealId"]
     buyer = env.call("POST", f"/deals/{deal_id}/join", {"invite": r["invite"]})["buyerToken"]
     h = env.call("GET", f"/deals/{deal_id}")["termsHash"]
     env.call("POST", f"/deals/{deal_id}/sign", {"termsHash": h}, r["sellerToken"])
     assert env.call("POST", f"/deals/{deal_id}/sign", {"termsHash": h}, buyer)["state"] == "AwaitingFunds"
-    for token in (r["sellerToken"], buyer):
-        refused = env.call("POST", f"/deals/{deal_id}/cancel", {}, token)
-        assert refused["http"] == 409 and refused["error"] == "NOT_ACCEPTED_IN_STATE"
-    assert env.call("GET", f"/deals/{deal_id}")["state"] == "AwaitingFunds"
+    assert env.call("POST", f"/deals/{deal_id}/cancel", {}, buyer)["status"] == "CANCELLED"
+    assert env.call("GET", f"/deals/{deal_id}")["state"] == "Cancelled"
 
 
 def test_a_stranger_cannot_cancel(env: Env) -> None:

@@ -123,6 +123,22 @@ export const TRANSITION_EDGES: readonly EdgeSpec[];   // edges as data: model-ba
 does not accept and `NoOp` for a stale timer or a fact it already applied. Every `Changed` result
 matches one entry of `TRANSITION_EDGES`, and a test checks that.
 
+## Late funds (F-26)
+
+Money that reaches a deal that can no longer use it (a payment on a stale QR, a second payment, the excess of an
+overpayment, a payment after a cancel) is ledgered as `LATE_FUNDS` into `liability:late_funds:<deal>` and goes
+back to the buyer by itself:
+
+- Each such `transactionId` gets one refund leg `PayoutLeg("<deal>:LATE:<transactionId>", BUYER, amount)` with a
+  `RequestPayout`, kept in `refunding` on `FundedInPerson`, `Settling`, `Closed`, `Expired` and `Cancelled`
+  (carried through every transition, default `()` so deals stored earlier still decode).
+- `PayoutConfirmed` for a pending late leg posts `LATE_REFUND` (late_funds to clearing) and removes the leg. In
+  `Settling` the settlement legs match first; the deal closes when they are paid and late legs still pending move
+  into `Closed`. A confirm for an id that is not pending is `NoOp(DUPLICATE_FACT)`.
+- `Cancel` is also allowed in `AwaitingFunds` while nothing is received (`Rejected(HAS_FUNDS)` otherwise); a
+  payment that lands after it is late funds.
+- After the outbox drains, every `late_funds` balance is zero (a property test).
+
 ## Properties (fast-check, `verification/properties/`)
 
 1. No input throws: every result is `Changed`, `NoOp` or `Rejected`.

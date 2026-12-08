@@ -154,6 +154,9 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
     return out
 
 
+LATE_EVENTS = ("LateFundsRecorded", "LateRefundPaid")  # after the end: they never say how the deal ended
+
+
 def _receipt(deal: Deal, s: Closed | Expired) -> dict[str, Any]:
     """The closing record, for the deal's parties only: who signed and when, what was paid and when, how it
     ended. Only times, amounts and reasons: never tokens, account ids or pey identifiers."""
@@ -173,7 +176,7 @@ def _receipt(deal: Deal, s: Closed | Expired) -> dict[str, Any]:
             }
             receipt["closedAt"] = s.closed_at
         case Expired():
-            receipt["endedBy"] = log[-1][0]
+            receipt["endedBy"] = next(e for e, _, _ in reversed(log) if e not in LATE_EVENTS)
             receipt["closedAt"] = s.at
     return receipt
 

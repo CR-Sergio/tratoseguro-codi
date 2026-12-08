@@ -19,6 +19,7 @@ from trato.domain.model import (
     NoOp,
     Notify,
     PayoutConfirmed,
+    PayoutLeg,
     Rejected,
     RequestPayout,
     TimerFired,
@@ -48,7 +49,8 @@ def expired() -> Deal:
 def check_late(d: Deal) -> Deal:
     d2, r = step(d, LATE, "SYSTEM")
     assert isinstance(r, Changed) and r.event == "LateFundsRecorded"
-    assert d2.state == replace(d.state, credited=(*d.state.credited, "tx2"))  # type: ignore[type-var]
+    leg = PayoutLeg(f"{d.id}:LATE:tx2", "BUYER", parse_mxn("1500.00"))
+    assert d2.state == replace(d.state, credited=(*d.state.credited, "tx2"), refunding=(*d.state.refunding, leg))  # type: ignore[type-var]
     [post] = [e for e in r.effects if isinstance(e, LedgerPost)]
     assert post.tx.reason == "LATE_FUNDS"
     assert sum(e.amount.centavos for e in post.tx.entries) == 0
@@ -57,13 +59,13 @@ def check_late(d: Deal) -> Deal:
         ledger.late_funds(d.id): parse_mxn("-1500.00"),
     }
     assert Notify("BUYER", "LATE_FUNDS") in r.effects
-    assert not any(isinstance(e, RequestPayout) for e in r.effects)
+    assert [e.leg for e in r.effects if isinstance(e, RequestPayout)] == [leg]
     _, again = step(d2, LATE, "SYSTEM")
     assert again == NoOp("DUPLICATE_FACT")
     return d2
 
 
-def test_late_payment_on_funded_deal_is_recorded_not_refunded() -> None:
+def test_late_payment_on_funded_deal_is_recorded_and_refunded() -> None:
     d = funded()
     d2 = check_late(d)
     assert isinstance(d.state, FundedInPerson) and isinstance(d2.state, FundedInPerson)
@@ -105,4 +107,11 @@ def test_slice_second_payment_is_on_the_ledger_and_deal_still_closes(env: Env) -
     env.drain(deal_id)
     assert env.call("GET", f"/deals/{deal_id}")["status"] == "RELEASED"
     assert balance(ledger.hold(deal_id)) == 0
-    assert balance(ledger.late_funds(deal_id)) == -1
+    assert balance(ledger.late_funds(deal_id)) == 0  # the late payment went back to the buyer
+    assert sorted(tx.reason for tx in env.store.ledger(deal_id)) == [
+        "FUNDING",
+        "HANDOVER_CONFIRMED",
+        "LATE_FUNDS",
+        "LATE_REFUND",
+        "PAYOUT",
+    ]

@@ -15,8 +15,9 @@ from boto3.dynamodb.types import TypeDeserializer
 
 from trato.adapters.store import DealStore
 from trato.domain import ledger
-from trato.domain.model import Deal
-from trato.domain.money import to_decimal_string
+from trato.domain.ledger import LedgerTx
+from trato.domain.model import Deal, PayoutLeg
+from trato.domain.money import ZERO, Mxn, to_decimal_string
 
 PAYLOAD_SHOWN = 200
 _de = TypeDeserializer()
@@ -40,8 +41,8 @@ def deal_ids(store: DealStore) -> list[str]:
 
 
 def deal_lines(store: DealStore, deal: Deal) -> list[str]:
-    balances = ledger.balances(store.ledger(deal.id))
-    late = balances.get(ledger.late_funds(deal.id))
+    txs = store.ledger(deal.id)
+    balances = ledger.balances(txs)
     lines = [
         f"deal {deal.id}  state={type(deal.state).__name__}  amount={to_decimal_string(deal.terms.amount)}"
         f"  version={deal.version}  title={deal.terms.title!r}"
@@ -49,9 +50,31 @@ def deal_lines(store: DealStore, deal: Deal) -> list[str]:
     lines += [f"  ledger {account} = {to_decimal_string(v)}" for account, v in sorted(balances.items())]
     if not balances:
         lines.append("  ledger (empty)")
-    # late funds sit as a liability, so the balance is negative; the report shows the amount that arrived late
-    lines.append(f"  late funds: {to_decimal_string(-late)}" if late and late.centavos else "  late funds: none")
+    lines.append(_late_funds_line(txs, ledger.late_funds(deal.id), getattr(deal.state, "refunding", ())))
     return lines
+
+
+def _late_funds_line(txs: list[LedgerTx], account: str, refunding: tuple[PayoutLeg, ...]) -> str:
+    """Late funds go back to the buyer by themselves: what arrived, what is returned, what is on its way.
+    Funds recorded before the automatic refund have no refund leg in the state: they need a hand."""
+
+    def total(reason: str) -> Mxn:
+        return Mxn(
+            abs(sum(e.amount.centavos for tx in txs if tx.reason == reason for e in tx.entries if e.account == account))
+        )
+
+    arrived, returned = total("LATE_FUNDS"), total("LATE_REFUND")
+    if arrived == ZERO:
+        return "  late funds: none"
+    returning = Mxn(sum(leg.amount.centavos for leg in refunding))
+    line = (
+        f"  late funds: {to_decimal_string(arrived)} arrived, "
+        f"{to_decimal_string(returned)} returned to the buyer, {to_decimal_string(returning)} returning"
+    )
+    left = arrived.centavos - returned.centavos - returning.centavos
+    if left > 0:
+        line += f", {to_decimal_string(Mxn(left))} not scheduled: settle by hand"
+    return line
 
 
 def unmatched_lines(store: DealStore) -> list[str]:
