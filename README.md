@@ -29,7 +29,7 @@ setup below; then `pnpm dev`.
 
 ## Run it without Docker
 
-You need Python 3.13, Node 22.12+ (`.nvmrc`) and pnpm 10.28 (`corepack enable`).
+You need Python 3.13, Node 22.12 or newer (`engines` in `package.json`) and pnpm 10.28 (`corepack enable`).
 
 ```
 pnpm install --frozen-lockfile

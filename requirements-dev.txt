@@ -1,8 +1,9 @@
 # Every Python package .venv installs, direct and transitive, pinned. Generated from requirements-dev.in
 # (the direct dependencies, the file to edit). Regenerate after changing the .in, on Python 3.13:
 #   python3.13 -m venv /tmp/lock && /tmp/lock/bin/pip install -r requirements-dev.in \
-#     && /tmp/lock/bin/pip freeze --all | grep -vE '^(pip|setuptools|wheel)==' >> requirements-dev.txt
-# (keep this header). Windows-only extras such as colorama are not listed; pip adds them unpinned.
+#     && { grep '^#' requirements-dev.txt; /tmp/lock/bin/pip freeze --all | grep -vE '^(pip|setuptools|wheel)=='; } > /tmp/req.txt \
+#     && mv /tmp/req.txt requirements-dev.txt
+# Windows-only extras such as colorama are not listed; pip adds them unpinned.
 attrs==26.1.0
 aws-cdk-lib==2.278.0
 aws-cdk.asset-awscli-v1==2.2.297
