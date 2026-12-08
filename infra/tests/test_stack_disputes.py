@@ -10,7 +10,11 @@ from aws_cdk.assertions import Template
 from stack import TratoSeguroStack
 
 A, B = "A" * 22, "b_-" + "c" * 19
-X, Y, Z = "x" * 43, "y_-" + "z" * 40, "w" * 43
+X, Y, Z = (
+    "kOnNkYkZi8NrOebO8L7O7-_Kzmo-Jjy9demkecl_QT0",
+    "F5Nd2Ayc9kdpBzPDCdbxLQT4HLh2zLk0m3-1s7lXlDc",
+    "53QHSx5Ekt5xYswp4yWYaogtiNeowf_iKlDxavrIf8g",
+)  # real SHA-256 fingerprints
 
 
 def synth(**context: object) -> Template:

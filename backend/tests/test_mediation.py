@@ -459,12 +459,10 @@ def test_a_cold_start_without_mediators_signs_deals_without_dispute_rules(
 
 
 def test_a_cold_start_with_mediators_keeps_the_dispute_rules(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    ids = f"{'A' * 22}:{'x' * 43},{'b' * 22}:{'y' * 43}"
+    x, y = "53QHSx5Ekt5xYswp4yWYaogtiNeowf_iKlDxavrIf8g", "F5Nd2Ayc9kdpBzPDCdbxLQT4HLh2zLk0m3-1s7lXlDc"
+    ids = f"{'A' * 22}:{x},{'b' * 22}:{y}"
     _boot(monkeypatch, ids)
-    assert (
-        wiring.get().mediators == {"A" * 22: {"x" * 43}, "b" * 22: {"y" * 43}}
-        and wiring.get().policy.disputes is not None
-    )
+    assert wiring.get().mediators == {"A" * 22: {x}, "b" * 22: {y}} and wiring.get().policy.disputes is not None
     made = env.call("POST", "/deals", {"title": "Bici", "amount": "50.00"})
     loaded = env.store.load(made["dealId"])
     assert loaded is not None and loaded[0].policy.disputes == default_policy().disputes
@@ -488,7 +486,12 @@ def test_a_deal_made_with_no_mediators_cannot_be_disputed_for_its_whole_life(wor
 
 
 def test_parse_mediators() -> None:
-    a, b, c1, c2 = "A" * 22, "b_-" + "c" * 19, "x" * 43, "y_-" + "z" * 40
+    a, b, c1, c2 = (
+        "A" * 22,
+        "b_-" + "c" * 19,
+        "53QHSx5Ekt5xYswp4yWYaogtiNeowf_iKlDxavrIf8g",
+        "F5Nd2Ayc9kdpBzPDCdbxLQT4HLh2zLk0m3-1s7lXlDc",
+    )
     assert parse_mediators(None) == parse_mediators("") == parse_mediators("  ") == {}
     assert parse_mediators(f" {a}:{c1} , {b}:{c2} ") == {a: {c1}, b: {c2}}
     assert parse_mediators(f"{a}:{c1},{a}:{c2},{a}:{c1}") == {a: {c1, c2}}

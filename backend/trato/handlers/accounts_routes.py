@@ -72,8 +72,15 @@ def _can_remove_email(a: Account) -> bool:
 
 
 def _account_json(a: Account) -> Body:
+    pinned = wiring.get().mediators.get(a.id, frozenset())
     creds = [
-        {"id": c.id, "alg": c.alg, "signCount": c.sign_count, "fingerprint": key_fingerprint(c.public_key)}
+        {
+            "id": c.id,
+            "alg": c.alg,
+            "signCount": c.sign_count,
+            "fingerprint": (fp := key_fingerprint(c.public_key)),
+            "pinned": fp in pinned,
+        }
         for c in a.credentials
     ]
     email = None if a.email is None else mask_email(a.email)
