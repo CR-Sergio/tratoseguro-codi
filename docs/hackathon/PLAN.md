@@ -4,7 +4,7 @@
 Shopify tasks below are cancelled; the human tasks for pey, AWS, the postulation and the video still
 stand, because the general prize needs a real CoDi charge in production (`docs/hackathon/RULES.md`).
 
-**Status on 2026-12-07**, from `git log` on `main` (PR numbers in brackets):
+**Status on 2026-12-08**, from `git log` on `main` (PR numbers in brackets):
 
 ## App work, in order
 
@@ -17,14 +17,16 @@ stand, because the general prize needs a real CoDi charge in production (`docs/h
 | F-19 | API throttling, a configurable demo cap (`maxAmountMxn`), a demo notice, a read-only ops report | green | merged (#44) |
 | F-20 | A closing receipt for every finished deal, with a print layout | green | merged (#43) |
 | F-21 | `drive.py` journeys for recovery, proof and email change | green | merged (#40) |
-| F-22 | Email notices to account holders when the other party acts | green | in flight |
-| F-23 | The other party's record (deals closed without dispute, account age) before signing | green | in flight |
-| F-24 | Playwright pinned in `requirements-dev.txt`, `pnpm dev` honors the demo cap and notice, `drive.py` cancel and receipt journeys, this status | green | in flight |
-| F-25 | Small interface fixes from the audit | red | in flight |
-| F-26 | Late funds go back to the buyer by themselves; cancel while nothing is paid | red | in flight |
-| F-27 | Design of the minimal dispute, with the team as mediator (`docs/design/disputes.md`) | green | in flight |
+| F-22 | Email notices to account holders when the other party acts | green | merged (#48) |
+| F-23 | The other party's record (deals closed without dispute, account age) before signing | green | merged (#49) |
+| F-24 | Playwright pinned in `requirements-dev.txt`, `pnpm dev` honors the demo cap and notice, `drive.py` cancel and receipt journeys, this status | green | merged (#46) |
+| F-25 | Small interface fixes from the audit | red | merged (#50) |
+| F-26 | Late funds go back to the buyer by themselves; cancel while nothing is paid | red | merged (#51) |
+| B-6 | The gate keeps failure messages in the pytest tail | judge | merged (#45) |
+| F-27 | Design of the minimal dispute, with the team as mediator (`docs/design/disputes.md`) | green | merged (#47) |
+| F-33 | Reproducible setup: `docker/` (app and gate in Docker), `.devcontainer/`, every Python package pinned (`requirements-dev.in` to `requirements-dev.txt`), a README that says how to run it | judge | in flight |
 
-Next candidates, not yet chosen by the owner: mutual rating when a deal closes; demo hardening (seed
+Next: disputes F-28 to F-32 (`docs/design/disputes.md`), once the owner answers its open questions. Not yet chosen: mutual rating when a deal closes; demo hardening (seed
 data, error page). Out: shipping by courier, WhatsApp, KYC.
 The human tasks H-1 to H-9 below are not recorded in `git log` (no deploy, no real CoDi payment).
 

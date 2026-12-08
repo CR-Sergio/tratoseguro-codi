@@ -18,7 +18,7 @@ const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const JUDGE_PREFIXES = [
   ".github/", ".claude/", "tools/", ".agents/", "CLAUDE.md", "AGENTS.md", "package.json", "pnpm-lock.yaml",
   "tsconfig.json", "eslint.config.js", "vitest.config.ts", ".gitignore", ".nvmrc",
-  "pyproject.toml", "requirements-dev.txt", "cdk.json", "design/", "web/tokens.css",
+  "pyproject.toml", "requirements-dev.txt", "requirements-dev.in", "cdk.json", "design/", "web/tokens.css",
 ];
 
 export function guard(input: GuardInput): GuardVerdict {
