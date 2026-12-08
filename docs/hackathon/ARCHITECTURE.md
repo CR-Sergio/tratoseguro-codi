@@ -65,6 +65,9 @@ AwaitingFunds --ChargeSettled--> AwaitingFunds (partial) | FundedInPerson (paid 
 FundedInPerson --IssueHandoverPass(buyer)--> FundedInPerson --ConfirmHandover(seller scans)--> Settling
 Settling --PayoutConfirmed(each leg)--> Closed
 Proposed | PartiallySigned --Cancel(either party)--> Cancelled (no charge exists, no money moves)
+AwaitingFunds --Cancel(either party)--> Cancelled (only while nothing is received; else Rejected HAS_FUNDS)
+Cancelled | Closed | Expired | FundedInPerson | Settling --ChargeSettled--> same state (late funds, refund leg)
+FundedInPerson | Closed | Expired | Cancelled --PayoutConfirmed(late leg)--> same state (LATE_REFUND)
 Timers: Proposed/PartiallySigned -> Expired; AwaitingFunds -> Expired (nothing paid) or Settling
         (refund what was paid); FundedInPerson -> Settling (refund, meetup missed)
 ```
@@ -81,7 +84,7 @@ disputes keep the shape in `docs/design/deals-domain.md` and come after the demo
 | Webhooks are Standard Webhooks | `adapters/webhooks.py` verifies HMAC over the raw body, 5-minute tolerance, several `v1,` signatures; tested against the spec's reference vector. Bad signature: 401, nothing written. |
 | A webhook is a hint | The handler re-reads `GET /transaction/{id}`: must be `PAID`, same QR, same amount. The ledger uses pey's amount. A mismatch goes to `UNMATCHED#`. |
 | `webhook-id` dedupes | `DEDUP#WEBHOOK#` and `DEDUP#PEYTX#` are written in the same transaction as the state change. A redelivery is a 200 with no second ledger entry. |
-| A QR can be paid more than once | The domain keeps the credited `transactionId`s. A payment after funding, and the part of a payment above the amount due, go to `liability:late_funds:<deal>` (reason `LATE_FUNDS`), never to the hold. |
+| A QR can be paid more than once | The domain keeps the credited `transactionId`s. A payment after funding, and the part of a payment above the amount due, go to `liability:late_funds:<deal>` (reason `LATE_FUNDS`), never to the hold. Each also gets a refund leg `<deal>:LATE:<transactionId>` to the buyer, kept in the state's `refunding` and paid by the outbox like any payout; its `PayoutConfirmed` posts `LATE_REFUND` (late_funds to clearing). |
 | No idempotency keys | The outbox reloads the deal and skips `create_qr` if a QR is attached. Only a crash between pey's reply and our write can leave a second QR; a payment to it lands in `UNMATCHED#`. |
 | No event for an expired or rejected push | `ScheduleTimer(FUNDING)` fires at the deadline; the domain compares against its own deadline, so a late or repeated timer is a `NoOp`. A timer already due when the outbox runs fires inline (Scheduler rejects `at()` in the past). |
 | Amount limits (CoDi 8,000 MXN, MTU) | `Policy.max_amount` = 8,000.00, frozen per deal; `Propose` rejects above it. |
@@ -165,7 +168,7 @@ differs is a bug.
 | `Result<Transition, Rejected>` | `Rejected` is a third variant of `Transition` | One `match` at the call site. |
 | Typed ledger effects (`LedgerOpenHold`, `LedgerAddToHold`, `LedgerSettleHold`) | One `LedgerPost(tx)` with a reason; `post()` and `LedgerTx` keep it balanced | Fewer effect types; the balance invariant is in the type. |
 | `ScheduleTimer` is an in-transaction effect | Outbox effect (Scheduler is an API call); a due timer fires inline | DynamoDB cannot call Scheduler inside a transaction. |
-| `LATE_FUNDS` is a `SettlementReason` (auto refund) | A ledger reason crediting `liability:late_funds:<deal>`; no payout | pey has no refunds; a human settles it (model C). Overpayment above `due` lands there too. |
+| `LATE_FUNDS` is a `SettlementReason` (auto refund) | A ledger reason crediting `liability:late_funds:<deal>`, plus a `RequestPayout` refund leg to the buyer (F-26) | The refund is simulated like every payout (model C). Overpayment above `due` takes the same path. |
 | `Sign { signature }`, `ChargeSettled { chargeId }` | `Sign { terms_hash }` (party from `ctx.actor`), `ChargeSettled { transaction_id, qr_id, amount }` | Party comes from the capability token; pey identifies payments by transaction and QR. |
 | `BurnPass` effect, `HandoverProof` | `IssueHandoverPass { token_hash }` input, `ConfirmHandover { token }` | The pass hash lives in `FundedInPerson`; no separate store. |
 | `DealPolicy` with rules version, inspection, ship-by, dispute windows | `Policy` with limit, proposal/funding/meetup TTLs, `qr_expiration_s` | Only what the slice uses; still frozen per deal. |

@@ -354,14 +354,18 @@ function contract({ view, role, dealId, token }) {
     cancelControl({ view, role, dealId, token }));
 }
 
-// "Cancelar trato": only while no CoDi charge exists (Proposed, PartiallySigned); asks once. The API has the last word.
+// "Cancelar trato": while nothing has been paid (Proposed, PartiallySigned, AwaitingFunds with 0 received); asks once.
+// The API has the last word.
 function cancelControl({ view, role, dealId, token }) {
-  if (!role || !["Proposed", "PartiallySigned"].includes(view.state)) return null;
+  const unpaid = view.state === "AwaitingFunds" && (!view.received || view.received === "0.00");
+  if (!role || !(unpaid || ["Proposed", "PartiallySigned"].includes(view.state))) return null;
+  const warning = unpaid
+    ? "Si cancelas, nadie paga nada y no se puede deshacer. Si alguien paga el QR después de cancelar, el dinero se devuelve solo."
+    : "Si cancelas, la invitación deja de funcionar y nadie paga nada. No se puede deshacer.";
   const box = h("div", { class: "pila", style: "gap:var(--esp-2)" });
   const idle = () => box.replaceChildren(h("button", { type: "button", class: "btn btn-ancho", onClick: ask }, "Cancelar trato"));
   const ask = () => box.replaceChildren(
-    h("p", { class: "aviso chico", role: "status" },
-      "Si cancelas, la invitación deja de funcionar y nadie paga nada. No se puede deshacer."),
+    h("p", { class: "aviso chico", role: "status" }, warning),
     h("button", { type: "button", class: "btn btn-principal btn-ancho", onClick: (ev) => act(ev.currentTarget, () => api.cancel(dealId, token)) }, "Sí, cancelar"),
     h("button", { type: "button", class: "btn btn-ancho", onClick: idle }, "No, volver"));
   idle();
@@ -412,7 +416,7 @@ function demoNotice() {
   return el;
 }
 
-function pay({ view, dealId }) {
+function pay({ view, dealId, role, token }) {
   const charge = view.charge;
   const partial = view.received && view.received !== "0.00";
   const body = charge
@@ -443,10 +447,11 @@ function pay({ view, dealId }) {
     h("p", { class: "aviso aviso-alerta chico" },
       "Paga solo el QR que ves aquí. Si alguien te manda un QR de este trato por otro lado, no lo pagues."),
     view.deadline ? h("p", { class: "chico suave" }, "Si no se paga en ", countdown(view.deadline), ", el trato se cancela solo.") : null,
-    devPay);
+    devPay,
+    cancelControl({ view, role, dealId, token }));
 }
 
-function waitForPayment({ view }) {
+function waitForPayment({ view, dealId, role, token }) {
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "tarjeta pila" }, head(view, "SELLER")),
     h("div", { class: "pila centro" },
@@ -455,7 +460,8 @@ function waitForPayment({ view }) {
       h("p", { class: "cargando", role: "status", style: "padding:var(--esp-4) 0" },
         h("span", { class: "ojos", "aria-hidden": "true" }, h("i"), h("i")), "Esperando el pago")),
     view.deadline ? h("p", { class: "chico suave centro" }, "Tiene ", countdown(view.deadline), " para pagar.") : null,
-    h("p", { class: "chico suave" }, "Ya no se puede cancelar a mano: el cobro CoDi puede estar activo. Si nadie paga antes del plazo, el trato termina solo."));
+    h("p", { class: "chico suave" }, "Si nadie paga antes del plazo, el trato termina solo."),
+    cancelControl({ view, role, dealId, token }));
 }
 
 function handover({ view, dealId, token, ui }) {

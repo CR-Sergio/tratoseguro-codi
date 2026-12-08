@@ -256,6 +256,7 @@ def test_slice_a_qr_paid_after_the_deal_expired_ends_refunded(env: Env) -> None:
     assert balance(ledger.CLEARING) == 0
     assert env.webhook(headers, body)["http"] == 200  # the same webhook again
     env.drain(deal_id)
+    assert env.call("GET", f"/deals/{deal_id}", token=buyer)["receipt"]["endedBy"] == "FundingExpired"
     assert sorted(tx.reason for tx in env.store.ledger(deal_id)) == ["LATE_FUNDS", "LATE_REFUND"]
     assert "late funds: 0.01 arrived, 0.01 returned to the buyer, 0.00 returning" in "\n".join(ops_lines(env, deal_id))
 
