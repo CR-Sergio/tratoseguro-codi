@@ -16,7 +16,7 @@ from boto3.dynamodb.types import TypeDeserializer
 from trato.adapters.store import DealStore
 from trato.domain import ledger
 from trato.domain.ledger import LedgerTx
-from trato.domain.model import Deal, PayoutLeg
+from trato.domain.model import Closed, Deal, Disputed, PayoutLeg, Settling
 from trato.domain.money import ZERO, Mxn, to_decimal_string
 
 PAYLOAD_SHOWN = 200
@@ -51,6 +51,23 @@ def deal_lines(store: DealStore, deal: Deal) -> list[str]:
     if not balances:
         lines.append("  ledger (empty)")
     lines.append(_late_funds_line(txs, ledger.late_funds(deal.id), getattr(deal.state, "refunding", ())))
+    lines += _dispute_lines(store, deal)
+    return lines
+
+
+def _dispute_lines(store: DealStore, deal: Deal) -> list[str]:
+    s = deal.state
+    case = store.case_file(deal.id)
+    if not case:
+        return []
+    lines = [f"  dispute: {len(case)} entries ({sum(1 for e in case if e['by'] == 'SELLER')} seller)"]
+    if isinstance(s, Disputed):
+        lines.append(f"  dispute open: answer_by={s.answer_by} decide_by={s.decide_by}")
+    if isinstance(s, Settling | Closed) and s.settlement.ruling is not None:
+        r = s.settlement.ruling
+        lines.append(f"  ruling: {r.outcome} by mediator {r.mediator} at {r.at}: {r.note!r}")
+    elif isinstance(s, Settling | Closed):
+        lines.append(f"  dispute ended: {s.settlement.reason}")
     return lines
 
 
