@@ -69,6 +69,36 @@ def _copy(template: NotifyTemplate) -> tuple[str, str, str]:
                 "La otra persona canceló el trato.",
                 "No se movió dinero de más. Puedes crear otro trato cuando quieras.",
             )
+        case "DISPUTE_OPENED":
+            return (
+                "Quien vende reportó un problema",
+                "Quien vende dice que te entregó el artículo.",
+                "Cuéntanos tu versión en la app. Si ya lo tienes, muéstrale tu QR.",
+            )
+        case "DISPUTE_EVIDENCE":
+            return (
+                "Hay evidencia nueva en tu trato",
+                "La otra persona agregó evidencia a la revisión del trato.",
+                "Léela en la app y responde si hace falta.",
+            )
+        case "RULED_RELEASE":
+            return (
+                "El equipo decidió: el dinero va a quien vende",
+                "El equipo revisó el caso y decidió liberar el dinero a quien vende.",
+                "Lee el motivo en la app. No tienes que hacer nada más.",
+            )
+        case "RULED_REFUND":
+            return (
+                "El equipo decidió: el dinero regresa a quien compra",
+                "El equipo revisó el caso y decidió devolver el dinero a quien compra.",
+                "Lee el motivo en la app. No tienes que hacer nada más.",
+            )
+        case "DISPUTE_LAPSED":
+            return (
+                "Nadie decidió a tiempo",
+                "Nadie decidió a tiempo, así que el dinero regresa a quien compra, como dicen las reglas.",
+                "No tienes que hacer nada más. Verás el movimiento en tu banco.",
+            )
         case _:
             assert_never(template)
 

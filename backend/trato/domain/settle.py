@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
+from typing import assert_never
 
 from trato.domain import ledger
 from trato.domain.model import (
@@ -11,17 +13,20 @@ from trato.domain.model import (
     ChargeSettled,
     Closed,
     Deal,
+    Disputed,
     Effect,
     Expired,
     FundedInPerson,
     LedgerPost,
     NoOp,
     Notify,
+    NotifyTemplate,
     Party,
     PayoutConfirmed,
     PayoutLeg,
     Rejected,
     RequestPayout,
+    Ruling,
     Settlement,
     SettlementReason,
     Settling,
@@ -29,7 +34,7 @@ from trato.domain.model import (
 )
 from trato.domain.money import ZERO, Mxn
 
-Refunding = FundedInPerson | Settling | Closed | Expired | Cancelled
+Refunding = FundedInPerson | Disputed | Settling | Closed | Expired | Cancelled
 
 
 def late_leg(deal: Deal, transaction_id: str, amount: Mxn) -> PayoutLeg:
@@ -61,6 +66,24 @@ def late_refund_paid(deal: Deal, s: Refunding, inp: PayoutConfirmed) -> Transiti
     return Changed(replace(s, refunding=refunding), "LateRefundPaid", (post,))
 
 
+def _notice(reason: SettlementReason, ruling: Ruling | None) -> NotifyTemplate:
+    match reason:
+        case "HANDOVER_CONFIRMED":
+            return "RELEASED"
+        case "FUNDING_LAPSED_PARTIAL" | "MEETUP_DEADLINE_MISSED":
+            return "REFUNDED"
+        case "DISPUTE_RULING":
+            return "RULED_RELEASE" if ruling is not None and ruling.outcome == "RELEASE" else "RULED_REFUND"
+        case "DISPUTE_LAPSED":
+            return "DISPUTE_LAPSED"
+        case _:
+            assert_never(reason)
+
+
+def pass_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def settle(
     deal: Deal,
     funded: Mxn,
@@ -69,8 +92,10 @@ def settle(
     reason: SettlementReason,
     credited: tuple[str, ...],
     refunding: tuple[PayoutLeg, ...],
+    ruling: Ruling | None = None,
+    event: str = "Settling",
 ) -> Changed:
-    settlement = Settlement(to_seller, to_buyer, funded - to_seller - to_buyer, reason)
+    settlement = Settlement(to_seller, to_buyer, funded - to_seller - to_buyer, reason, ruling)
     shares: tuple[tuple[Party, Mxn], ...] = (("SELLER", to_seller), ("BUYER", to_buyer))
     legs = tuple(PayoutLeg(f"{deal.id}:{reason}:{party}", party, amount) for party, amount in shares if amount != ZERO)
     post = ledger.post(
@@ -79,6 +104,6 @@ def settle(
         [(ledger.payable(deal.id, leg.to), leg.amount) for leg in legs] + [(ledger.FEE_REVENUE, settlement.fee)],
     )
     effects: tuple[Effect, ...] = (LedgerPost(post), *(RequestPayout(leg) for leg in legs))
-    template = "RELEASED" if reason == "HANDOVER_CONFIRMED" else "REFUNDED"
+    template = _notice(reason, ruling)
     notify = (Notify("BUYER", template), Notify("SELLER", template))
-    return Changed(Settling(settlement, legs, credited, refunding), "Settling", effects + notify)
+    return Changed(Settling(settlement, legs, credited, refunding), event, effects + notify)

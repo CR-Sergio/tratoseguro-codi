@@ -10,6 +10,8 @@ DEAL#<id>           OUTBOX#<ver>#<n>           side effect; DynamoDB Streams -> 
 CHARGE#<qrId>       CHARGE                     pey QR -> deal (webhook lookup), QR image
 DEDUP#<key>         DEDUP                      webhook-id / pey transactionId already applied (ttl)
 UNMATCHED#<id>      UNMATCHED                  verified payment we could not apply (ops review)
+DEAL#<id>           CASE#<ver>#<n>             one dispute entry, put only if absent (statement, photos, by, at)
+DISPUTES            <openedAt:013d>#<dealId>   index of disputes, put only if absent
 """
 
 from __future__ import annotations
@@ -27,7 +29,9 @@ from trato.domain.ledger import LedgerTx
 from trato.domain.model import (
     Changed,
     Deal,
+    FileEvidence,
     IndexCharge,
+    IndexDispute,
     LedgerPost,
     Notify,
     OutboxEffect,
@@ -110,6 +114,24 @@ class DealStore:
         """(event, actor, epoch ms) in commit order: when each step really happened."""
         return [(str(i["event"]), str(i["actor"]), int(i["at"])) for i in self._query(deal_id, "EVENT#")]
 
+    def case_file(self, deal_id: str) -> list[dict[str, Any]]:
+        """Every dispute entry in filing order: by, statement, photos, at."""
+        return [
+            {"by": str(i["by"]), "statement": str(i["statement"]), "photos": tuple(i["photos"]), "at": int(i["at"])}
+            for i in self._query(deal_id, "CASE#")
+        ]
+
+    def disputes(self) -> list[str]:
+        """Deal ids of every dispute ever opened, newest first."""
+        r = self.db.query(
+            TableName=self.table,
+            KeyConditionExpression="pk = :pk",
+            ExpressionAttributeValues=_item({":pk": "DISPUTES"}),
+            ScanIndexForward=False,
+            ConsistentRead=True,
+        )
+        return [str(_plain(i)["dealId"]) for i in r["Items"]]
+
     def outbox_items(self, deal_id: str) -> list[dict[str, Any]]:
         return self._query(deal_id, "OUTBOX#")
 
@@ -181,6 +203,23 @@ class DealStore:
                     if effect.qr_image is not None:
                         row["qrImage"] = effect.qr_image
                     ops.append(self._put(row))
+                case FileEvidence():
+                    ops.append(
+                        self._put(
+                            {
+                                "pk": pk,
+                                "sk": f"CASE#{ver}#{n:03d}",
+                                "by": effect.by,
+                                "statement": effect.statement,
+                                "photos": list(effect.photos),
+                                "at": effect.at,
+                            }
+                        )
+                    )
+                case IndexDispute():
+                    ops.append(
+                        self._put({"pk": "DISPUTES", "sk": f"{effect.opened_at:013d}#{before.id}", "dealId": before.id})
+                    )
                 case RequestCodiCharge() | ScheduleTimer() | RequestPayout() | Notify():
                     ops.append(self._outbox(pk, f"OUTBOX#{ver}#{n:03d}", before.id, effect))
         first_dedupe = len(ops)

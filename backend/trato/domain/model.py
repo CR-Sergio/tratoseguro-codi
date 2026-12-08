@@ -14,12 +14,25 @@ from trato.domain.ledger import LedgerTx
 from trato.domain.money import Mxn
 
 Party = Literal["BUYER", "SELLER"]
-Actor = Literal["BUYER", "SELLER", "SYSTEM"]
-TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP"]
-SettlementReason = Literal["HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED"]
-NotifyTemplate = Literal[
-    "PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS", "CANCELLED"
+Actor = Literal["BUYER", "SELLER", "SYSTEM", "MEDIATOR"]
+TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP", "DISPUTE"]
+Outcome = Literal["RELEASE", "REFUND"]
+SettlementReason = Literal[
+    "HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED", "DISPUTE_RULING", "DISPUTE_LAPSED"
 ]
+# fmt: off
+NotifyTemplate = Literal[
+    "PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS", "CANCELLED",
+    "DISPUTE_OPENED", "DISPUTE_EVIDENCE", "RULED_RELEASE", "RULED_REFUND", "DISPUTE_LAPSED",
+]
+# fmt: on
+
+
+@dataclass(frozen=True, slots=True)
+class DisputeRules:
+    answer_ms: int  # the buyer's time to answer before a release can go against them
+    decision_ms: int  # decide_by = max(meetup_deadline, opened_at + decision_ms)
+    max_entries: int  # per party, the opening included
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +44,7 @@ class Policy:
     funding_ttl_ms: int
     meetup_ttl_ms: int
     qr_expiration_s: int  # pey minimum is 360
+    disputes: DisputeRules | None = None  # None: signed before disputes existed
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +82,16 @@ class Settlement:
     to_buyer: Mxn
     fee: Mxn
     reason: SettlementReason
+    ruling: Ruling | None = None
+
+    def __post_init__(self) -> None:
+        """A ruling exists exactly when the reason is DISPUTE_RULING, and its outcome matches who is paid."""
+        if (self.reason == "DISPUTE_RULING") != (self.ruling is not None):
+            raise ValueError("a settlement carries a ruling exactly when its reason is DISPUTE_RULING")
+        if self.ruling is not None:
+            paid_seller, paid_buyer = self.to_seller.centavos > 0, self.to_buyer.centavos > 0
+            if (paid_seller, paid_buyer) != (self.ruling.outcome == "RELEASE", self.ruling.outcome == "REFUND"):
+                raise ValueError("the ruling outcome does not match the amounts")
 
 
 # ---- states ----
@@ -110,6 +134,32 @@ class FundedInPerson:
 
 
 @dataclass(frozen=True, slots=True)
+class EvidenceRef:
+    by: Party
+    digest: str  # sha256 of the canonical JSON of the statement and the photos
+
+
+@dataclass(frozen=True, slots=True)
+class Disputed:
+    funded: Mxn
+    opened_at: int
+    answer_by: int
+    decide_by: int
+    entries: tuple[EvidenceRef, ...]  # entries[0] is the seller's opening
+    pass_hash: str | None  # carried from FundedInPerson
+    credited: tuple[str, ...]
+    refunding: tuple[PayoutLeg, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Ruling:
+    outcome: Outcome
+    mediator: str  # account id, shown in the ops report and never to the parties
+    note: str
+    at: int
+
+
+@dataclass(frozen=True, slots=True)
 class Settling:
     settlement: Settlement
     pending: tuple[PayoutLeg, ...]
@@ -141,7 +191,16 @@ class Cancelled:
 
 
 DealState = (
-    Draft | Proposed | PartiallySigned | AwaitingFunds | FundedInPerson | Settling | Closed | Expired | Cancelled
+    Draft
+    | Proposed
+    | PartiallySigned
+    | AwaitingFunds
+    | FundedInPerson
+    | Disputed
+    | Settling
+    | Closed
+    | Expired
+    | Cancelled
 )
 
 
@@ -155,7 +214,6 @@ class Deal:
     state: DealState
 
 
-# ---- inputs ----
 @dataclass(frozen=True, slots=True)
 class Propose:
     pass
@@ -202,6 +260,25 @@ class PayoutConfirmed:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenDispute:
+    statement: str
+    photos: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class AddEvidence:
+    statement: str
+    photos: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    outcome: Outcome
+    mediator: str
+    note: str
+
+
+@dataclass(frozen=True, slots=True)
 class TimerFired:
     timer: TimerKind  # carries no deadline: the state's own deadline decides
 
@@ -215,6 +292,9 @@ DealInput = (
     | IssueHandoverPass
     | ConfirmHandover
     | PayoutConfirmed
+    | OpenDispute
+    | AddEvidence
+    | Rule
     | TimerFired
 )
 
@@ -229,6 +309,19 @@ class LedgerPost:
 class IndexCharge:
     qr_id: str
     qr_image: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class FileEvidence:
+    by: Party
+    statement: str
+    photos: tuple[str, ...]
+    at: int
+
+
+@dataclass(frozen=True, slots=True)
+class IndexDispute:
+    opened_at: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,7 +348,9 @@ class Notify:
     template: NotifyTemplate
 
 
-InTxEffect = LedgerPost | IndexCharge  # written in the same DynamoDB transaction as the state
+InTxEffect = (
+    LedgerPost | IndexCharge | FileEvidence | IndexDispute
+)  # written in the same DynamoDB transaction as the state
 OutboxEffect = RequestCodiCharge | ScheduleTimer | RequestPayout | Notify  # written as OUTBOX# items
 Effect = InTxEffect | OutboxEffect
 
@@ -266,7 +361,6 @@ class Ctx:
     actor: Actor
 
 
-# ---- results ----
 @dataclass(frozen=True, slots=True)
 class Changed:
     next: DealState
@@ -288,6 +382,11 @@ RejectCode = Literal[
     "NO_HANDOVER_PASS",
     "BAD_HANDOVER_PASS",
     "HAS_FUNDS",
+    "DISPUTES_OFF",
+    "MEETUP_OVER",
+    "EVIDENCE_LIMIT",
+    "AWAITING_ANSWER",
+    "DISPUTE_OVER",
 ]
 
 

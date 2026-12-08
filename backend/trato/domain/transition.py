@@ -13,6 +13,7 @@ from typing import assert_never
 
 from trato.domain import ledger
 from trato.domain.model import (
+    AddEvidence,
     AwaitingFunds,
     Cancel,
     Cancelled,
@@ -24,6 +25,7 @@ from trato.domain.model import (
     Ctx,
     Deal,
     DealInput,
+    Disputed,
     Draft,
     Effect,
     Expired,
@@ -33,6 +35,7 @@ from trato.domain.model import (
     LedgerPost,
     NoOp,
     Notify,
+    OpenDispute,
     PartiallySigned,
     Party,
     PayoutConfirmed,
@@ -42,6 +45,7 @@ from trato.domain.model import (
     Rejected,
     RequestCodiCharge,
     RequestPayout,
+    Rule,
     ScheduleTimer,
     Settling,
     Sign,
@@ -50,7 +54,8 @@ from trato.domain.model import (
     Transition,
 )
 from trato.domain.money import ZERO
-from trato.domain.settle import late_funds, late_leg, late_refund_paid, settle
+from trato.domain.settle import late_funds, late_leg, late_refund_paid, pass_hash, settle
+from trato.domain.transition_disputed import disputed, open_dispute
 
 
 def terms_hash(deal: Deal) -> str:
@@ -60,10 +65,6 @@ def terms_hash(deal: Deal) -> str:
         terms["photos"] = list(t.photos)
     canonical = json.dumps(terms, sort_keys=True)
     return hashlib.sha256(canonical.encode()).hexdigest()
-
-
-def pass_hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def transition(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
@@ -77,6 +78,8 @@ def transition(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
             return _awaiting_funds(deal, s, inp, ctx)
         case FundedInPerson():
             return _funded_in_person(deal, s, inp, ctx)
+        case Disputed():
+            return disputed(deal, s, inp, ctx)
         case Settling():
             return _settling(deal, s, inp, ctx)
         case Closed() | Expired():
@@ -118,6 +121,9 @@ def _draft(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
             | IssueHandoverPass()
             | ConfirmHandover()
             | PayoutConfirmed()
+            | OpenDispute()
+            | AddEvidence()
+            | Rule()
         ):
             return _reject(deal.state, inp)
         case _:
@@ -127,7 +133,7 @@ def _draft(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
 def _proposed(deal: Deal, s: Proposed | PartiallySigned, inp: DealInput, ctx: Ctx) -> Transition:
     match inp:
         case Sign():
-            if ctx.actor == "SYSTEM":
+            if ctx.actor in ("SYSTEM", "MEDIATOR"):
                 return Rejected("WRONG_ACTOR", "only a party signs")
             if inp.terms_hash != s.terms_hash:
                 return Rejected("TERMS_CHANGED", "the signature is over different terms")
@@ -146,10 +152,20 @@ def _proposed(deal: Deal, s: Proposed | PartiallySigned, inp: DealInput, ctx: Ct
                 return NoOp("STALE_TIMER")
             return Changed(Expired(ctx.now, ()), "ProposalExpired", (Notify("SELLER", "EXPIRED"),))
         case Cancel():
-            if ctx.actor == "SYSTEM":
+            if ctx.actor in ("SYSTEM", "MEDIATOR"):
                 return Rejected("WRONG_ACTOR", "only a party cancels")
             return Changed(Cancelled(ctx.now, ctx.actor), "Cancelled", (Notify(_other(ctx.actor), "CANCELLED"),))
-        case Propose() | ChargeIssued() | ChargeSettled() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
+        case (
+            Propose()
+            | ChargeIssued()
+            | ChargeSettled()
+            | IssueHandoverPass()
+            | ConfirmHandover()
+            | PayoutConfirmed()
+            | OpenDispute()
+            | AddEvidence()
+            | Rule()
+        ):
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -216,7 +232,7 @@ def _awaiting_funds(deal: Deal, s: AwaitingFunds, inp: DealInput, ctx: Ctx) -> T
                 return Changed(Expired(ctx.now, ()), "FundingExpired", (Notify("BUYER", "EXPIRED"),))
             return settle(deal, s.received, ZERO, s.received, "FUNDING_LAPSED_PARTIAL", s.credited, ())
         case Cancel():
-            if ctx.actor == "SYSTEM":
+            if ctx.actor in ("SYSTEM", "MEDIATOR"):
                 return Rejected("WRONG_ACTOR", "only a party cancels")
             if s.received != ZERO:
                 return Rejected("HAS_FUNDS", "money is already held for this deal; it ends by its funding deadline")
@@ -225,7 +241,16 @@ def _awaiting_funds(deal: Deal, s: AwaitingFunds, inp: DealInput, ctx: Ctx) -> T
                 "Cancelled",
                 (Notify(_other(ctx.actor), "CANCELLED"),),
             )
-        case Propose() | Sign() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
+        case (
+            Propose()
+            | Sign()
+            | IssueHandoverPass()
+            | ConfirmHandover()
+            | PayoutConfirmed()
+            | OpenDispute()
+            | AddEvidence()
+            | Rule()
+        ):
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -253,7 +278,9 @@ def _funded_in_person(deal: Deal, s: FundedInPerson, inp: DealInput, ctx: Ctx) -
             return settle(deal, s.funded, ZERO, s.funded, "MEETUP_DEADLINE_MISSED", s.credited, s.refunding)
         case PayoutConfirmed():
             return late_refund_paid(deal, s, inp)
-        case Propose() | Sign() | Cancel() | ChargeIssued():
+        case OpenDispute():
+            return open_dispute(deal, s, inp, ctx)
+        case Propose() | Sign() | Cancel() | ChargeIssued() | AddEvidence() | Rule():
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -276,7 +303,16 @@ def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
             return NoOp("STALE_TIMER")
         case Cancel():
             return _reject(s, inp)
-        case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
+        case (
+            Propose()
+            | Sign()
+            | ChargeIssued()
+            | IssueHandoverPass()
+            | ConfirmHandover()
+            | OpenDispute()
+            | AddEvidence()
+            | Rule()
+        ):
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -290,7 +326,17 @@ def _terminal(deal: Deal, s: Closed | Expired, inp: DealInput) -> Transition:
             return late_refund_paid(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
-        case Propose() | Sign() | Cancel() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
+        case (
+            Propose()
+            | Sign()
+            | Cancel()
+            | ChargeIssued()
+            | IssueHandoverPass()
+            | ConfirmHandover()
+            | OpenDispute()
+            | AddEvidence()
+            | Rule()
+        ):
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -304,7 +350,17 @@ def _cancelled(deal: Deal, s: Cancelled, inp: DealInput) -> Transition:
             return late_refund_paid(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
-        case Propose() | Sign() | Cancel() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
+        case (
+            Propose()
+            | Sign()
+            | Cancel()
+            | ChargeIssued()
+            | IssueHandoverPass()
+            | ConfirmHandover()
+            | OpenDispute()
+            | AddEvidence()
+            | Rule()
+        ):
             return _reject(s, inp)
         case _:
             assert_never(inp)
