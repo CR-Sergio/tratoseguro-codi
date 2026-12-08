@@ -1,0 +1,10 @@
+{
+  "name": "TratoSeguro CoDi",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.13-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22", "pnpmVersion": "10.28.0" }
+  },
+  "forwardPorts": [8787],
+  "portsAttributes": { "8787": { "label": "TratoSeguro (pnpm dev)" } },
+  "postCreateCommand": "pnpm install --frozen-lockfile && pnpm py:setup && sudo .venv/bin/python -m playwright install-deps chromium"
+}

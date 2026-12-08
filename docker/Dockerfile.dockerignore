@@ -1,0 +1,10 @@
+.git
+node_modules
+.venv
+cdk.out
+coverage
+.hypothesis
+**/__pycache__
+.agents/runs
+.env
+.env.*

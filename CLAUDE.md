@@ -17,6 +17,7 @@ event rules that shape the work: `docs/hackathon/RULES.md`. Several versions of 
 - `TABLE_NAME=<table> PYTHONPATH=backend .venv/bin/python -m trato.ops <deal id>|--all` — read-only report: state, ledger, late funds, `UNMATCHED#`.
 - `pnpm synth` — offline `cdk synth` into `cdk.out/`. No AWS credentials needed.
 - `pnpm env:check` — Node deps and `.venv` ready? Setup: `pnpm install --frozen-lockfile && pnpm py:setup`.
+- `docker/levantar.sh` (`.cmd` on Windows) — the same app in Docker; `docker/check.sh` runs `check:fast` there. Python pins: edit `requirements-dev.in`, regenerate `requirements-dev.txt`.
 - `pnpm receipt <id>` — runs the task's acceptance commands and writes `.agents/runs/<id>.json`.
 - `pnpm lint:briefs` — checks every `.agents/tasks/*.md` TaskBrief.
 - `pnpm context:check` — line budgets and dead references in agent context files.

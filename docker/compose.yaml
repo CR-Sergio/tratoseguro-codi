@@ -1,0 +1,14 @@
+name: tratoseguro
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: tratoseguro-codi:dev
+    environment:
+      # Only start-dev reads these, so drive.py and check:fast inside the container keep the defaults.
+      APP_MAX_AMOUNT_MXN: ${MAX_AMOUNT_MXN:-}
+      APP_DEMO: ${DEMO:-}
+    ports:
+      - "8787:8787"
+    init: true
