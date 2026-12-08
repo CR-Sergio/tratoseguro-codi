@@ -53,6 +53,8 @@ from trato.domain.model import (
 )
 from trato.domain.money import ZERO, Mxn
 
+_Refunding = FundedInPerson | Settling | Closed | Expired | Cancelled
+
 
 def terms_hash(deal: Deal) -> str:
     t = deal.terms
@@ -83,7 +85,7 @@ def transition(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
         case Closed() | Expired():
             return _terminal(deal, s, inp)
         case Cancelled():
-            return _cancelled(s, inp)
+            return _cancelled(deal, s, inp)
         case _:
             assert_never(s)
 
@@ -96,18 +98,33 @@ def _reject(state: object, inp: object) -> Rejected:
     return Rejected("NOT_ACCEPTED_IN_STATE", f"{type(state).__name__} does not accept {type(inp).__name__}")
 
 
-def _late_funds(deal: Deal, s: FundedInPerson | Settling | Closed | Expired, inp: ChargeSettled) -> Transition:
-    """Money that reaches the team after funding: owned by the ledger, never re-funds, never pays out."""
+def _late_leg(deal: Deal, transaction_id: str, amount: Mxn) -> PayoutLeg:
+    """The id is per pey transaction, so a retried fact or payout can never pay the same money twice."""
+    return PayoutLeg(f"{deal.id}:LATE:{transaction_id}", "BUYER", amount)
+
+
+def _late_funds(deal: Deal, s: _Refunding, inp: ChargeSettled) -> Transition:
+    """Money that reaches a deal that can no longer use it: the ledger owns it until the refund leg is paid."""
     if inp.transaction_id in s.credited:
         return NoOp("DUPLICATE_FACT")
     if inp.amount <= ZERO:
         return Rejected("UNKNOWN_CHARGE", f"payment {inp.transaction_id} has no positive amount")
     post = LedgerPost(ledger.post("LATE_FUNDS", ledger.CLEARING, [(ledger.late_funds(deal.id), inp.amount)]))
+    leg = _late_leg(deal, inp.transaction_id, inp.amount)
     return Changed(
-        replace(s, credited=(*s.credited, inp.transaction_id)),
+        replace(s, credited=(*s.credited, inp.transaction_id), refunding=(*s.refunding, leg)),
         "LateFundsRecorded",
-        (post, Notify("BUYER", "LATE_FUNDS")),
+        (post, RequestPayout(leg), Notify("BUYER", "LATE_FUNDS")),
     )
+
+
+def _late_refund_paid(deal: Deal, s: _Refunding, inp: PayoutConfirmed) -> Transition:
+    leg = next((leg for leg in s.refunding if leg.payout_id == inp.payout_id), None)
+    if leg is None:
+        return NoOp("DUPLICATE_FACT")
+    post = LedgerPost(ledger.post("LATE_REFUND", ledger.late_funds(deal.id), [(ledger.CLEARING, leg.amount)]))
+    refunding = tuple(p for p in s.refunding if p.payout_id != inp.payout_id)
+    return Changed(replace(s, refunding=refunding), "LateRefundPaid", (post,))
 
 
 def _draft(deal: Deal, inp: DealInput, ctx: Ctx) -> Transition:
@@ -207,11 +224,14 @@ def _awaiting_funds(deal: Deal, s: AwaitingFunds, inp: DealInput, ctx: Ctx) -> T
                 return Changed(replace(s, received=s.received + to_hold, credited=credited), "PartiallyFunded", (post,))
             meetup = ctx.now + deal.policy.meetup_ttl_ms
             overpaid: tuple[Effect, ...] = ()
+            refunding: tuple[PayoutLeg, ...] = ()
             if excess > ZERO:
                 late = ledger.post("LATE_FUNDS", ledger.CLEARING, [(ledger.late_funds(deal.id), excess)])
-                overpaid = (LedgerPost(late), Notify("BUYER", "LATE_FUNDS"))
+                leg = _late_leg(deal, inp.transaction_id, excess)
+                refunding = (leg,)
+                overpaid = (LedgerPost(late), RequestPayout(leg), Notify("BUYER", "LATE_FUNDS"))
             return Changed(
-                FundedInPerson(s.due, meetup, None, credited),
+                FundedInPerson(s.due, meetup, None, credited, refunding),
                 "Funded",
                 (
                     post,
@@ -226,8 +246,18 @@ def _awaiting_funds(deal: Deal, s: AwaitingFunds, inp: DealInput, ctx: Ctx) -> T
                 return NoOp("STALE_TIMER")
             if s.received == ZERO:
                 return Changed(Expired(ctx.now, ()), "FundingExpired", (Notify("BUYER", "EXPIRED"),))
-            return _settle(deal, s.received, ZERO, s.received, "FUNDING_LAPSED_PARTIAL", s.credited)
-        case Propose() | Sign() | Cancel() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
+            return _settle(deal, s.received, ZERO, s.received, "FUNDING_LAPSED_PARTIAL", s.credited, ())
+        case Cancel():
+            if ctx.actor == "SYSTEM":
+                return Rejected("WRONG_ACTOR", "only a party cancels")
+            if s.received != ZERO:
+                return Rejected("HAS_FUNDS", "money is already held for this deal; it ends by its funding deadline")
+            return Changed(
+                Cancelled(ctx.now, ctx.actor, s.credited),
+                "Cancelled",
+                (Notify(_other(ctx.actor), "CANCELLED"),),
+            )
+        case Propose() | Sign() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed():
             return _reject(s, inp)
         case _:
             assert_never(inp)
@@ -246,21 +276,29 @@ def _funded_in_person(deal: Deal, s: FundedInPerson, inp: DealInput, ctx: Ctx) -
                 return Rejected("NO_HANDOVER_PASS", "the buyer has not issued a pass yet")
             if pass_hash(inp.token) != s.pass_hash:
                 return Rejected("BAD_HANDOVER_PASS", "the pass does not match")
-            return _settle(deal, s.funded, s.funded, ZERO, "HANDOVER_CONFIRMED", s.credited)
+            return _settle(deal, s.funded, s.funded, ZERO, "HANDOVER_CONFIRMED", s.credited, s.refunding)
         case ChargeSettled():
             return _late_funds(deal, s, inp)
         case TimerFired():
             if inp.timer != "MEETUP" or ctx.now < s.meetup_deadline:
                 return NoOp("STALE_TIMER")
-            return _settle(deal, s.funded, ZERO, s.funded, "MEETUP_DEADLINE_MISSED", s.credited)
-        case Propose() | Sign() | Cancel() | ChargeIssued() | PayoutConfirmed():
+            return _settle(deal, s.funded, ZERO, s.funded, "MEETUP_DEADLINE_MISSED", s.credited, s.refunding)
+        case PayoutConfirmed():
+            return _late_refund_paid(deal, s, inp)
+        case Propose() | Sign() | Cancel() | ChargeIssued():
             return _reject(s, inp)
         case _:
             assert_never(inp)
 
 
 def _settle(
-    deal: Deal, funded: Mxn, to_seller: Mxn, to_buyer: Mxn, reason: SettlementReason, credited: tuple[str, ...]
+    deal: Deal,
+    funded: Mxn,
+    to_seller: Mxn,
+    to_buyer: Mxn,
+    reason: SettlementReason,
+    credited: tuple[str, ...],
+    refunding: tuple[PayoutLeg, ...],
 ) -> Changed:
     settlement = Settlement(to_seller, to_buyer, funded - to_seller - to_buyer, reason)
     shares: tuple[tuple[Party, Mxn], ...] = (("SELLER", to_seller), ("BUYER", to_buyer))
@@ -273,7 +311,7 @@ def _settle(
     effects: tuple[Effect, ...] = (LedgerPost(post), *(RequestPayout(leg) for leg in legs))
     template = "RELEASED" if reason == "HANDOVER_CONFIRMED" else "REFUNDED"
     notify = (Notify("BUYER", template), Notify("SELLER", template))
-    return Changed(Settling(settlement, legs, credited), "Settling", effects + notify)
+    return Changed(Settling(settlement, legs, credited, refunding), "Settling", effects + notify)
 
 
 def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
@@ -281,12 +319,12 @@ def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
         case PayoutConfirmed():
             leg = next((leg for leg in s.pending if leg.payout_id == inp.payout_id), None)
             if leg is None:
-                return NoOp("DUPLICATE_FACT")
+                return _late_refund_paid(deal, s, inp)
             post = LedgerPost(ledger.post("PAYOUT", ledger.payable(deal.id, leg.to), [(ledger.CLEARING, leg.amount)]))
             pending = tuple(p for p in s.pending if p.payout_id != inp.payout_id)
             if pending:
                 return Changed(replace(s, pending=pending), "PayoutConfirmed", (post,))
-            return Changed(Closed(s.settlement, ctx.now, s.credited), "Closed", (post,))
+            return Changed(Closed(s.settlement, ctx.now, s.credited, s.refunding), "Closed", (post,))
         case ChargeSettled():
             return _late_funds(deal, s, inp)
         case TimerFired():
@@ -303,30 +341,25 @@ def _terminal(deal: Deal, s: Closed | Expired, inp: DealInput) -> Transition:
     match inp:
         case ChargeSettled():
             return _late_funds(deal, s, inp)
+        case PayoutConfirmed():
+            return _late_refund_paid(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
-        case (
-            Propose() | Sign() | Cancel() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover() | PayoutConfirmed()
-        ):
+        case Propose() | Sign() | Cancel() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
             return _reject(s, inp)
         case _:
             assert_never(inp)
 
 
-def _cancelled(s: Cancelled, inp: DealInput) -> Transition:
+def _cancelled(deal: Deal, s: Cancelled, inp: DealInput) -> Transition:
     match inp:
+        case ChargeSettled():
+            return _late_funds(deal, s, inp)
+        case PayoutConfirmed():
+            return _late_refund_paid(deal, s, inp)
         case TimerFired():
             return NoOp("STALE_TIMER")
-        case (
-            Propose()
-            | Sign()
-            | Cancel()
-            | ChargeIssued()
-            | ChargeSettled()
-            | IssueHandoverPass()
-            | ConfirmHandover()
-            | PayoutConfirmed()
-        ):
+        case Propose() | Sign() | Cancel() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
             return _reject(s, inp)
         case _:
             assert_never(inp)

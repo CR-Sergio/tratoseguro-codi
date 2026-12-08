@@ -11,6 +11,7 @@ from trato.domain.model import (
     Actor,
     AwaitingFunds,
     Cancel,
+    Cancelled,
     Changed,
     Charge,
     ChargeIssued,
@@ -20,12 +21,14 @@ from trato.domain.model import (
     Ctx,
     Deal,
     DealInput,
+    Expired,
     FundedInPerson,
     IssueHandoverPass,
     LedgerPost,
     NoOp,
     PartiallySigned,
     PayoutConfirmed,
+    PayoutLeg,
     Propose,
     Proposed,
     Rejected,
@@ -43,6 +46,25 @@ SETTLE_REASONS = {"HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLI
 Move = tuple[DealInput, Actor | None]  # None: any actor
 
 
+def confirm(leg: PayoutLeg) -> Move:
+    return PayoutConfirmed(leg.payout_id), "SYSTEM"
+
+
+def late_moves(s: FundedInPerson | Settling | Closed | Expired | Cancelled, n: int) -> list[Move]:
+    """A late payment on a fresh transaction, and the confirmation of every pending late refund."""
+    moves: list[Move] = [(ChargeSettled(f"late{n}", "qr1", Mxn(70_000)), "SYSTEM")]
+    moves += [confirm(leg) for leg in s.refunding]
+    return moves
+
+
+def open_legs(s: object) -> tuple[PayoutLeg, ...]:
+    if isinstance(s, Settling):
+        return (*s.pending, *s.refunding)
+    if isinstance(s, FundedInPerson | Closed | Expired | Cancelled):
+        return s.refunding
+    return ()
+
+
 def progress(deal: Deal, n: int) -> list[Move]:
     """Inputs that move this deal forward, from the right actor."""
     s = deal.state
@@ -56,15 +78,24 @@ def progress(deal: Deal, n: int) -> list[Move]:
             ]
         case AwaitingFunds():
             return [
+                (Cancel(), "BUYER"),
+                (Cancel(), "SELLER"),
                 (ChargeIssued(Charge("qr1", "codi://qr1", T0), None), "SYSTEM"),
                 (ChargeSettled(f"tx{n}", "qr1", s.due - s.received), "SYSTEM"),
                 (ChargeSettled(f"tx{n}", "qr1", Mxn(10_000)), "SYSTEM"),
                 (ChargeSettled(f"tx{n}", "qr1", s.due - s.received + Mxn(500)), "SYSTEM"),  # overpaid QR
             ]
         case FundedInPerson():
-            return [(IssueHandoverPass(pass_hash("p")), "BUYER"), (ConfirmHandover("p"), "SELLER")]
+            return [
+                (IssueHandoverPass(pass_hash("p")), "BUYER"),
+                (ConfirmHandover("p"), "SELLER"),
+                *late_moves(s, n),
+            ]
         case Settling():
-            return [(PayoutConfirmed(leg.payout_id), "SYSTEM") for leg in s.pending]
+            settle = [confirm(leg) for leg in s.pending]
+            return settle + late_moves(s, n)
+        case Closed() | Expired() | Cancelled():
+            return late_moves(s, n)
         case _:
             return [(Propose(), "SELLER")]
 
@@ -126,3 +157,14 @@ def test_random_runs_keep_every_invariant(data: st.DataObject) -> None:
     if isinstance(deal.state, FundedInPerson):
         assert -held == deal.state.funded == deal.terms.amount, "funding is capped at the deal amount"
     assert -held <= deal.terms.amount, "the hold never holds more than the deal amount"
+
+    # 7. once the outbox drains (every payout confirmed), no late funds are left anywhere
+    while legs := open_legs(deal.state):
+        result = transition(deal, PayoutConfirmed(legs[0].payout_id), Ctx(now, "SYSTEM"))
+        assert isinstance(result, Changed), "a pending payout leg can always be confirmed"
+        posted += [e.tx for e in result.effects if isinstance(e, LedgerPost)]
+        deal = Deal(deal.id, deal.version + 1, deal.created_at, deal.terms, deal.policy, result.next)
+    drained = ledger.balances(posted)
+    assert all(v == ZERO for k, v in drained.items() if k.startswith("liability:late_funds:")), (
+        "late funds are refunded"
+    )

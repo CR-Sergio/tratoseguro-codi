@@ -106,6 +106,7 @@ class FundedInPerson:
     meetup_deadline: int
     pass_hash: str | None  # sha256 of the buyer's one-time handover pass
     credited: tuple[str, ...]
+    refunding: tuple[PayoutLeg, ...] = ()  # late-funds refund legs not yet confirmed
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +114,7 @@ class Settling:
     settlement: Settlement
     pending: tuple[PayoutLeg, ...]
     credited: tuple[str, ...]
+    refunding: tuple[PayoutLeg, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,18 +122,22 @@ class Closed:
     settlement: Settlement
     closed_at: int
     credited: tuple[str, ...]
+    refunding: tuple[PayoutLeg, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Expired:
     at: int
     credited: tuple[str, ...]
+    refunding: tuple[PayoutLeg, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class Cancelled:
     at: int
     by: Party
+    credited: tuple[str, ...] = ()
+    refunding: tuple[PayoutLeg, ...] = ()
 
 
 DealState = (
@@ -281,6 +287,7 @@ RejectCode = Literal[
     "UNKNOWN_CHARGE",
     "NO_HANDOVER_PASS",
     "BAD_HANDOVER_PASS",
+    "HAS_FUNDS",
 ]
 
 
