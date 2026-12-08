@@ -320,6 +320,22 @@ function copyButton(text, label) {
     }
   } }, label);
 }
+const MONTHS = ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sep.", "oct.", "nov.", "dic."];
+function counterpartBlock(view) {
+  const c = view.counterpart;
+  if (!c) return null;
+  let line;
+  if (!c.account) line = "Entró solo con el enlace, sin cuenta: no tiene historial con nosotros.";
+  else {
+    const at = new Date(c.since);
+    const deals = c.released === 0 ? "Todavía no cierra tratos" : `${c.released} ${c.released === 1 ? "trato cerrado" : "tratos cerrados"} sin disputa`;
+    line = `${deals} · con cuenta desde ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
+  }
+  return h("div", { class: "pila", id: "otra-parte", style: "gap:var(--esp-1)" },
+    h("p", { class: "chico" }, h("b", {}, "La otra parte: "), line),
+    h("p", { class: "chico suave" }, "Esto no comprueba su identidad."));
+}
+
 function contract({ view, role, dealId, token }) {
   const session = sessions.get(dealId);
   const mine = (view.signedBy ?? []).includes(role);
@@ -335,7 +351,7 @@ function contract({ view, role, dealId, token }) {
   });
   const shareCard = role === "SELLER" && session?.invite ? inviteCard(dealId, session.invite) : null;
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
-    h("div", { class: "tarjeta pila" }, head(view, role)),
+    h("div", { class: "tarjeta pila" }, head(view, role), counterpartBlock(view)),
     shareCard,
     h("div", { class: "tarjeta pila" },
       h("span", { class: "etiqueta suave" }, "Contrato de confianza"),
