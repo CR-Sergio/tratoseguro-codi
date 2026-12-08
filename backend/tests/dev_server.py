@@ -25,6 +25,7 @@ from trato.adapters.aws import SimulatedPayout
 from trato.adapters.fakes import FakeMailer, FakePey, FakePhotoStore, FakeScheduler
 from trato.adapters.store import DealStore
 from trato.domain.model import AwaitingFunds
+from trato.domain.money import parse_mxn
 from trato.handlers import api, outbox, pey_webhook, wiring
 from trato.handlers.wiring import Deps, default_policy
 from trato.ports import Mail
@@ -81,6 +82,16 @@ class Dev:
                 self.seen.add((item["pk"], item["sk"]))
                 image = {k: TypeSerializer().serialize(v) for k, v in item.items()}
                 outbox.handler({"Records": [{"dynamodb": {"NewImage": image, "SequenceNumber": "1"}}]})
+
+    def pay_stale(self, deal_id: str, amount: str | None = None) -> tuple[int, dict[str, Any]]:
+        """Pays the last QR made for the deal whatever its state: a bank app still holding the QR after a cancel."""
+        qrs = [f"qr{i + 1:08d}" for i, meta in enumerate(self.pey.created) if meta.get("dealId") == deal_id]
+        if not qrs:
+            return 409, {"error": "no QR was ever made for this deal"}
+        headers, body = self.pey.pay(qrs[-1], int(time.time()), None if amount is None else parse_mxn(amount))
+        r = pey_webhook.handler({"headers": headers, "body": body.decode(), "isBase64Encoded": False})
+        self.drain(deal_id)
+        return r["statusCode"], json.loads(r["body"])
 
     def pay(self, deal_id: str) -> tuple[int, dict[str, Any]]:
         loaded = self.store.load(deal_id)
@@ -155,6 +166,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "application/octet-stream")
 
     def do_POST(self) -> None:
+        if self.path.startswith("/dev/paylate/"):
+            target = urlsplit(self.path)
+            amount = dict(parse_qsl(target.query)).get("amount")
+            status, body = self.dev.pay_stale(target.path.removeprefix("/dev/paylate/"), amount)
+            return self._json(status, body)
         if self.path.startswith("/dev/pay/"):
             status, body = self.dev.pay(self.path.removeprefix("/dev/pay/"))
             return self._json(status, body)
