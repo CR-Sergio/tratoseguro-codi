@@ -29,24 +29,16 @@ def test_buyer_sees_seller_record_in_the_join_response_and_the_deal(env: Env) ->
     assert joined["counterpart"] == {"account": True, "released": 1, "since": seller_since}
     again = call(env, "GET", f"/deals/{made['dealId']}", session=p.buyer)
     assert again["counterpart"] == joined["counterpart"]
-    assert set(joined["counterpart"]) == {"account", "released", "since"}
-    seller_id = call(env, "GET", "/me", session=p.seller)["account"]["id"]
-    assert p.id not in json.dumps(joined) and seller_id not in json.dumps(joined)
-    assert "@" not in json.dumps(joined["counterpart"])
-    assert hide(env, p.seller, p.id)["http"] == 200  # hiding is a list preference, not history
-    later = fresh(env, p.seller)
-    hidden = call(env, "POST", f"/deals/{later['dealId']}/join", {"invite": later["invite"]}, session=p.buyer)
-    assert hidden["counterpart"]["released"] == 1
 
 
 def test_seller_sees_buyer_record_once_the_buyer_joins(env: Env) -> None:
-    p = Pair(env)
+    p = released_once(env)
     made = fresh(env, p.seller)
     before = call(env, "GET", f"/deals/{made['dealId']}", session=p.seller)
     assert "counterpart" not in before and "counterpart" not in made
     call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=p.buyer)
     after = call(env, "GET", f"/deals/{made['dealId']}", session=p.seller)
-    assert after["counterpart"]["account"] is True and after["counterpart"]["released"] == 0
+    assert after["counterpart"]["account"] is True and after["counterpart"]["released"] == 1
 
 
 def test_zero_released(env: Env) -> None:
@@ -55,6 +47,14 @@ def test_zero_released(env: Env) -> None:
     made = fresh(env, seller)
     joined = call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=buyer)
     assert joined["counterpart"]["released"] == 0
+
+
+def test_hidden_released_deal_still_counts(env: Env) -> None:
+    p = released_once(env)
+    assert hide(env, p.seller, p.id)["http"] == 200
+    made = fresh(env, p.seller)
+    joined = call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=p.buyer)
+    assert joined["counterpart"]["released"] == 1
 
 
 def test_no_account_on_the_other_side(env: Env) -> None:
@@ -67,8 +67,18 @@ def test_no_account_on_the_other_side(env: Env) -> None:
     assert seller_view["counterpart"] == {"account": False}
 
 
+def test_response_leaks_no_email_account_id_or_other_deal(env: Env) -> None:
+    p = released_once(env)
+    made = fresh(env, p.seller)
+    joined = call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=p.buyer)
+    assert set(joined["counterpart"]) == {"account", "released", "since"}
+    seller_id = call(env, "GET", "/me", session=p.seller)["account"]["id"]
+    raw = json.dumps(joined)
+    assert p.id not in raw and seller_id not in raw and "@" not in json.dumps(joined["counterpart"])
+
+
 def test_a_stranger_still_gets_no_record(env: Env) -> None:
-    p = Pair(env)
+    p = released_once(env)
     made = fresh(env, p.seller)
     assert "counterpart" not in call(env, "GET", f"/deals/{made['dealId']}")
     stranger = sign_up(env, Authenticator(), "C")["session"]
