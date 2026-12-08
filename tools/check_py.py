@@ -19,6 +19,9 @@ from dataclasses import dataclass
 from repo_venv import ROOT, ensure_venv
 
 TAIL_LINES = 40
+# pytest cuts each `FAILED <test> - <message>` summary line to the terminal width, 80 without a terminal.
+# A wide one keeps the message in the tail however many tests fail (B-6).
+WIDE = (("COLUMNS", "300"),)
 BIN = ROOT / "node_modules" / ".bin"
 CMD = ".cmd" if os.name == "nt" else ""  # pnpm writes pyright.cmd and cdk.cmd on Windows
 NODE_FIX = "Run `pnpm install --frozen-lockfile` (node_modules has pyright and the CDK CLI)."
@@ -48,7 +51,12 @@ def steps(py: str) -> tuple[list[Step], list[Step]]:
             [py, "tools/design_system.py"],
             "Each line above names its fix; the manual is design/README.md.",
         ),
-        Step("pytest", [py, "-m", "pytest"], "Fix the code, not the test. Rerun one file: .venv/bin/pytest <path>."),
+        Step(
+            "pytest",
+            [py, "-m", "pytest"],
+            "Fix the code, not the test. Rerun one file: .venv/bin/pytest <path>.",
+            env=WIDE,
+        ),
         Step(
             "cdk synth",
             [str(BIN / f"cdk{CMD}"), "synth", "--quiet", "--no-notices"],
@@ -61,7 +69,7 @@ def steps(py: str) -> tuple[list[Step], list[Step]]:
             "properties x5000",
             [py, "-m", "pytest", "backend/tests/test_properties.py"],
             "Hypothesis printed the shortest failing input sequence above; add it as an example test.",
-            env=(("HYPOTHESIS_PROFILE", "slow"),),
+            env=(("HYPOTHESIS_PROFILE", "slow"), *WIDE),
         ),
         Step(
             "negative controls",
