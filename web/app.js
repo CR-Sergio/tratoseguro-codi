@@ -885,12 +885,14 @@ const PAGES = {
   nuevo: { render: create, tab: { label: "Crear trato", icon: ICON.mas, cls: "tab-crear" } },
   cuenta: { render: cuenta, tab: { label: "Cuenta", icon: ICON.persona } },
   bienvenida: { render: welcome },
+  mediacion: { render: mediacion, under: "cuenta" },
 };
 const TABS = Object.entries(PAGES).filter(([, p]) => p.tab);
 const SVG = "http://www.w3.org/2000/svg";
 function drawTabs(page) {
   const nav = document.getElementById("tabs");
-  nav.hidden = page === null || !PAGES[page].tab;
+  const lit = page === null ? null : PAGES[page].under ?? page;
+  nav.hidden = lit === null || !PAGES[lit].tab;
   document.body.classList.toggle("con-tabs", !nav.hidden);
   nav.replaceChildren(...TABS.map(([key, { tab }]) => {
     const svg = document.createElementNS(SVG, "svg");
@@ -901,7 +903,7 @@ function drawTabs(page) {
     svg.append(path);
     const a = h("a", { href: `#/${key}`, class: tab.cls ?? null }, tab.label);
     a.prepend(svg);
-    if (key === page) a.setAttribute("aria-current", "page");
+    if (key === lit) a.setAttribute("aria-current", "page");
     return a;
   }));
 }
@@ -1659,6 +1661,12 @@ async function cuenta(id) {
       h("span", { class: "etiqueta suave" }, "Tu reputación"),
       h("div", { class: "monto", id: "reputacion" }, String(done)),
       h("p", { class: "chico" }, done === 1 ? "trato cerrado sin disputa" : "tratos cerrados sin disputa")),
+    me.account.mediator
+      ? h("div", { class: "tarjeta pila" },
+          h("h2", {}, "Mediación"),
+          h("p", { class: "chico" }, "Eres parte del equipo que decide las disputas."),
+          h("a", { class: "btn btn-ancho", id: "ir-mediacion", href: "#/mediacion" }, "Abrir Mediación"))
+      : null,
     mailCard,
     h("div", { class: "tarjeta pila" },
       h("h2", {}, "Accesos con huella"),
@@ -1825,6 +1833,126 @@ async function openDeal(dealId, showReceipt = false) {
   if (live === mine) mine.timer = setInterval(() => document.visibilityState === "visible" && refresh(), POLL_MS);
 }
 
+// ---- Mediación: the team's side of a dispute. Only a passkey proves a ruling. ----
+const RULING_ERRORS = {
+  PASSKEY_REQUIRED: "Un fallo se confirma con la huella del dispositivo registrado como mediador. Usa ese dispositivo.",
+  OWN_DEAL: "Eres parte de este trato, así que no puedes decidirlo. Pídele a otra persona del equipo que lo haga.",
+  AWAITING_ANSWER: "Quien compra todavía puede responder. Espera a que conteste o a que venza su plazo, y vuelve a intentarlo.",
+  DISPUTE_OVER: "Se acabó el tiempo para decidir y el dinero ya regresó a quien compra. No hay nada más que hacer aquí.",
+  RATE_LIMITED: "Ya diste muchos fallos en una hora. Espera un rato e inténtalo otra vez.",
+  NOT_MEDIATOR: "Esta cuenta no está en el equipo de mediación. Entra con la cuenta del equipo.",
+};
+const rulingMessage = (e) => (e instanceof ApiError && e.code in RULING_ERRORS ? RULING_ERRORS[e.code] : e instanceof ApiError ? explain(e) : passkeyMessage(e));
+
+async function mediacion(id) {
+  if (!account.signedIn()) return show(id, gate("Mediación", "Entra con la cuenta del equipo para ver las disputas."));
+  loading("Abriendo Mediación");
+  let list;
+  try {
+    ({ disputes: list } = await api.mediationList());
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "NOT_MEDIATOR")
+      return show(id, h("section", { class: "pila", style: "gap:var(--esp-4)" }, h("h1", {}, "Mediación"), h("p", {}, RULING_ERRORS.NOT_MEDIATOR)));
+    return pageError(id, e);
+  }
+  const caseRow = (d, note) =>
+    h("a", { class: "trato-fila", href: `#/mediacion/${d.dealId}` },
+      h("div", { class: "crece" }, h("div", { class: "titulo" }, d.title), note ? h("div", { class: "chico" }, note) : null),
+      h("div", { style: "font-weight:800;font-size:18px" }, formatMxn(d.amount)));
+  const group = (title, items, note, none) =>
+    h("div", { class: "pila", "data-grupo": title }, h("h2", {}, title),
+      items.length ? listOf(items.map((d) => caseRow(d, note(d)))) : h("p", { class: "chico suave" }, none));
+  const open = list.filter((d) => d.state === "Disputed");
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("h1", {}, "Mediación"),
+    group("Esperando respuesta", open.filter((d) => !d.ready), (d) => `Quien compra responde antes del ${dateOf(d.answerBy)}`, "Ningún caso espera respuesta."),
+    group("Lista para decidir", open.filter((d) => d.ready), (d) => `Decide antes del ${dateOf(d.decideBy)}`, "Ningún caso está listo para decidir."),
+    group("Resueltas", list.filter((d) => d.state !== "Disputed"), () => null, "Todavía no hay disputas resueltas.")));
+}
+
+function caseSettlement(c) {
+  const st = c.settlement;
+  const released = Number(st.toSeller) > 0;
+  const decision = st.ruling
+    ? (released ? "Se liberó a quien vende." : "Se devolvió a quien compra.")
+    : st.reason === "DISPUTE_LAPSED" ? "Nadie decidió a tiempo: el dinero regresó a quien compra." : "Quien compra mostró su QR y el dinero se liberó a quien vende.";
+  return h("div", { class: "tarjeta pila", id: "resuelta", style: "gap:var(--esp-2)" },
+    h("span", { class: "etiqueta suave" }, "Cómo terminó"),
+    h("p", { id: "decision" }, decision),
+    st.ruling ? h("p", { id: "motivo", style: "white-space:pre-wrap" }, st.ruling.note) : null);
+}
+
+function ruleForm(c, rerender) {
+  let outcome = null;
+  const err = h("p", { class: "error", role: "alert" });
+  const pick = (value, label) => {
+    const b = h("button", { type: "button", class: "btn btn-ancho", "aria-pressed": "false", "data-fallo": value }, label);
+    b.addEventListener("click", () => {
+      outcome = value;
+      form.querySelectorAll("[data-fallo]").forEach((o) => {
+        const on = o === b;
+        o.setAttribute("aria-pressed", String(on));
+        o.classList.toggle("btn-principal", on);
+      });
+    });
+    return b;
+  };
+  const note = h("textarea", { id: "nota", rows: "4", maxlength: "1000" });
+  const go = h("button", { type: "submit", class: "btn btn-principal btn-ancho" }, "Confirmar con mi huella");
+  const form = h("form", { class: "tarjeta pila", novalidate: true },
+    h("h2", {}, "Tu decisión"),
+    h("div", { class: "pila" }, pick("RELEASE", "Liberar a quien vende"), pick("REFUND", "Devolver a quien compra")),
+    h("div", { class: "campo" }, h("label", { for: "nota" }, "Motivo"), note),
+    h("p", { class: "aviso aviso-custodia chico" }, "Ambas partes leerán este motivo."),
+    err, go);
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    const text = note.value.trim();
+    if (!outcome) return void (err.textContent = "Elige a quién se le entrega el dinero.");
+    if (!text) return void (err.textContent = "Escribe el motivo de tu decisión.");
+    if (!passkeysSupported()) return void (err.textContent = passkeyMessage(null));
+    go.disabled = true;
+    try {
+      await api.rule(c.dealId, outcome, text, await passkeys.proof());
+      rerender();
+    } catch (e) {
+      err.textContent = rulingMessage(e);
+      go.disabled = false;
+    }
+  });
+  return form;
+}
+
+async function mediacionCaso(id, dealId) {
+  if (!account.signedIn()) return show(id, gate("Mediación", "Entra con la cuenta del equipo para ver las disputas."));
+  loading("Abriendo el caso");
+  let c;
+  try {
+    c = await api.mediationCase(dealId);
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "NOT_MEDIATOR") return mediacion(id);
+    return pageError(id, e);
+  }
+  const entries = [...c.entries].sort((a, b) => a.at - b.at);
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("a", { class: "enlace", href: "#/mediacion" }, "Volver a Mediación"),
+    h("div", { class: "pila" },
+      h("h1", {}, c.title),
+      h("div", { class: "monto" }, formatMxn(c.amount)),
+      h("p", { class: "mono suave" }, `Nº ${c.dealId.toUpperCase()}`)),
+    c.state === "Disputed"
+      ? h("div", { class: "tarjeta pila", style: "gap:var(--esp-2)" },
+          h("p", { class: "chico" }, "Quien compra responde antes del ", dateOf(c.answerBy)),
+          h("p", { class: "chico" }, "El equipo decide antes del ", dateOf(c.decideBy)),
+          h("p", { class: "chico" }, "Si nadie decide, el dinero regresa a quien compra."))
+      : null,
+    c.settlement ? caseSettlement(c) : null,
+    h("div", { class: "pila" }, h("h2", {}, "Lo que dice cada parte"),
+      entries.length ? entries.map((e) => entryCard(e, null)) : h("p", { class: "chico suave" }, "Todavía no hay evidencia.")),
+    c.state === "Disputed" ? ruleForm(c, () => route()) : null));
+}
+
 // ---------- router ----------
 async function route() {
   stopLive();
@@ -1840,6 +1968,11 @@ async function route() {
   }
   const m = hash.match(/^\/trato\/([0-9a-f]{32})(\/comprobante)?$/);
   if (m) return openDeal(m[1], Boolean(m[2]));
+  const caso = hash.match(/^\/mediacion\/([0-9a-f]{32})$/);
+  if (caso) {
+    drawTabs("mediacion");
+    return mediacionCaso(stamp, caso[1]);
+  }
   const link = hash.match(/^\/restablecer\/([A-Za-z0-9_-]{20,128})$/);
   if (link) {
     window.history.replaceState(null, "", "#/restablecer"); // no hashchange: the token stays only in this page

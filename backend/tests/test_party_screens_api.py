@@ -46,6 +46,7 @@ def second_deal_released_through_a_dispute(env: Env, p: Pair) -> str:
 
 
 def test_a_release_through_a_dispute_counts_in_neither_reputation(env: Env) -> None:
+    wiring.get().mediators = {"m" * 22: frozenset({"c" * 22})}
     p = Pair(env)
     p.reach("Closed")
     disputed_id = second_deal_released_through_a_dispute(env, p)

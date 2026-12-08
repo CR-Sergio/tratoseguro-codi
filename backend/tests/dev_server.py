@@ -175,7 +175,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"mail": [vars_of(m) for m in self.dev.mailer.sent[-10:]]})
         if self.path == "/config.json":
             cap = to_decimal_string(self.dev.max_amount)
-            return self._json(200, {"apiUrl": "", "dev": True, "demo": DEMO, "disputes": True, "maxAmount": cap})
+            disputes = bool(wiring.get().mediators)
+            return self._json(200, {"apiUrl": "", "dev": True, "demo": DEMO, "disputes": disputes, "maxAmount": cap})
         rel = self.path.split("?")[0].split("#")[0].lstrip("/") or "index.html"
         target = (WEB / rel).resolve()
         if WEB not in target.parents or not target.is_file():

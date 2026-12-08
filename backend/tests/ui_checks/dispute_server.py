@@ -32,6 +32,16 @@ def _short(hour_ms: int = 0, max_amount: object = None):
 
 
 dev_server.default_policy = _short
+_init = dev_server.Dev.__init__
+
+
+def _init_with_a_mediator(self: dev_server.Dev) -> None:
+    """The party route answers DISPUTES_OFF while nobody is on the mediator list, so list a stand-in."""
+    _init(self)
+    wiring.get().mediators = {"m" * 22: frozenset({"c" * 22})}
+
+
+dev_server.Dev.__init__ = _init_with_a_mediator
 original = dev_server.Handler.do_POST
 
 
