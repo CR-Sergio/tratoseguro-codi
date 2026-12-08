@@ -10,7 +10,7 @@ from aws_cdk.assertions import Template
 from stack import TratoSeguroStack
 
 A, B = "A" * 22, "b_-" + "c" * 19
-X, Y, Z = "x" * 22, "y_-" + "z" * 19, "w" * 30
+X, Y, Z = "x" * 43, "y_-" + "z" * 40, "w" * 43
 
 
 def synth(**context: object) -> Template:
@@ -71,7 +71,21 @@ def test_config_json_says_whether_disputes_are_on(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", ["nope", f"{A}", f"{A}:", f"{A}:{X},nope", f"{A}:{X},", f"{A}:short", f"{A}:{X}+", f"{A}x:{X}", 7, False]
+    "bad",
+    [
+        "nope",
+        f"{A}",
+        f"{A}:",
+        f"{A}:{X},nope",
+        f"{A}:{X},",
+        f"{A}:short",
+        f"{A}:{X}+",
+        f"{A}:{X}x",
+        f"{A}:{X[:42]}",
+        f"{A}x:{X}",
+        7,
+        False,
+    ],
 )
 def test_a_bad_id_fails_synth_and_names_the_fix(bad: object) -> None:
     with pytest.raises(ValueError, match=r"-c mediators="):
