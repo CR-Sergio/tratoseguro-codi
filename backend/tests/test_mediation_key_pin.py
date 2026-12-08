@@ -157,8 +157,19 @@ def test_the_owners_own_pinned_passkey_still_rules(env: Env) -> None:
 
 def test_me_lists_the_fingerprint_of_each_passkey_to_pin(env: Env) -> None:
     phone, owner = passkey_person(env, "Mediadora")
+    second = Authenticator()
+    opts = call("POST", "/me/devices/options", {}, session=owner.session)
+    cred = second.create(opts["publicKey"]["challenge"], ORIGIN, RP)
+    body = {"challengeId": opts["challengeId"], "credential": cred, "proof": passkey_proof(phone)}
+    assert call("POST", "/me/devices/verify", body, session=owner.session)["http"] == 200
     found = wiring.get().accounts.get(owner.id)
-    assert found is not None
+    assert found is not None and len(found.credentials) == 2
+    first, other = found.credentials
+    assert fingerprint(first.public_key) != fingerprint(other.public_key)
+    wiring.get().mediators = {owner.id: frozenset({fingerprint(other.public_key)})}
     listed = call("GET", "/me", session=owner.session)["account"]["credentials"]
-    assert [c["fingerprint"] for c in listed] == [fingerprint(c.public_key) for c in found.credentials]
+    assert [(c["id"], c["fingerprint"], c["pinned"]) for c in listed] == [
+        (first.id, fingerprint(first.public_key), False),
+        (other.id, fingerprint(other.public_key), True),
+    ]
     assert all(len(c["fingerprint"]) == 43 for c in listed) and phone.id in {c["id"] for c in listed}

@@ -169,12 +169,15 @@ entry. The state keeps one `EvidenceRef` per entry, enough for the caps and the 
   nothing, because its public key has another fingerprint. Only the mediator's own device can rule.
 - A password reset or an email removal can drop a pinned passkey from the account. The mediator then rules
   nothing until the team pins the new key's fingerprint and deploys again. That fails closed.
-- An account id and a fingerprint are not secrets. They open nothing without the private key, which never
-  leaves her device. They come in at deploy time and never enter the repo, so
+- An account id and a fingerprint are not secrets. They open nothing without the private key. For a
+  device-bound passkey that key never leaves her device. The server cannot tell a synced passkey (Apple or
+  Google) from a device-bound one, and a synced passkey also trusts the mediator's Apple or Google account.
+  Use a device-bound key for mediators. The list comes in at deploy time and never enter the repo, so
   `infra/tests/test_stack.py#test_no_secret_value_is_in_the_template` stays true.
 - `backend/trato/config.py` parses the list at the boundary, like `parse_max_amount`. Each account id must
-  have the shape of `secrets.token_urlsafe(16)`, 22 URL-safe characters, and each fingerprint must be exactly
-  43 base64url characters. A bad entry fails `cdk synth` and the cold start, and the message names where to
+  have the shape of `secrets.token_urlsafe(16)`, 22 URL-safe characters, and each fingerprint must decode
+  to exactly 32 bytes and re-encode to itself (43 base64url characters), so a placeholder or
+  a typo in the last character is refused. A bad entry fails `cdk synth` and the cold start, and the message names where to
   read a fingerprint.
 - An empty list means that nobody can decide. Then `POST /deals/<id>/dispute` answers
   `409 DISPUTES_OFF`, and `config.json` says `"disputes": false`, so the web hides the report button.
@@ -436,7 +439,7 @@ Mediator routes accept the `X-Trato-Session` of an allowlisted account. A reques
 | `GET /mediation/disputes` | | `{disputes: [{dealId, title, amount, state, openedAt, answerBy, decideBy, answered, ready}]}` |
 | `GET /mediation/disputes/<dealId>` | | the case view |
 | `POST /mediation/disputes/<dealId>/rule` | `{outcome, note, proof}` | `200` and the case view. `403 OWN_DEAL`, `PROOF_REQUIRED`, `PROOF_INVALID`, or `PASSKEY_REQUIRED` (a password or a key whose fingerprint is not pinned). `409 AWAITING_ANSWER`, `DISPUTE_OVER`, or `NOT_ACCEPTED_IN_STATE`. `429` |
-| `GET /me` | | `account.mediator: true` for an allowlisted account; each `account.credentials[]` has `fingerprint` |
+| `GET /me` | | `account.mediator: true` for an allowlisted account; each `account.credentials[]` has `fingerprint` and `pinned` (is it pinned for this account) |
 | `GET /me/deals` | | each deal gains `disputed`, true when its event log has `DisputeOpened` |
 
 `infra/stack.py` adds `GET` and `POST /mediation/{proxy+}` on the `api` Lambda, the variable
@@ -570,6 +573,8 @@ Three steps stay with the humans:
   (`GET /me`, `account.credentials[].fingerprint`).
 - Deploy with `-c mediators=<accountId>:<fingerprint>,...`, one entry per pinned key. After a password reset
   or an email removal that dropped a pinned passkey, pin the new key and deploy again.
+- After the deploy, sign in and check in `GET /me` that the passkey you rule with shows `pinned: true`. A
+  credential `id` has the same shape as a fingerprint and passes the parser, but it shows `pinned: false`.
 - Name dispute evidence in the privacy notice, which the app does not have yet.
 
 The lead amended this table, the photo rule, and the human steps after an independent fact-check of

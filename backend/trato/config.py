@@ -40,6 +40,15 @@ def key_fingerprint(public_key: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).rstrip(b"=").decode()
 
 
+def _is_fingerprint(text: str) -> bool:
+    """Exactly 32 bytes that re-encode to the same text: a typo in the last character, or a string no SHA-256 can
+    give, is refused. (A 32-byte credential id has this shape too; GET /me `pinned` catches that one.)"""
+    if not _FINGERPRINT.fullmatch(text):
+        return False
+    raw = base64.urlsafe_b64decode(text + "=")
+    return len(raw) == 32 and base64.urlsafe_b64encode(raw).rstrip(b"=").decode() == text
+
+
 def parse_mediators(raw: str | None) -> dict[str, frozenset[str]]:
     """MEDIATOR_ACCOUNT_IDS (from the CDK context `mediators`): comma-separated `<accountId>:<fingerprint>`, the
     fingerprint being `key_fingerprint` of a passkey. An account may appear with several. Only an assertion by a
@@ -62,9 +71,11 @@ def parse_mediators(raw: str | None) -> dict[str, frozenset[str]]:
                 f"MEDIATOR_ACCOUNT_IDS has {one!r}, which is not <accountId>:<fingerprint> with an account id "
                 f"of 22 URL-safe characters; {fix}"
             )
-        if not _FINGERPRINT.fullmatch(fingerprint):
+        if not _is_fingerprint(fingerprint):
             raise ValueError(
-                f"MEDIATOR_ACCOUNT_IDS has {one!r}, whose fingerprint is not exactly 43 base64url characters; {fix}"
+                f"MEDIATOR_ACCOUNT_IDS has {one!r}, whose part after the colon is not a key fingerprint (the "
+                f"base64url of 32 bytes, 43 characters, that re-encodes to itself). Copy `fingerprint`, not `id`, "
+                f"from account.credentials[] in GET /me; {fix}"
             )
         pinned.setdefault(account_id, set()).add(fingerprint)
     return {account_id: frozenset(ids) for account_id, ids in pinned.items()}
