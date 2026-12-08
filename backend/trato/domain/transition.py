@@ -303,16 +303,9 @@ def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
             return NoOp("STALE_TIMER")
         case Cancel():
             return _reject(s, inp)
-        case (
-            Propose()
-            | Sign()
-            | ChargeIssued()
-            | IssueHandoverPass()
-            | ConfirmHandover()
-            | OpenDispute()
-            | AddEvidence()
-            | Rule()
-        ):
+        case OpenDispute() | AddEvidence() | Rule():
+            return _reject(s, inp)
+        case Propose() | Sign() | ChargeIssued() | IssueHandoverPass() | ConfirmHandover():
             return _reject(s, inp)
         case _:
             assert_never(inp)
