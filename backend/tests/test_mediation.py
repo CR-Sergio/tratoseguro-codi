@@ -453,7 +453,10 @@ def test_a_cold_start_without_mediators_signs_deals_without_dispute_rules(
 def test_a_cold_start_with_mediators_keeps_the_dispute_rules(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     ids = f"{'A' * 22}:{'x' * 22},{'b' * 22}:{'y' * 22}"
     _boot(monkeypatch, ids)
-    assert wiring.get().mediators == {"A" * 22: {"x" * 22}, "b" * 22: {"y" * 22}} and wiring.get().policy.disputes is not None
+    assert (
+        wiring.get().mediators == {"A" * 22: {"x" * 22}, "b" * 22: {"y" * 22}}
+        and wiring.get().policy.disputes is not None
+    )
     made = env.call("POST", "/deals", {"title": "Bici", "amount": "50.00"})
     loaded = env.store.load(made["dealId"])
     assert loaded is not None and loaded[0].policy.disputes == default_policy().disputes

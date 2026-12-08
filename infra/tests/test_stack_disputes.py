@@ -70,7 +70,9 @@ def test_config_json_says_whether_disputes_are_on(tmp_path: Path) -> None:
     assert config_json(tmp_path / "on", mediators=f"{A}:{X}")["disputes"] is True
 
 
-@pytest.mark.parametrize("bad", ["nope", f"{A}", f"{A}:", f"{A}:{X},nope", f"{A}:{X},", f"{A}:short", f"{A}:{X}+", f"{A}x:{X}", 7, False])
+@pytest.mark.parametrize(
+    "bad", ["nope", f"{A}", f"{A}:", f"{A}:{X},nope", f"{A}:{X},", f"{A}:short", f"{A}:{X}+", f"{A}x:{X}", 7, False]
+)
 def test_a_bad_id_fails_synth_and_names_the_fix(bad: object) -> None:
     with pytest.raises(ValueError, match=r"-c mediators="):
         synth(mediators=bad)

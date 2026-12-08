@@ -4,6 +4,7 @@ here, and a thief who fails to rule spends none of the owner's hourly budget."""
 from typing import Any
 
 import pytest
+import test_mediation
 from authenticator import Authenticator
 from conftest import Env
 from test_accounts_api import ORIGIN, RP, sign_up
@@ -19,7 +20,6 @@ from test_mediation import (
     email_person,
     passkey_person,
     proof,
-    world,  # noqa: F401  (fixture)
 )
 
 from trato.domain.model import Disputed, FundedInPerson
@@ -27,6 +27,7 @@ from trato.handlers import wiring
 from trato.handlers.wiring import default_policy
 from trato.service import Applied, apply
 
+world = test_mediation.world
 THIEF_IP = "6.6.6.6"
 MED_EMAIL = "mediadora@correo.com"
 
@@ -82,7 +83,9 @@ def test_a_mailbox_alone_cannot_mint_a_passkey_that_rules(env: Env) -> None:
     case = Case(env, seller, buyer)
     assert forgot(MED_EMAIL)["http"] == 202
     new_pw = "la contraseña del ladrón"
-    reset = call("POST", "/auth/password/reset", {"token": mailer().last_code(MED_EMAIL), "password": new_pw}, ip=THIEF_IP)
+    reset = call(
+        "POST", "/auth/password/reset", {"token": mailer().last_code(MED_EMAIL), "password": new_pw}, ip=THIEF_IP
+    )
     refused(thief_rules(case, reset["session"], mint_passkey(reset["session"], new_pw)), case)
 
 

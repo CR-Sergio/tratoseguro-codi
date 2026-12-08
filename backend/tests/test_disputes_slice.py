@@ -34,6 +34,12 @@ from trato.service import Applied, apply
 OPEN = OpenDispute("Entregué el teléfono", ("a" * 64,))
 
 
+@pytest.fixture(autouse=True)
+def a_mediator_is_listed(env: Env) -> None:
+    """The party route answers DISPUTES_OFF while the allowlist is empty."""
+    wiring.get().mediators = {"m" * 22: frozenset({"c" * 22})}
+
+
 def funded_deal(env: Env) -> tuple[str, str]:
     deal_id, _, buyer = sign_both(env)
     qr = env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"]

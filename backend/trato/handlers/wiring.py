@@ -48,7 +48,9 @@ class Deps:
     web_origin: str = "http://localhost:8787"  # passkeys: the relying party ID is its host, the origin must match
     mailer: Mailer = field(default_factory=FakeMailer)  # get() swaps in SesMailer; tests keep the fake
     photos: PhotoStore = field(default_factory=FakePhotoStore)  # get() swaps in S3PhotoStore
-    mediators: dict[str, frozenset[str]] = field(default_factory=dict)  # account id to its pinned passkeys; a deploy sets them
+    mediators: dict[str, frozenset[str]] = field(
+        default_factory=dict
+    )  # account id to its pinned passkeys; a deploy sets them
     accounts: AccountStore = field(init=False)
     email: EmailStore = field(init=False)
 
