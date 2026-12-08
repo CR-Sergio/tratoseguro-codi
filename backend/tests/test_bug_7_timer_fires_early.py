@@ -9,7 +9,7 @@ from trato.adapters.aws import EventBridgeScheduler
 
 
 class Stub:
-    class exceptions:  # noqa: N801
+    class exceptions:
         ConflictException = KeyError
 
     def __init__(self) -> None:
@@ -26,7 +26,7 @@ BASE = 1_800_000_000_000
 def test_at_time_is_never_before_the_deadline_and_less_than_a_second_after(extra: int) -> None:
     deadline = BASE + extra
     stub = Stub()
-    EventBridgeScheduler("g", "arn:t", "arn:r", client=stub).schedule("n", deadline, "d", "DISPUTE")
+    EventBridgeScheduler("g", "arn:t", "arn:r", client=stub).schedule("n", deadline, "d", "MEETUP")
     expr = stub.calls[0]["ScheduleExpression"]
     fires = int(datetime.strptime(expr, "at(%Y-%m-%dT%H:%M:%S)").replace(tzinfo=UTC).timestamp() * 1000)
     assert deadline <= fires < deadline + 1000
