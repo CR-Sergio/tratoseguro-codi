@@ -1,0 +1,27 @@
+{
+  "id": "F-30",
+  "sha": "24fb9814d92bd40f37f01bef0042b254a9ecd804",
+  "branch": "agent/F-30-disputes-mediator-api",
+  "createdAt": "2026-12-08T18:32:34.822Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "3d7ca080defe05c1ab1734525a271b659356ec7c5d8926d87e17c35f568b2fa4",
+      "log": ".agents/runs/F-30/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "426c4d7a883bfb56037cf258c12d92989801ca136830b26c27fd37d7322a3fe5",
+      "log": ".agents/runs/F-30/cmd-1.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py pay-release --out .agents/runs/F-30-verify",
+      "exitCode": 0,
+      "outputSha256": "074473d879ad4306f4047a307e6c08b2137a99dc0ee27ae5ba0e9ca148eaaca0",
+      "log": ".agents/runs/F-30/cmd-2.log"
+    }
+  ],
+  "ok": true
+}
