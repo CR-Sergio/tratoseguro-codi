@@ -1,0 +1,27 @@
+{
+  "id": "F-33",
+  "sha": "d04988634c9bf8e9f15a751e94fc024db4db41c4",
+  "branch": "agent/F-33-reproducible-setup",
+  "createdAt": "2026-12-08T10:02:20.736Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "0c1d71ee94cb6444156cc7422ad96a853d295c3dee4d226d5e506373eda29188",
+      "log": ".agents/runs/F-33/cmd-0.log"
+    },
+    {
+      "cmd": "python3 .claude/skills/verify/drive.py all --out .agents/runs/F-33-verify",
+      "exitCode": 0,
+      "outputSha256": "f797cdf53a73d38510b60523d1efc583f5413c667a13e1d15c95e523878b9f75",
+      "log": ".agents/runs/F-33/cmd-1.log"
+    },
+    {
+      "cmd": "docker compose -f docker/compose.yaml config -q",
+      "exitCode": 0,
+      "outputSha256": "ad2e1e08cac98125467dccabdcbd95ada7debb3d4ee734f8edaa01591341def7",
+      "log": ".agents/runs/F-33/cmd-2.log"
+    }
+  ],
+  "ok": true
+}
