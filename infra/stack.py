@@ -24,7 +24,7 @@ from aws_cdk import aws_scheduler as scheduler
 from aws_cdk import aws_secretsmanager as secretsmanager
 from constructs import Construct
 
-from trato.config import parse_max_amount
+from trato.config import parse_max_amount, parse_mediators
 from trato.domain.money import to_decimal_string
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +66,8 @@ class TratoSeguroStack(Stack):
         raw_cap = self.node.try_get_context("maxAmountMxn")  # None means unset; 0 and False are values, and refused
         cap = parse_max_amount(None if raw_cap is None else str(raw_cap))  # refuses 1.00..8000.00 breaches at synth
         max_amount = None if raw_cap is None else str(raw_cap).strip()
+        raw_mediators = self.node.try_get_context("mediators")  # account ids from GET /me; never in the repo
+        mediators = parse_mediators(None if raw_mediators is None else str(raw_mediators))  # a bad id fails synth
 
         table = dynamodb.Table(
             self,
@@ -125,6 +127,7 @@ class TratoSeguroStack(Stack):
         )
         photos.grant_read_write(api_fn)  # read, write and copy (copy is read + write) for this Lambda only
         api_fn.add_environment("PHOTOS_BUCKET", photos.bucket_name)
+        api_fn.add_environment("MEDIATOR_ACCOUNT_IDS", ",".join(sorted(mediators)))
         # Email codes go out through SES from one verified sender. Set it with `cdk synth -c mailFrom=...`; the
         # placeholder keeps `pnpm synth` offline. Verifying it in SES (and leaving the sandbox) is a human step.
         demo = str(self.node.try_get_context("demo")).lower() in ("true", "1", "yes")
@@ -182,7 +185,7 @@ class TratoSeguroStack(Stack):
         api.add_routes(path="/photos", methods=[apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/deals", methods=[apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/deals/{proxy+}", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
-        for route in ("/auth/{proxy+}", "/me/{proxy+}"):
+        for route in ("/auth/{proxy+}", "/me/{proxy+}", "/mediation/{proxy+}"):
             api.add_routes(path=route, methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/me", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
         (webhook_route,) = api.add_routes(
@@ -236,7 +239,13 @@ class TratoSeguroStack(Stack):
             sources=[
                 s3deploy.Source.asset(str(ROOT / "web"), exclude=["manifest.webmanifest"]),
                 s3deploy.Source.json_data(
-                    "config.json", {"apiUrl": api.api_endpoint, "demo": demo, "maxAmount": to_decimal_string(cap)}
+                    "config.json",
+                    {
+                        "apiUrl": api.api_endpoint,
+                        "demo": demo,
+                        "maxAmount": to_decimal_string(cap),
+                        "disputes": bool(mediators),
+                    },
                 ),
             ],
         )

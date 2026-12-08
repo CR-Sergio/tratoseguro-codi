@@ -769,6 +769,7 @@ def _my_deals(account_id: str, hidden: bool = False) -> list[Body]:
                 "linkedAt": link.linked_at,
                 "movements": moves,
                 "held": max(held.centavos, 0),
+                "disputed": "DisputeOpened" in deps.store.events(link.deal_id),
             }
         )
     return out
@@ -813,7 +814,8 @@ def _me(account: Account) -> Response:
     done = [d for d in deals if d["state"] in (Closed.__name__, Expired.__name__, Cancelled.__name__)]
     held = sum(int(d["held"]) for d in deals if d not in done)
     stats = {"active": len(deals) - len(done), "closed": len(done), "protectedAmount": to_decimal_string(Mxn(held))}
-    return resp(200, {"account": _account_json(account), "stats": stats})
+    listed = {"mediator": True} if account.id in wiring.get().mediators else {}
+    return resp(200, {"account": {**_account_json(account), **listed}, "stats": stats})
 
 
 def _remove_device(account: Account, token: str, body: Body) -> Response:

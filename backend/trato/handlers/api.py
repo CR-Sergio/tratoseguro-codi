@@ -42,7 +42,7 @@ from trato.domain.model import (
 )
 from trato.domain.money import MoneyError, parse_mxn, to_decimal_string
 from trato.domain.transition import pass_hash, terms_hash
-from trato.handlers import accounts_routes, wiring
+from trato.handlers import accounts_routes, mediation, wiring
 from trato.handlers.accounts_routes import header, resp, session_account
 from trato.ports import PhotoUnknown
 from trato.reputation import counterpart
@@ -357,7 +357,7 @@ def _route(event: dict[str, Any]) -> dict[str, Any]:
         return _create(body, headers)
     m = _ACTION.match(path)
     if m is None:
-        return _resp(404, {"error": "no such route"})
+        return mediation.handle(method, path, body, headers)
     deal_id, action = m.group(1), m.group(2)
     loaded = deps.store.load(deal_id)
     if loaded is None:
