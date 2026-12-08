@@ -52,7 +52,14 @@ def proof(phone: Authenticator, **kw: Any) -> dict[str, Any]:
 
 
 def authorize(*people: Person) -> None:
-    wiring.get().mediators = frozenset(p.id for p in people)
+    """What `-c mediators=` pins on a deploy: each account with the passkeys it has now."""
+    deps = wiring.get()
+    pinned: dict[str, frozenset[str]] = {}
+    for p in people:
+        found = deps.accounts.get(p.id)
+        assert found is not None
+        pinned[p.id] = frozenset(c.id for c in found.credentials)
+    deps.mediators = pinned
 
 
 def bearer(method: str, path: str, token: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -437,23 +444,23 @@ def test_a_cold_start_without_mediators_signs_deals_without_dispute_rules(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _boot(monkeypatch, None)
-    assert wiring.get().mediators == frozenset() and wiring.get().policy.disputes is None
+    assert wiring.get().mediators == {} and wiring.get().policy.disputes is None
     made = env.call("POST", "/deals", {"title": "Bici", "amount": "50.00"})
     loaded = env.store.load(made["dealId"])
     assert made["http"] == 201 and loaded is not None and loaded[0].policy.disputes is None
 
 
 def test_a_cold_start_with_mediators_keeps_the_dispute_rules(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    ids = f"{'A' * 22},{'b' * 22}"
+    ids = f"{'A' * 22}:{'x' * 22},{'b' * 22}:{'y' * 22}"
     _boot(monkeypatch, ids)
-    assert wiring.get().mediators == {"A" * 22, "b" * 22} and wiring.get().policy.disputes is not None
+    assert wiring.get().mediators == {"A" * 22: {"x" * 22}, "b" * 22: {"y" * 22}} and wiring.get().policy.disputes is not None
     made = env.call("POST", "/deals", {"title": "Bici", "amount": "50.00"})
     loaded = env.store.load(made["dealId"])
     assert loaded is not None and loaded[0].policy.disputes == default_policy().disputes
 
 
 def test_a_bad_id_stops_the_cold_start_and_names_the_fix(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    _boot(monkeypatch, "not-an-account-id")
+    _boot(monkeypatch, "not-an-account-id")  # no credential id: refused
     with pytest.raises(ValueError, match=r"-c mediators="):
         wiring.get()
 
@@ -470,12 +477,14 @@ def test_a_deal_made_with_no_mediators_cannot_be_disputed_for_its_whole_life(wor
 
 
 def test_parse_mediators() -> None:
-    a, b = "A" * 22, "b_-" + "c" * 19
-    assert parse_mediators(None) == parse_mediators("") == parse_mediators("  ") == frozenset()
-    assert parse_mediators(f" {a} , {b} ") == {a, b}
-    assert parse_mediators(f"{a},{a}") == {a}
-    for bad in ("short", "A" * 21, "A" * 23, "A" * 21 + "+", f"{a},", f"{a},,{b}", "a b" + "c" * 19, "é" * 22):
-        with pytest.raises(ValueError, match="mediators"):
+    a, b, c1, c2 = "A" * 22, "b_-" + "c" * 19, "x" * 22, "y_-" + "z" * 40
+    assert parse_mediators(None) == parse_mediators("") == parse_mediators("  ") == {}
+    assert parse_mediators(f" {a}:{c1} , {b}:{c2} ") == {a: {c1}, b: {c2}}
+    assert parse_mediators(f"{a}:{c1},{a}:{c2},{a}:{c1}") == {a: {c1, c2}}
+    bad_ids = ("short", f"{a}", f"{a}:", f":{c1}", f"{a}:{c1}:{c2}", f"{a}:short", f"{a}:{'x' * 1025}", f"{a}:{c1}+")
+    bad_ids += ("A" * 21 + f":{c1}", "A" * 23 + f":{c1}", "é" * 22 + f":{c1}", f"{a}:{c1},", f"{a}:{c1},,{b}:{c2}")
+    for bad in bad_ids:
+        with pytest.raises(ValueError, match=r"-c mediators=<accountId>:<credentialId>"):
             parse_mediators(bad)
 
 
@@ -486,4 +495,5 @@ def test_dev_mediator_adds_only_the_signed_in_account_to_the_list(env: Env) -> N
     assert Dev.make_mediator("")[0] == 401 and Dev.make_mediator("nope")[0] == 401 and not deps.mediators
     _, ana = passkey_person(env, "Ana")
     assert Dev.make_mediator(ana.session) == (200, {"mediator": True})
-    assert deps.mediators == {ana.id}
+    account = deps.accounts.get(ana.id)
+    assert account is not None and deps.mediators == {ana.id: frozenset(c.id for c in account.credentials)}

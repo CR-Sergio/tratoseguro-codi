@@ -144,6 +144,10 @@ def _rule(account_id: str, deal_id: str, body: dict[str, Any], headers: dict[str
         return proven
     if proven.passkey is None:
         return _PASSKEY_REQUIRED
+    if proven.passkey not in deps.mediators.get(account_id, frozenset()):
+        return _PASSKEY_REQUIRED
+    # per clock hour: the window is the hour on the clock, not the last 60 minutes. Counted only after a pinned
+    # passkey proved itself, so a thief with a session cannot burn the owner's budget.
     if not deps.email.take("ruling", account_id, RULINGS_PER_HOUR, RULING_WINDOW_S, deps.now_ms() // 1000):
         return _RATE_LIMITED
     result = apply(deps.store, deal_id, Rule(outcome, account_id, note), "MEDIATOR", deps.now_ms())

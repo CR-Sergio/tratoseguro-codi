@@ -740,9 +740,10 @@ def _logout(headers: dict[str, str]) -> Response:
     return resp(200, {})
 
 
-def _my_deals(account_id: str, hidden: bool = False) -> list[Body]:
+def _my_deals(account_id: str, hidden: bool = False, flag_disputes: bool = False) -> list[Body]:
     """The account's deals. Hidden ones are left out, or are the only ones with `hidden`. A hidden deal whose
-    version moved since it was hidden counts as visible again."""
+    version moved since it was hidden counts as visible again. `disputed` costs one query per deal, so only
+    the list that shows it asks for it."""
     deps = wiring.get()
     out: list[Body] = []
     for link in deps.accounts.linked_deals(account_id):
@@ -769,7 +770,7 @@ def _my_deals(account_id: str, hidden: bool = False) -> list[Body]:
                 "linkedAt": link.linked_at,
                 "movements": moves,
                 "held": max(held.centavos, 0),
-                "disputed": "DisputeOpened" in deps.store.events(link.deal_id),
+                **({"disputed": "DisputeOpened" in deps.store.events(link.deal_id)} if flag_disputes else {}),
             }
         )
     return out
@@ -883,7 +884,7 @@ def handle(
         deps.accounts.rename(account.id, name)
         return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
     if method == "GET" and path == "/me/deals":
-        shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1")
+        shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1", flag_disputes=True)
         return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in shown]})
     if method == "POST" and path == "/me/email":
         return _add_email(account, found.epoch, token, body, ip)

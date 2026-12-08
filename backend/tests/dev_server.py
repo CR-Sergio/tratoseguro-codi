@@ -99,12 +99,14 @@ class Dev:
 
     @staticmethod
     def make_mediator(session: str) -> tuple[int, dict[str, Any]]:
-        """Dev only: the signed-in account joins the mediator list, as `-c mediators=<id>` does on a deploy."""
+        """Dev only: the signed-in account joins the mediator list with its current passkeys pinned, as
+        `-c mediators=<accountId>:<credentialId>` does on a deploy."""
         deps = wiring.get()
         found = deps.accounts.session(session, deps.now_ms() // 1000)
-        if found is None:
+        account = None if found is None else deps.accounts.get(found.account_id)
+        if account is None:
             return 401, {"error": "sign in first"}
-        deps.mediators = deps.mediators | {found.account_id}
+        deps.mediators = {**deps.mediators, account.id: frozenset(c.id for c in account.credentials)}
         return 200, {"mediator": True}
 
     def pay(self, deal_id: str) -> tuple[int, dict[str, Any]]:

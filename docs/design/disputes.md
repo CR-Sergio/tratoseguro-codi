@@ -153,17 +153,27 @@ entry. The state keeps one `EvidenceRef` per entry, enough for the caps and the 
 ## The team mediates through an allowlist
 
 - A mediator is an account whose id is in `MEDIATOR_ACCOUNT_IDS`, a comma-separated variable on the
-  `api` Lambda. A human sets the list at deploy time with `cdk deploy -c mediators=<id>,<id>`. Each team
-  member reads their id from `GET /me`, in `account.id`.
-- An account id is not a secret. It opens nothing without that account's session and a fresh proof. The
+  `api` Lambda, and the allowlist pins passkeys, not just accounts. Each entry is
+  `<accountId>:<credentialId>`, and an account may appear with several credentials. A human sets the list
+  at deploy time with `cdk deploy -c mediators=<accountId>:<credentialId>,...`. A mediator account is
+  created with a passkey. Each team member reads their account id and credential id from Cuenta, that is
+  `GET /me`, in `account.id` and `account.credentials[].id`.
+- A ruling passes only when its proof is an assertion by a pinned credential of that same account. A
+  password proof, or a passkey that is not pinned, gets `403 PASSKEY_REQUIRED`. This matters because
+  `/me/devices/verify` accepts a password proof, so a thief who phished the password or reads the
+  mailbox can add a passkey of their own to the account. That passkey is not pinned, so it rules nothing.
+- An account id and a credential id are not secrets. They open nothing without the passkey itself. The
   ids come in at deploy time and never enter the repo, so
   `infra/tests/test_stack.py#test_no_secret_value_is_in_the_template` stays true.
-- `backend/trato/config.py` parses the list at the boundary, like `parse_max_amount`. Each id must have
-  the shape of `secrets.token_urlsafe(16)`, 22 URL-safe characters. A bad id fails `cdk synth` and the
-  cold start, and the message names the fix.
+- `backend/trato/config.py` parses the list at the boundary, like `parse_max_amount`. Each account id must
+  have the shape of `secrets.token_urlsafe(16)`, 22 URL-safe characters, and each credential id must be
+  base64url of 16 to 1,024 characters. A bad entry fails `cdk synth` and the cold start, and the message
+  names the fix.
 - An empty list means that nobody can decide. Then `POST /deals/<id>/dispute` answers
   `409 DISPUTES_OFF`, and `config.json` says `"disputes": false`, so the web hides the report button.
-  If a deploy removes every mediator, the open disputes lapse into refunds.
+  The route checks the list on every request, so a deal created while the list had mediators cannot be
+  disputed after a deploy empties it. The deal's own policy rule stays as well. If a deploy removes every
+  mediator, the open disputes lapse into refunds.
 - A mediator finds open disputes at `GET /mediation/disputes`. The route reads the index `DISPUTES`. It
   lists open cases first, soonest `decideBy` first, then resolved cases, newest first. Each item says
   whether the buyer answered and whether a release is allowed yet. The web groups the list like the SRS
@@ -229,22 +239,25 @@ today. The team's promise to rule inside the window protects that seller.
   content digests.
 - **A mediator account taken over.** Each of these limits holds:
   - The allowlist changes only with a deploy, so a thief cannot add an account.
-  - Each ruling carries a passkey assertion in the same request, checked by the existing `_proof`. A
-    password proof gets `403 PASSKEY_REQUIRED`, so neither a stolen session nor a phished password can
-    rule.
+  - Each ruling carries a passkey assertion in the same request, checked by the existing `_proof`, and
+    the passkey must be one pinned for that account. A password proof or an unpinned passkey gets
+    `403 PASSKEY_REQUIRED`, so a stolen session, a phished password, a reset through the mailbox and a
+    passkey the thief adds later cannot rule. Only the mediator's own device can.
   - A ruling picks only which party of the deal gets the held amount. It sets no amount and no
     destination.
   - A release needs the buyer's answer or `answer_by` passed, so a thief cannot release a fresh dispute
     at once.
-  - A mediator rules at most 20 times an hour, counted in `RATE#` rows by the helper that limits photo
-    uploads.
+  - A mediator rules at most 20 times per clock hour, counted in `RATE#` rows by the helper that limits
+    photo uploads. The count comes after the proof of a pinned passkey, so a thief cannot burn the owner's
+    budget.
   - Each ruling records the mediator id, the note, and the time in the deal and its event log, and both
     parties get a notice. The team drops the account with a deploy, and its owner recovers it per
     `docs/design/account-recovery.md`.
 
-Two limits remain. A mediator who holds a party's capability token without a linked account passes the
-`OWN_DEAL` check, because a token is a capability, not an identity. A stolen mediator session can read
-case files, because reading needs no proof.
+Two limits remain. A mediator who holds a party's capability token without a linked account, or who has
+a second account, passes the `OWN_DEAL` check, because a token is a capability, not an identity. Only an
+audit of the rulings catches it. A stolen mediator session can read case
+files, because reading needs no proof.
 
 ## Domain types
 
@@ -404,7 +417,7 @@ Party routes accept the party token or a linked session through `viewer`, like e
 
 | Route | Body | Returns |
 |---|---|---|
-| `POST /deals/<id>/dispute` | `{statement, photos}` | `200` and the view. `400 EVIDENCE_INVALID` or `PHOTO_UNKNOWN`. `409 DISPUTES_OFF`, `MEETUP_OVER`, `WRONG_ACTOR`, or `NOT_ACCEPTED_IN_STATE` |
+| `POST /deals/<id>/dispute` | `{statement, photos}` | `200` and the view. `400 EVIDENCE_INVALID` or `PHOTO_UNKNOWN`. `409 DISPUTES_OFF` (also when no mediator is listed), `MEETUP_OVER`, `WRONG_ACTOR`, or `NOT_ACCEPTED_IN_STATE` |
 | `POST /deals/<id>/evidence` | `{statement, photos}` | `200` and the view. `400` as above. `409 EVIDENCE_LIMIT`, `DISPUTE_OVER`, or `NOT_ACCEPTED_IN_STATE` |
 | `GET /deals/<id>` | | for parties, adds `dispute: {openedAt, answerBy, decideBy, left, entries: [{by, at, statement, photos: [{sha256, url}]}]}` and `settlement.ruling: {outcome, note, at}` |
 
@@ -415,7 +428,7 @@ Mediator routes accept the `X-Trato-Session` of an allowlisted account. A reques
 |---|---|---|
 | `GET /mediation/disputes` | | `{disputes: [{dealId, title, amount, state, openedAt, answerBy, decideBy, answered, ready}]}` |
 | `GET /mediation/disputes/<dealId>` | | the case view |
-| `POST /mediation/disputes/<dealId>/rule` | `{outcome, note, proof}` | `200` and the case view. `403 OWN_DEAL`, `PROOF_REQUIRED`, `PROOF_INVALID`, or `PASSKEY_REQUIRED`. `409 AWAITING_ANSWER`, `DISPUTE_OVER`, or `NOT_ACCEPTED_IN_STATE`. `429` |
+| `POST /mediation/disputes/<dealId>/rule` | `{outcome, note, proof}` | `200` and the case view. `403 OWN_DEAL`, `PROOF_REQUIRED`, `PROOF_INVALID`, or `PASSKEY_REQUIRED` (a password or an unpinned passkey). `409 AWAITING_ANSWER`, `DISPUTE_OVER`, or `NOT_ACCEPTED_IN_STATE`. `429` |
 | `GET /me` | | `account.mediator: true` for an allowlisted account |
 | `GET /me/deals` | | each deal gains `disputed`, true when its event log has `DisputeOpened` |
 
@@ -546,8 +559,9 @@ rebases on the first.
 
 Three steps stay with the humans:
 
-- Create each mediator account with a passkey.
-- Deploy with `-c mediators=` and the account ids.
+- Create each mediator account with a passkey, and read its account id and credential id from Cuenta
+  (`GET /me`).
+- Deploy with `-c mediators=<accountId>:<credentialId>,...`, one entry per pinned passkey.
 - Name dispute evidence in the privacy notice, which the app does not have yet.
 
 The lead amended this table, the photo rule, and the human steps after an independent fact-check of
