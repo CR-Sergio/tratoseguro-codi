@@ -12,8 +12,9 @@ import dev_server
 from trato.handlers import timers
 
 _policy = dev_server.default_policy
-dev_server.default_policy = lambda hour_ms=0: replace(
-    _policy(hour_ms) if hour_ms else _policy(), meetup_ttl_ms=int(os.environ.get("MEETUP_MS", "6000"))
+dev_server.default_policy = lambda hour_ms=0, max_amount=None: replace(
+    _policy(hour_ms, max_amount) if hour_ms else _policy(max_amount=max_amount),
+    meetup_ttl_ms=int(os.environ.get("MEETUP_MS", "6000")),
 )
 original = dev_server.Handler.do_POST
 
