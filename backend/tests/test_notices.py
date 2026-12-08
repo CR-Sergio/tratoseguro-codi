@@ -47,6 +47,7 @@ def two_accounts(env: Env) -> tuple[str, str]:
 def open_deal(env: Env, seller: str, buyer: str) -> dict[str, Any]:
     made = call(env, "POST", "/deals", {"title": "Guitarra", "amount": "50.00"}, session=seller)
     deal_id = made["dealId"]
+    env.drain(deal_id)  # production order: the outbox runs right after the create, before anyone joins
     joined = call(env, "POST", f"/deals/{deal_id}/join", {"invite": made["invite"]}, session=buyer)
     return {"id": deal_id, "invite": made["invite"], "seller": made["sellerToken"], "buyer": joined["buyerToken"]}
 
@@ -75,7 +76,7 @@ def test_two_email_accounts_get_the_right_mails_through_release(env: Env) -> Non
     env.drain(deal_id)
 
     sent = [(m.to, m.subject) for m in mailer().sent]
-    assert sent.count((BETO, "Te proponen un trato: Guitarra")) == 1
+    assert not any(s.startswith("Te proponen un trato") for _, s in sent)  # no buyer account exists yet
     assert sorted(to for to, s in sent if s.startswith("Tu dinero está guardado")) == [ANA, BETO]
     assert sorted(to for to, s in sent if s.startswith("¡Trato hecho!")) == [ANA, BETO]
     assert any(to == BETO and s.startswith("Ya hay QR") for to, s in sent)

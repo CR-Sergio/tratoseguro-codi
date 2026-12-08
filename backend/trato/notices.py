@@ -1,5 +1,7 @@
 """The words of a deal notice email. Pure: (template, title, amount, link) in, subject and body out.
-Nothing here can name a token, an invite, a pass, a code or the other party: those never reach this module."""
+Nothing here can name a token, an invite, a pass, a code or the other party: those never reach this module.
+PROPOSED fires when the seller creates the deal, before any buyer account is linked, so no email carries it
+today; its copy keeps the match exhaustive for a channel that knows the buyer earlier."""
 
 from __future__ import annotations
 
