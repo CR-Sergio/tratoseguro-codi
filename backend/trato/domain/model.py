@@ -10,29 +10,32 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from trato.domain.dispute_model import Disputed, DisputeRules, Outcome, Ruling
+from trato.domain.dispute_model import EvidenceRef as EvidenceRef
 from trato.domain.ledger import LedgerTx
 from trato.domain.money import Mxn
 
 Party = Literal["BUYER", "SELLER"]
 Actor = Literal["BUYER", "SELLER", "SYSTEM", "MEDIATOR"]
 TimerKind = Literal["PROPOSAL", "FUNDING", "MEETUP", "DISPUTE"]
-Outcome = Literal["RELEASE", "REFUND"]
 SettlementReason = Literal[
     "HANDOVER_CONFIRMED", "FUNDING_LAPSED_PARTIAL", "MEETUP_DEADLINE_MISSED", "DISPUTE_RULING", "DISPUTE_LAPSED"
 ]
-# fmt: off
 NotifyTemplate = Literal[
-    "PROPOSED", "FUNDING_REQUESTED", "FUNDED", "RELEASED", "REFUNDED", "EXPIRED", "LATE_FUNDS", "CANCELLED",
-    "DISPUTE_OPENED", "DISPUTE_EVIDENCE", "RULED_RELEASE", "RULED_REFUND", "DISPUTE_LAPSED",
+    "PROPOSED",
+    "FUNDING_REQUESTED",
+    "FUNDED",
+    "RELEASED",
+    "REFUNDED",
+    "EXPIRED",
+    "LATE_FUNDS",
+    "CANCELLED",
+    "DISPUTE_OPENED",
+    "DISPUTE_EVIDENCE",
+    "RULED_RELEASE",
+    "RULED_REFUND",
+    "DISPUTE_LAPSED",
 ]
-# fmt: on
-
-
-@dataclass(frozen=True, slots=True)
-class DisputeRules:
-    answer_ms: int  # the buyer's time to answer before a release can go against them
-    decision_ms: int  # decide_by = max(meetup_deadline, opened_at + decision_ms)
-    max_entries: int  # per party, the opening included
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,32 +137,6 @@ class FundedInPerson:
 
 
 @dataclass(frozen=True, slots=True)
-class EvidenceRef:
-    by: Party
-    digest: str  # sha256 of the canonical JSON of the statement and the photos
-
-
-@dataclass(frozen=True, slots=True)
-class Disputed:
-    funded: Mxn
-    opened_at: int
-    answer_by: int
-    decide_by: int
-    entries: tuple[EvidenceRef, ...]  # entries[0] is the seller's opening
-    pass_hash: str | None  # carried from FundedInPerson
-    credited: tuple[str, ...]
-    refunding: tuple[PayoutLeg, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class Ruling:
-    outcome: Outcome
-    mediator: str  # account id, shown in the ops report and never to the parties
-    note: str
-    at: int
-
-
-@dataclass(frozen=True, slots=True)
 class Settling:
     settlement: Settlement
     pending: tuple[PayoutLeg, ...]
@@ -214,6 +191,7 @@ class Deal:
     state: DealState
 
 
+# ---- inputs ----
 @dataclass(frozen=True, slots=True)
 class Propose:
     pass
@@ -355,6 +333,7 @@ OutboxEffect = RequestCodiCharge | ScheduleTimer | RequestPayout | Notify  # wri
 Effect = InTxEffect | OutboxEffect
 
 
+# ---- results ----
 @dataclass(frozen=True, slots=True)
 class Ctx:
     now: int  # epoch ms, read by the adapter, never by domain/

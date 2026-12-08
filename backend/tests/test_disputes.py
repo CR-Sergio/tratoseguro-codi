@@ -6,7 +6,7 @@ import pytest
 from builders import DEAL_ID, T0, new_deal, step
 from test_transition import HOUR, funded
 
-from trato.codec import decode
+from trato.codec import decode, encode
 from trato.domain import ledger
 from trato.domain.edges import can_hold_money, public_status
 from trato.domain.model import (
@@ -449,3 +449,14 @@ def test_a_disputed_deal_has_the_srs_status_and_cannot_be_hidden() -> None:
 def test_the_default_policy_sets_the_dispute_windows_in_its_hour_unit() -> None:
     assert default_policy().disputes == RULES
     assert default_policy(1000).disputes == DisputeRules(24_000, 48_000, 3)
+
+
+def test_every_dispute_state_round_trips_through_the_codec() -> None:
+    d = opened()
+    s = state(d)
+    ruling = Ruling("RELEASE", "acct-m", "n", T0)
+    closed = Settlement(s.funded, ZERO, ZERO, "DISPUTE_RULING", ruling)
+    for value in (s, s.entries[0], ruling, closed, RULES, default_policy(1)):
+        assert decode(encode(value)) == value
+    deal = replace(d, state=Settling(closed, (), ()))
+    assert decode(encode(deal)) == deal
