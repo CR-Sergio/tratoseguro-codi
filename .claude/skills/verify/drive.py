@@ -8,8 +8,8 @@
 It starts its own dev server (moto DynamoDB + FakePey, see backend/tests/dev_server.py) on a free port, drives
 Chromium at 390x844, saves screenshots and ARIA snapshots under <dir>/<journey>/, and stops the server it started.
 Exit 0 only when every requested journey passes. A JS page error fails the journey. No AWS, no pey, no real money.
-Needs: Python Playwright with Chromium (`python3 -m pip install playwright && python3 -m playwright install chromium`)
-and the repo's .venv (`pnpm py:setup`) for the server. This script itself runs under any Python 3.10+.
+Needs the repo's .venv (`pnpm py:setup`: it pins Playwright and installs Chromium). Under a Python without
+Playwright the script re-runs itself with .venv/bin/python.
 """
 
 from __future__ import annotations
@@ -38,17 +38,23 @@ PHOTO_JS = """() => { const c = document.createElement('canvas'); c.width = 320;
 
 PLAYWRIGHT_HELP = (
     "Playwright for Python is not installed for this interpreter.\n"
-    "  Fix: python3 -m pip install playwright && python3 -m playwright install chromium"
+    "  Fix: pnpm py:setup   (installs Playwright and Chromium into .venv; drive.py then re-runs itself under .venv)"
 )
 CHROMIUM_HELP = (
     "Chromium could not start for Playwright.\n"
-    "  Fix: python3 -m playwright install chromium   (set PLAYWRIGHT_BROWSERS_PATH if browsers live elsewhere)\n"
+    "  Fix: pnpm py:setup, or .venv/bin/python -m playwright install chromium\n"
+    "  (set PLAYWRIGHT_BROWSERS_PATH if browsers live elsewhere)\n"
     "  On a bare Linux VM also run: python3 -m playwright install-deps chromium"
 )
 
 try:
     from playwright.sync_api import Browser, BrowserContext, Page, expect, sync_playwright
 except ImportError:
+    for _rel in (".venv/bin/python", ".venv/Scripts/python.exe"):
+        _venv = ROOT / _rel
+        if _venv.exists() and Path(sys.executable).resolve() != _venv.resolve() and not os.environ.get("DRIVE_REEXEC"):
+            os.environ["DRIVE_REEXEC"] = "1"
+            sys.exit(subprocess.call([str(_venv), *sys.argv]))  # noqa: S603
     print(PLAYWRIGHT_HELP, file=sys.stderr)
     sys.exit(2)
 
@@ -788,6 +794,182 @@ def email_change(run: Run) -> bool:
     return run.finish(failed, pages)
 
 
+def continue_as_guest(page: Page, base: str) -> None:
+    page.goto(base)
+    btn(page, "Seguir sin cuenta").click()
+    expect(page.locator("#tabs")).to_be_visible()
+
+
+def deal_id_of(invite: str) -> str:
+    found = re.search(r"deal=([0-9a-f]{32})", invite)
+    assert found, f"no deal id in {invite!r}"
+    return found.group(1)
+
+
+def cancel(run: Run) -> bool:
+    """Seller cancels a fresh deal and the invite shows it cancelled; then a buyer joins (signs) and declines."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        seller = run.phone("seller")
+        pages.append(seller)
+        run.step("seller continues as guest", lambda: continue_as_guest(seller, base))
+        invite: list[str] = []
+        run.step("seller creates a deal", lambda: invite.append(new_deal(seller, "Bici de montaña", "1500")))
+        run.shot(seller, "vendedor-creo")
+
+        def seller_cancels() -> None:
+            btn(seller, "Cancelar trato").click()
+            expect(seller.get_by_text("la invitación deja de funcionar")).to_be_visible()
+            run.shot(seller, "confirma-cancelar")
+            btn(seller, "Sí, cancelar").click()
+            expect(seller.get_by_role("heading", name="Trato cancelado")).to_be_visible()
+            expect(seller.get_by_text("Cancelaste este trato.")).to_be_visible()
+
+        run.step("Cancelar trato asks to confirm; Sí, cancelar shows 'Trato cancelado'", seller_cancels)
+        run.shot(seller, "vendedor-cancelado")
+        buyer = run.phone("buyer")
+        pages.append(buyer)
+
+        def invite_cancelled() -> None:
+            buyer.goto(invite[0])
+            expect(buyer.get_by_role("heading", name="Este trato se canceló")).to_be_visible()
+            _assert(btn(buyer, "Firmar trato").count() == 0, "the buyer can still sign a cancelled deal")
+
+        run.step("the buyer's invite shows 'Este trato se canceló' and no way to sign", invite_cancelled)
+        run.shot(buyer, "invitacion-cancelada")
+        second: list[str] = []
+        run.step("seller creates a second deal", lambda: second.append(new_deal(seller, "Guitarra eléctrica", "2500")))
+        buyer2 = run.phone("buyer2")
+        pages.append(buyer2)
+
+        def buyer_joins() -> None:
+            buyer2.goto(second[0])
+            expect(btn(buyer2, "Firmar trato")).to_be_visible()
+            sign_contract(buyer2)
+            expect(btn(buyer2, "Cancelar trato")).to_be_visible()
+
+        run.step("the buyer opens the invite and signs", buyer_joins)
+        run.shot(buyer2, "comprador-firmo")
+
+        def buyer_declines() -> None:
+            btn(buyer2, "Cancelar trato").click()
+            btn(buyer2, "Sí, cancelar").click()
+            expect(buyer2.get_by_role("heading", name="Trato cancelado")).to_be_visible()
+            expect(buyer2.get_by_text("Cancelaste este trato.")).to_be_visible()
+
+        run.step("the buyer cancels and sees 'Trato cancelado'", buyer_declines)
+        run.shot(buyer2, "comprador-cancelo")
+
+        def seller_sees() -> None:
+            expect(seller.get_by_role("heading", name="Trato cancelado")).to_be_visible()
+            expect(seller.get_by_text("Quien compra canceló este trato.")).to_be_visible()
+
+        run.step("the seller's screen says the buyer cancelled", seller_sees)
+        run.shot(seller, "vendedor-ve-cancelacion")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def receipt(run: Run) -> bool:
+    """A deal is released; both parties open Ver comprobante; a stranger is refused; print hides the tab bar."""
+    base, failed, pages = run.server.base, None, []
+    full_hash = re.compile(r"^[0-9a-f]{64}$")
+    try:
+        seller = run.phone("seller")
+        pages.append(seller)
+        run.step("seller continues as guest", lambda: continue_as_guest(seller, base))
+        invite: list[str] = []
+        shown: list[str] = []
+
+        def create_and_sign() -> None:
+            invite.append(new_deal(seller, "Bici de montaña", "1500"))
+            expect(seller.locator("#huella")).to_have_text(full_hash)
+            shown.append(seller.locator("#huella").inner_text())
+            sign_contract(seller)
+
+        run.step("seller creates a deal, reads its 64-character fingerprint and signs", create_and_sign)
+        buyer = run.phone("buyer")
+        pages.append(buyer)
+        run.step(
+            "buyer opens the invite and signs",
+            lambda: (
+                buyer.goto(invite[0]),
+                expect(btn(buyer, "Firmar trato")).to_be_visible(),
+                expect(buyer.locator("#huella")).to_have_text(shown[0]),
+                sign_contract(buyer, last=True),
+            ),
+        )
+        run.step(
+            "Simular pago funds the deal",
+            lambda: (
+                buyer.get_by_role("button", name=re.compile("Simular pago")).click(),
+                expect(buyer.get_by_role("heading", name="Tu dinero está guardado")).to_be_visible(),
+            ),
+        )
+
+        def release() -> None:
+            btn(buyer, "Ya lo tengo, mostrar QR").click()
+            for i in range(3):
+                buyer.check(f"#c{i}")
+            btn(buyer, "Ya lo tengo, mostrar QR").click()
+            expect(buyer.get_by_role("heading", name="Que quien vende lo escanee")).to_be_visible()
+            seller.fill("#pase", (buyer.locator("details p.mono").text_content() or "").strip())
+            btn(seller, "Confirmar con el código").click()
+            expect(seller.get_by_role("heading", name=re.compile(r"Recibes \$1,500"))).to_be_visible()
+            expect(buyer.get_by_role("heading", name=re.compile(r"Quien vende recibió \$1,500"))).to_be_visible()
+
+        run.step("buyer shows the pass, seller enters it: the deal is released", release)
+
+        def open_receipt(who: str, page: Page) -> None:
+            page.get_by_role("link", name="Ver comprobante").click()
+            expect(page.get_by_role("article", name="Comprobante del trato")).to_be_visible()
+            expect(page.locator("#huella")).to_have_text(shown[0])
+            expect(page.get_by_text("Se liberó a quien vende")).to_be_visible()
+            expect(page.get_by_text("Firma · quien vende")).to_be_visible()
+            expect(page.get_by_text("Firma · quien compra")).to_be_visible()
+            run.shot(page, f"comprobante-{who}")
+
+        run.step(
+            "seller: Ver comprobante shows the same fingerprint, signatures and release",
+            lambda: open_receipt("vendedor", seller),
+        )
+        run.step(
+            "buyer: Ver comprobante shows the same fingerprint, signatures and release",
+            lambda: open_receipt("comprador", buyer),
+        )
+
+        def stranger_refused() -> None:
+            stranger = run.phone("stranger")
+            pages.append(stranger)
+            stranger.goto(f"{base}/#/trato/{deal_id_of(invite[0])}/comprobante")
+            expect(stranger.get_by_text("Este trato no es tuyo.")).to_be_visible()
+            _assert(stranger.locator("#huella").count() == 0, "a stranger sees the contract fingerprint")
+            _assert(stranger.get_by_text("Comprobante de trato").count() == 0, "a stranger sees the receipt")
+            run.shot(stranger, "comprobante-extrano")
+
+        run.step("the receipt route without a party token is refused", stranger_refused)
+
+        def print_hides_tabs() -> None:
+            seller.goto(base + "/#/historial")
+            expect(seller.locator("#tabs")).to_be_visible()
+            seller.emulate_media(media="print")
+            expect(seller.locator("#tabs")).to_be_hidden()
+            run.shot(seller, "impresion-sin-tabs")
+            seller.emulate_media(media="screen")
+            seller.goto(f"{base}/#/trato/{deal_id_of(invite[0])}/comprobante")
+            expect(btn(seller, "Guardar o imprimir")).to_be_visible()
+            seller.emulate_media(media="print")
+            expect(btn(seller, "Guardar o imprimir")).to_be_hidden()
+            expect(seller.locator("header.barra")).to_be_hidden()
+            run.shot(seller, "impresion-comprobante")
+
+        run.step("print layout hides the tab bar, the header and the print button", print_hides_tabs)
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
 def _assert(cond: bool, why: str) -> None:
     if not cond:
         raise AssertionError(why)
@@ -803,6 +985,8 @@ JOURNEYS: dict[str, Callable[[Run], bool]] = {
     "photos": photos,
     "theme": theme,
     "pay-release": pay_release,
+    "cancel": cancel,
+    "receipt": receipt,
 }
 
 
