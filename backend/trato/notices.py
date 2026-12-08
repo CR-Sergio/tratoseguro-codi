@@ -1,0 +1,82 @@
+"""The words of a deal notice email. Pure: (template, title, amount, link) in, subject and body out.
+Nothing here can name a token, an invite, a pass, a code or the other party: those never reach this module.
+PROPOSED fires when the seller creates the deal, before any buyer account is linked, so no email carries it
+today; its copy keeps the match exhaustive for a channel that knows the buyer earlier."""
+
+from __future__ import annotations
+
+from typing import assert_never
+
+from trato.domain.model import NotifyTemplate
+from trato.domain.money import Mxn
+
+FOOTER = "Te escribimos porque tu cuenta es parte de este trato."
+
+
+def money(amount: Mxn) -> str:
+    pesos, cents = divmod(amount.centavos, 100)
+    return f"${pesos:,}.{cents:02d}"
+
+
+def _copy(template: NotifyTemplate) -> tuple[str, str, str]:
+    """(subject lead, what happened, what to do next)."""
+    match template:
+        case "PROPOSED":
+            return (
+                "Te proponen un trato",
+                "Te propusieron este trato.",
+                "Revisa las condiciones y firma si estás de acuerdo.",
+            )
+        case "FUNDING_REQUESTED":
+            return (
+                "Ya hay QR para pagar",
+                "Los dos firmaron. Ya está listo el QR de CoDi.",
+                "Págalo para que tu dinero quede guardado.",
+            )
+        case "FUNDED":
+            return (
+                "Tu dinero está guardado",
+                "El pago llegó y el dinero está guardado.",
+                "Nos vemos en persona. Al entregar, el comprador muestra su QR y el vendedor lo escanea.",
+            )
+        case "RELEASED":
+            return (
+                "¡Trato hecho!",
+                "La entrega se confirmó y el dinero ya va en camino al vendedor.",
+                "No tienes que hacer nada más.",
+            )
+        case "REFUNDED":
+            return (
+                "Tu dinero va de regreso",
+                "El trato no se completó y el dinero se está devolviendo.",
+                "No tienes que hacer nada más. Verás el movimiento en tu banco.",
+            )
+        case "EXPIRED":
+            return (
+                "El trato venció",
+                "El tiempo se acabó y el trato venció sin completarse.",
+                "Si todavía quieren hacerlo, creen un trato nuevo.",
+            )
+        case "LATE_FUNDS":
+            return (
+                "Llegó un pago fuera de tiempo",
+                "Llegó un pago después de que el trato ya no podía recibirlo.",
+                "El dinero regresa a quien lo pagó. No tienes que hacer nada.",
+            )
+        case "CANCELLED":
+            return (
+                "El trato se canceló",
+                "La otra persona canceló el trato.",
+                "No se movió dinero de más. Puedes crear otro trato cuando quieras.",
+            )
+        case _:
+            assert_never(template)
+
+
+def compose(template: NotifyTemplate, title: str, amount: Mxn, link: str) -> tuple[str, str]:
+    lead, happened, next_step = _copy(template)
+    one_line = " ".join(title.split())
+    body = (
+        f"{happened}\n\nTrato: {one_line}\nMonto: {money(amount)}\n\n{next_step}\n\nÁbrelo aquí: {link}\n\n{FOOTER}\n"
+    )
+    return f"{lead}: {one_line}", body
