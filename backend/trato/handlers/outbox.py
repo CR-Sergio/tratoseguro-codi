@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from typing import Any, assert_never, cast
 
 from boto3.dynamodb.types import TypeDeserializer
@@ -23,12 +24,32 @@ from trato.domain.model import (
     TimerFired,
 )
 from trato.handlers import wiring
-from trato.ports import PEY_MIN_QR_S
+from trato.notices import compose
+from trato.ports import PEY_MIN_QR_S, Mail
 from trato.service import apply
 
 log = logging.getLogger(__name__)
 SCHEDULER_LEAD_MS = 60_000
 _de = TypeDeserializer()
+
+
+def _notify(deps: wiring.Deps, deal_id: str, effect: Notify) -> None:
+    """Email the account linked to that party, if it has an address. Best effort: a missing account, a missing
+    address or a failed send never fails the effect, and the log carries neither address nor content."""
+    try:
+        loaded = deps.store.load(deal_id)
+        if loaded is None:
+            return
+        deal = loaded[0]
+        for account_id, party in deps.store.load_accounts(deal_id).items():
+            account = deps.accounts.get(account_id) if party == effect.to else None
+            if account is None or not account.email:
+                continue
+            link = f"{deps.web_origin}/#/trato/{deal_id}"
+            subject, body = compose(effect.template, deal.terms.title, deal.terms.amount, link)
+            deps.mailer.send(Mail(account.email, subject, body))
+    except Exception as e:
+        sys.stderr.write(f"notice not sent: {deal_id} {effect.template} {type(e).__name__}\n")
 
 
 def run_effect(deal_id: str, effect: OutboxEffect) -> None:
@@ -63,7 +84,7 @@ def run_effect(deal_id: str, effect: OutboxEffect) -> None:
             payout_id = deps.payout.pay(deal_id, effect.leg)
             apply(deps.store, deal_id, PayoutConfirmed(payout_id), "SYSTEM", deps.now_ms())
         case Notify():
-            log.info("notify %s %s %s", deal_id, effect.to, effect.template)  # WhatsApp lands in a later task
+            _notify(deps, deal_id, effect)
         case _:
             assert_never(effect)
 
