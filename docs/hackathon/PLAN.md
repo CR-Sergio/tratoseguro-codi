@@ -4,20 +4,30 @@
 Shopify tasks below are cancelled; the human tasks for pey, AWS, the postulation and the video still
 stand, because the general prize needs a real CoDi charge in production (`docs/hackathon/RULES.md`).
 
+**Status on 2026-12-07**, from `git log` on `main` (PR numbers in brackets):
+
 ## App work, in order
 
 | Id | Task | Zone | Status |
 |---|---|---|---|
-| F-12..F-16 | The phone app: deal journey, passkeys, email accounts, home, history, account, hidden deals | mixed | merged |
-| F-17 | Photos of the item, sealed into the signed terms (`docs/design/photos.md`) | red | brief ready |
+| F-12..F-16 | The phone app: deal journey, passkeys, email accounts, home, history, account, hidden deals | mixed | merged (#20, #24, #25, #27, #28) |
+| F-17 | Photos of the item, sealed into the signed terms (`docs/design/photos.md`) | red | merged (#31) |
+| B-2..B-5 | Bug fixes: clean 4xx on malformed input, account recovery locks a thief out, crafted links refused, the CoDi QR never outlives the deal | red | merged (#38, #39, #37, #36) |
+| F-18 | Cancel a deal before any CoDi charge exists | red | merged (#42) |
+| F-19 | API throttling, a configurable demo cap (`maxAmountMxn`), a demo notice, a read-only ops report | green | merged (#44) |
+| F-20 | A closing receipt for every finished deal, with a print layout | green | merged (#43) |
+| F-21 | `drive.py` journeys for recovery, proof and email change | green | merged (#40) |
+| F-22..F-27 | Briefs on `main` (3a70c14); code not merged at this date | mixed | in flight |
+| F-24 | Playwright pinned in `requirements-dev.txt`, `pnpm dev` honors the demo cap and notice, `drive.py` cancel and receipt journeys, this status | green | this branch |
 
-Next candidates, not yet chosen by the owner: disputes with a mediator; the pay screen and scanning the
-handover pass with the camera; cancelling a deal before it is paid; the contract in plain language
-with its integrity hash; demo hardening (seed data, API throttling, error page). Out: shipping by
-courier, WhatsApp, KYC.
+Next candidates, not yet chosen by the owner: disputes with a mediator; the contract in plain language
+with its integrity hash; demo hardening (seed data, error page). Out: shipping by courier, WhatsApp, KYC.
+The human tasks H-1 to H-9 below are not recorded in `git log` (no deploy, no real CoDi payment).
 
 The rest of this file is the original plan, kept for its human tasks (H-1 to H-9). Its F-numbers
 collide with the tasks above; new tasks continue from F-18.
+
+The table in the original plan below is stale: its F-numbers mean other tasks, and the connectors are cancelled.
 
 ## Original plan
 

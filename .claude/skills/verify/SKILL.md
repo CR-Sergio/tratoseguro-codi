@@ -15,13 +15,13 @@ python3 .claude/skills/verify/drive.py <journey>|all --out <evidence-dir>
 python3 .claude/skills/verify/drive.py list
 ```
 
-Journeys: `passkey`, `email`, `recovery`, `proof`, `email-change`, `hide`, `photos`, `theme`, `pay-release`. Pick them from `features/README.md`. Exit 0 means every requested journey passed; any failed step or JS page error exits 1; missing tooling exits 2 with the fix printed.
+Journeys: `passkey`, `email`, `recovery`, `proof`, `email-change`, `hide`, `photos`, `theme`, `pay-release`, `cancel`, `receipt`. Pick them from `features/README.md`. Exit 0 means every requested journey passed; any failed step or JS page error exits 1; missing tooling exits 2 with the fix printed.
 
 ## Launch
 
 `drive.py` runs `backend/tests/dev_server.py` (the same server as `pnpm dev`) with `.venv/bin/python` on a free port, from an empty moto table, and waits until `/config.json` says `dev: true` and `/dev/mail` answers. It never touches port 8787, so it can run beside `pnpm dev` and beside other runs. The browser uses `http://localhost:<port>`: passkeys refuse `127.0.0.1`.
 
-Needs: `.venv` (`pnpm install --frozen-lockfile && pnpm py:setup`) for the server, and Python Playwright with Chromium for the driver: `python3 -m pip install playwright && python3 -m playwright install chromium`. The driver runs under any Python with Playwright; `.venv` does not ship it. If the browser lives elsewhere, set `PLAYWRIGHT_BROWSERS_PATH`.
+Needs: `.venv` (`pnpm install --frozen-lockfile && pnpm py:setup`). `requirements-dev.txt` pins Playwright and `py:setup` installs its Chromium, so a fresh `.venv` runs every journey. Under a Python without Playwright, `drive.py` re-runs itself with `.venv/bin/python`. If the browser lives elsewhere, set `PLAYWRIGHT_BROWSERS_PATH`.
 
 ## Doctor
 
