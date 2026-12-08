@@ -17,11 +17,15 @@ stand, because the general prize needs a real CoDi charge in production (`docs/h
 | F-19 | API throttling, a configurable demo cap (`maxAmountMxn`), a demo notice, a read-only ops report | green | merged (#44) |
 | F-20 | A closing receipt for every finished deal, with a print layout | green | merged (#43) |
 | F-21 | `drive.py` journeys for recovery, proof and email change | green | merged (#40) |
-| F-22..F-27 | Briefs on `main` (3a70c14); code not merged at this date | mixed | in flight |
-| F-24 | Playwright pinned in `requirements-dev.txt`, `pnpm dev` honors the demo cap and notice, `drive.py` cancel and receipt journeys, this status | green | this branch |
+| F-22 | Email notices to account holders when the other party acts | green | in flight |
+| F-23 | The other party's record (deals closed without dispute, account age) before signing | green | in flight |
+| F-24 | Playwright pinned in `requirements-dev.txt`, `pnpm dev` honors the demo cap and notice, `drive.py` cancel and receipt journeys, this status | green | in flight |
+| F-25 | Small interface fixes from the audit | red | in flight |
+| F-26 | Late funds go back to the buyer by themselves; cancel while nothing is paid | red | in flight |
+| F-27 | Design of the minimal dispute, with the team as mediator (`docs/design/disputes.md`) | green | in flight |
 
-Next candidates, not yet chosen by the owner: disputes with a mediator; the contract in plain language
-with its integrity hash; demo hardening (seed data, error page). Out: shipping by courier, WhatsApp, KYC.
+Next candidates, not yet chosen by the owner: mutual rating when a deal closes; demo hardening (seed
+data, error page). Out: shipping by courier, WhatsApp, KYC.
 The human tasks H-1 to H-9 below are not recorded in `git log` (no deploy, no real CoDi payment).
 
 The rest of this file is the original plan, kept for its human tasks (H-1 to H-9). Its F-numbers
