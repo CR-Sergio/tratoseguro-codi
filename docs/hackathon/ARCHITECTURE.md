@@ -30,7 +30,7 @@ The bounty connectors were dropped on 2026-12-05; the app is the whole scope. Th
 ## Repo layout
 
 ```
-backend/trato/domain/      pure: model.py, transition.py, edges.py, ledger.py, money.py
+backend/trato/domain/      pure: model.py, transition.py, transition_disputed.py, settle.py, edges.py, ledger.py, money.py
 backend/trato/service.py   load -> transition -> commit, retry on version race
 backend/trato/adapters/    store.py (DynamoDB), pey_http.py, webhooks.py, aws.py, fakes.py
 backend/trato/handlers/    api.py, pey_webhook.py, outbox.py, timers.py, wiring.py
@@ -51,6 +51,8 @@ tools/, .agents/, .claude/ the harness (TypeScript) plus domain_purity.py and bo
 | `CHARGE#<codiQrId>` | `CHARGE` | deal id, QR image | `ChargeIssued` transition |
 | `DEDUP#WEBHOOK#<webhook-id>` | `DEDUP` | TTL 30 days | webhook transition |
 | `DEDUP#PEYTX#<transactionId>` | `DEDUP` | TTL 30 days | webhook transition |
+| `DEAL#<id>` | `CASE#<ver>#<n>` | one dispute entry: by, statement, photos, time | `OpenDispute`, `AddEvidence` (in the same transaction as the state) |
+| `DISPUTES` | `<openedAt>#<dealId>` | the index of every dispute, newest first on read | `OpenDispute` |
 | `UNMATCHED#<transactionId>` | `UNMATCHED` | verified payment we did not apply, and why | webhook handler |
 
 Every item but `META` is put with `attribute_not_exists(pk)`: the event log and ledger are append-only.
@@ -63,18 +65,24 @@ Draft --Propose--> Proposed --Sign--> PartiallySigned --Sign(other party)--> Awa
 AwaitingFunds --ChargeIssued--> AwaitingFunds (QR attached)
 AwaitingFunds --ChargeSettled--> AwaitingFunds (partial) | FundedInPerson (paid in full)
 FundedInPerson --IssueHandoverPass(buyer)--> FundedInPerson --ConfirmHandover(seller scans)--> Settling
+FundedInPerson --OpenDispute(seller, before meetup_deadline)--> Disputed (the hold stays; no meetup refund)
+Disputed --AddEvidence(a party)--> Disputed
+Disputed --Rule(mediator, before decide_by)--> Settling (whole amount to the seller or the buyer)
+Disputed --TimerFired(DISPUTE, at decide_by)--> Settling (refund to the buyer, DISPUTE_LAPSED)
+Disputed --IssueHandoverPass(buyer)--> Disputed --ConfirmHandover(seller scans)--> Settling
 Settling --PayoutConfirmed(each leg)--> Closed
 Proposed | PartiallySigned --Cancel(either party)--> Cancelled (no charge exists, no money moves)
 AwaitingFunds --Cancel(either party)--> Cancelled (only while nothing is received; else Rejected HAS_FUNDS)
-Cancelled | Closed | Expired | FundedInPerson | Settling --ChargeSettled--> same state (late funds, refund leg)
-FundedInPerson | Closed | Expired | Cancelled --PayoutConfirmed(late leg)--> same state (LATE_REFUND)
+Cancelled | Closed | Expired | FundedInPerson | Disputed | Settling --ChargeSettled--> same state (late funds, refund leg)
+FundedInPerson | Disputed | Closed | Expired | Cancelled --PayoutConfirmed(late leg)--> same state (LATE_REFUND)
 Timers: Proposed/PartiallySigned -> Expired; AwaitingFunds -> Expired (nothing paid) or Settling
-        (refund what was paid); FundedInPerson -> Settling (refund, meetup missed)
+        (refund what was paid); FundedInPerson -> Settling (refund, meetup missed); Disputed -> Settling
+        (refund, nobody decided by decide_by); a MEETUP timer in Disputed is a NoOp
 ```
 
 `backend/trato/domain/edges.py` holds these edges as data; a property test fails on any `Changed`
-result that is not one of them. Courier delivery (`FundedCourier`, `InTransit`, `Inspecting`) and
-disputes keep the shape in `docs/design/deals-domain.md` and come after the demo path is solid.
+result that is not one of them. Courier delivery (`FundedCourier`, `InTransit`, `Inspecting`) keeps the shape in
+`docs/design/deals-domain.md` and comes after the demo path is solid. Disputes follow `docs/design/disputes.md`.
 
 ## pey realism (R2)
 
@@ -162,7 +170,11 @@ differs is a bug.
 |---|---|---|
 | TypeScript in `server/src/modules/deals/domain/`, ESLint purity rules | Python; `tools/domain_purity.py` + pyright `reportMatchNotExhaustive` | Bounty needs Python Lambdas. |
 | Branded ids, `Instant`, `Sha256Hex` | Plain `str` and `int` epoch ms; money stays a type (`Mxn`) | Brands buy little in Python; money is where a mix-up costs. |
-| `Withdrawn`, `FundedCourier`, `InTransit`, `Inspecting`, `Disputed`, `SettlementBlocked` | Not built | Demo is in-person delivery; courier and disputes come after it. |
+| `Withdrawn`, `FundedCourier`, `InTransit`, `Inspecting`, `SettlementBlocked` | Not built | Demo is in-person delivery; courier comes after it. |
+| `Disputed` has `holdId`, `disputeId`, and `frozenFrom`, and no deadline | `Disputed` has `answer_by` and `decide_by`, and no dispute id | The deal holds its one dispute. With a deadline, the team never holds a stranger's money without end. |
+| `DisputeOpened` and `DisputeResolved` arrive from a dispute module | `OpenDispute`, `AddEvidence`, and `Rule` are deal inputs | In shape A the deal owns the decision. |
+| Property 5 says that only `DisputeResolved` leads to `Settling` | A ruling, the lapse, or the scanned pass leads to `Settling` | The pass is the buyer's consent, and the lapse is the default outcome. |
+| `frozenFrom` is `FundedInPerson`, `InTransit`, or `Inspecting` | Only `FundedInPerson` | Courier delivery is not built. |
 | `holdId` per hold | One hold per deal: `liability:hold:<deal>` | One charge, one hold in the slice. |
 | States carry no payment ids | Every state from `AwaitingFunds` on (and `Expired`) carries `credited` pey transaction ids | Dedupe a QR paid twice inside the pure function. |
 | `Result<Transition, Rejected>` | `Rejected` is a third variant of `Transition` | One `match` at the call site. |
@@ -173,7 +185,7 @@ differs is a bug.
 | `BurnPass` effect, `HandoverProof` | `IssueHandoverPass { token_hash }` input, `ConfirmHandover { token }` | The pass hash lives in `FundedInPerson`; no separate store. |
 | `DealPolicy` with rules version, inspection, ship-by, dispute windows | `Policy` with limit, proposal/funding/meetup TTLs, `qr_expiration_s` | Only what the slice uses; still frozen per deal. |
 | `RequestSeal`, `IssueQrPass`, `StartTracking`, `OpenRatingSurvey`, `RaiseOpsAlert` | Not built; `IndexCharge` added (QR to deal index) | Out of demo scope; the webhook needs the index. |
-| Properties 1-8 with fast-check | Hypothesis: 1, 2, 3, 4, 6 plus "only declared edges" and "funding capped at the deal amount" | 5 needs `Disputed`, 7 needs a replayable event log (events store names only), 8 needs `rules/`. |
+| Properties 1-8 with fast-check | Hypothesis: 1, 2, 3, 4, 5, 6 plus "only declared edges" and "funding capped at the deal amount" | 5 is `test_dispute_properties.py` (see the Property 5 row above), 7 needs a replayable event log (events store names only), 8 needs `rules/`. |
 | Parties identified by user accounts | Capability tokens; the buyer's is minted on invite redemption | No sign-up in a 2-minute deal. |
 
 ## Alternatives considered and rejected
