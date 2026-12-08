@@ -30,7 +30,7 @@ class EventBridgeScheduler:
         self._client: Any = client or boto3.client("scheduler")
 
     def schedule(self, name: str, at_ms: int, deal_id: str, timer: TimerKind) -> None:
-        at = datetime.fromtimestamp(at_ms / 1000, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S")
+        at = datetime.fromtimestamp(-(-at_ms // 1000), tz=UTC).strftime("%Y-%m-%dT%H:%M:%S")
         # Same name already scheduled: idempotent.
         with contextlib.suppress(self._client.exceptions.ConflictException):
             self._client.create_schedule(
