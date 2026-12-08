@@ -10,7 +10,7 @@ import sys
 from harness import Ctx, guest, run, session
 from playwright.sync_api import BrowserContext, Page, expect
 
-PASSWORD = "una-clave-larga-42"  # noqa: S105
+PASSWORD = "una-clave-larga-42"
 
 
 def reader(ctx: BrowserContext, page: Page) -> None:
