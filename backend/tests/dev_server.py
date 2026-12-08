@@ -2,7 +2,8 @@
 FakePey, the outbox drained after every request, and `POST /dev/pay/<dealId>` to pay the CoDi QR the
 way a bank app would. Run `pnpm dev`, then open http://localhost:8787 (passkeys refuse IP addresses, so not 127.0.0.1).
 A phone on the same Wi-Fi (HOST=0.0.0.0) is plain http: invite links work,
-passkeys do not. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS)."""
+passkeys do not. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS).
+MAX_AMOUNT_MXN=100 lowers the per-deal cap and DEMO=1 shows the demo notice, as on the deployed app."""
 
 from __future__ import annotations
 
@@ -24,8 +25,9 @@ from moto import mock_aws
 from trato.adapters.aws import SimulatedPayout
 from trato.adapters.fakes import FakeMailer, FakePey, FakePhotoStore, FakeScheduler
 from trato.adapters.store import DealStore
+from trato.config import parse_max_amount
 from trato.domain.model import AwaitingFunds
-from trato.domain.money import parse_mxn
+from trato.domain.money import parse_mxn, to_decimal_string
 from trato.handlers import api, outbox, pey_webhook, wiring
 from trato.handlers.wiring import Deps, default_policy
 from trato.ports import Mail
@@ -33,6 +35,7 @@ from trato.ports import Mail
 WEB = Path(__file__).resolve().parents[2] / "web"
 PORT = int(os.environ.get("PORT", "8787"))
 HOST = os.environ.get("HOST", "127.0.0.1")  # 0.0.0.0 opens it to the LAN, for a real phone
+DEMO = os.environ.get("DEMO", "").strip().lower() in ("true", "1", "yes")
 SECRET = "whsec_" + base64.b64encode(b"dev-server-secret-dev-server-32b").decode()
 
 
@@ -54,7 +57,8 @@ class Dev:
         self.photos = FakePhotoStore()
         now = lambda: int(time.time() * 1000)  # noqa: E731
         hour_ms = int(os.environ.get("DEMO_HOUR_MS", "60000"))
-        policy = default_policy(hour_ms)
+        self.max_amount = parse_max_amount(os.environ.get("MAX_AMOUNT_MXN"))
+        policy = default_policy(hour_ms, self.max_amount)
         wiring.use(
             Deps(
                 self.store,
@@ -158,7 +162,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/dev/mail":
             return self._json(200, {"mail": [vars_of(m) for m in self.dev.mailer.sent[-10:]]})
         if self.path == "/config.json":
-            return self._json(200, {"apiUrl": "", "dev": True})
+            cap = to_decimal_string(self.dev.max_amount)
+            return self._json(200, {"apiUrl": "", "dev": True, "demo": DEMO, "maxAmount": cap})
         rel = self.path.split("?")[0].split("#")[0].lstrip("/") or "index.html"
         target = (WEB / rel).resolve()
         if WEB not in target.parents or not target.is_file():
