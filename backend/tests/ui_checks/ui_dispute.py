@@ -6,6 +6,7 @@ Run: python3 backend/tests/ui_checks/ui_dispute.py   (screenshots in .agents/run
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -25,6 +26,44 @@ def pin_mediator(c: Ctx, page: Page) -> None:
             headers: {"x-trato-session": JSON.parse(localStorage.getItem("tratoseguro:account")).session}})).status"""
     )
     assert status == 200, status
+
+
+MEDIATOR_DEVICE = "dispositivo registrado como mediador"
+
+
+def device(c: Ctx, source: Page, passkeys: bool) -> Page:
+    stored = source.evaluate("localStorage.getItem('tratoseguro:account')")
+    ctx = c.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="es-MX")
+    ctx.set_default_timeout(15000)
+    if not passkeys:
+        ctx.add_init_script("delete window.PublicKeyCredential;")
+    ctx.add_init_script(f"localStorage.setItem('tratoseguro:account', {json.dumps(stored)});")
+    page = ctx.new_page()
+    c.watch(page)
+    if passkeys:
+        cdp = ctx.new_cdp_session(page)
+        cdp.send("WebAuthn.enable")
+        cdp.send(
+            "WebAuthn.addVirtualAuthenticator",
+            {
+                "options": {
+                    "protocol": "ctap2",
+                    "transport": "internal",
+                    "hasResidentKey": True,
+                    "hasUserVerification": True,
+                    "isUserVerified": True,
+                }
+            },
+        )
+    return page
+
+
+def rule_from(page: Page, url: str) -> None:
+    page.goto(url)
+    page.reload()
+    page.locator("[data-fallo=REFUND]").click()
+    page.fill("#nota", NOTE)
+    page.get_by_role("button", name="Confirmar con mi huella").click()
 
 
 def main() -> int:
@@ -75,10 +114,13 @@ def main() -> int:
             expect(mediator.locator("article[data-lado=BUYER]")).to_contain_text(REPLY)
             mediator.get_by_role("button", name="Confirmar con mi huella").click()
             expect(mediator.locator("form [role=alert]")).to_contain_text("Elige a quién")
+            alert = mediator.locator("form [role=alert]")
             mediator.locator("[data-fallo=RELEASE]").click()
+            expect(alert).to_have_text("")
             mediator.get_by_role("button", name="Confirmar con mi huella").click()
-            expect(mediator.locator("form [role=alert]")).to_contain_text("Escribe el motivo")
+            expect(alert).to_contain_text("Escribe el motivo")
             mediator.fill("#nota", NOTE)
+            expect(alert).to_have_text("")
             c.shot(mediator, "04-caso-ready")
             mediator.get_by_role("button", name="Confirmar con mi huella").click()
             expect(mediator.locator("#decision")).to_have_text("Se liberó a quien vende.")
@@ -107,7 +149,48 @@ def main() -> int:
             c.shot(seller, "09-seller-cuenta-zero")
             return None
 
-        return run({"seller reports, buyer answers, a mediator rules, both see it and the receipt": journey}, c)
+        def cues() -> str | None:
+            seller = seller_with_account(c)
+            _, buyer = c.phone()
+            deal_id, seller, buyer = funded(c, seller, buyer)
+            report(seller)
+            seller.get_by_role("button", name="Pedir revisión").click()
+            expect(seller.get_by_role("heading", name="Algo no cuadra. Lo revisamos juntos.")).to_be_visible()
+            mediator = seller_with_account(c)
+            pin_mediator(c, mediator)
+            url = f"{c.server.base}/#/mediacion/{deal_id}"
+            mediator.goto(url)
+            mediator.reload()
+            release, refund = mediator.locator("[data-fallo=RELEASE]"), mediator.locator("[data-fallo=REFUND]")
+            expect(release.locator(".marca")).to_be_hidden()
+            expect(refund.locator(".marca")).to_be_hidden()
+            release.click()
+            expect(release.locator(".marca")).to_be_visible()
+            expect(refund.locator(".marca")).to_be_hidden()
+            expect(release).to_have_attribute("aria-pressed", "true")
+            c.shot(mediator, "10-choice-selected")
+            refund.click()
+            expect(refund.locator(".marca")).to_be_visible()
+            expect(release.locator(".marca")).to_be_hidden()
+
+            offline = device(c, mediator, passkeys=False)
+            rule_from(offline, url)
+            expect(offline.locator("form [role=alert]")).to_contain_text(MEDIATOR_DEVICE)
+            c.shot(offline, "11-no-passkey-support")
+
+            other = device(c, mediator, passkeys=True)
+            rule_from(other, url)
+            expect(other.locator("form [role=alert]")).to_contain_text(MEDIATOR_DEVICE)
+            c.shot(other, "12-wrong-device")
+            return None
+
+        return run(
+            {
+                "seller reports, buyer answers, a mediator rules, both see it and the receipt": journey,
+                "ruling form: choice mark, errors clear, passkey failures name the mediator device": cues,
+            },
+            c,
+        )
 
 
 if __name__ == "__main__":

@@ -33,6 +33,8 @@ a { color: var(--azul); }
 .btn-principal { background: var(--tinta); color: var(--sobre-tinta); }
 .btn-fiesta { background: var(--amarillo); color: var(--sobre-color); border-color: var(--sobre-color); box-shadow: var(--sombra-registro); }
 .btn-ancho { width: 100%; }
+.opcion[aria-pressed="true"] { background: var(--amarillo); color: var(--sobre-color); border-color: var(--sobre-color); box-shadow: var(--sombra-registro); }
+.opcion .marca { font-weight: 800; }
 .enlace { background: none; border: 0; padding: var(--esp-2); font: 600 14px/20px var(--display); color: var(--azul); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 .tarjeta { background: var(--papel-elevado); border: 1px solid var(--linea); border-radius: var(--radio-grande); padding: var(--esp-6); }

@@ -1842,7 +1842,10 @@ const RULING_ERRORS = {
   RATE_LIMITED: "Ya diste muchos fallos en una hora. Espera un rato e inténtalo otra vez.",
   NOT_MEDIATOR: "Esta cuenta no está en el equipo de mediación. Entra con la cuenta del equipo.",
 };
-const rulingMessage = (e) => (e instanceof ApiError && e.code in RULING_ERRORS ? RULING_ERRORS[e.code] : e instanceof ApiError ? explain(e) : passkeyMessage(e));
+const rulingMessage = (e) =>
+  e instanceof ApiError && e.code in RULING_ERRORS ? RULING_ERRORS[e.code]
+    : e instanceof ApiError && e.code !== "PASSKEY_REJECTED" ? explain(e)
+    : RULING_ERRORS.PASSKEY_REQUIRED;
 
 async function mediacion(id) {
   if (!account.signedIn()) return show(id, gate("Mediación", "Entra con la cuenta del equipo para ver las disputas."));
@@ -1886,18 +1889,21 @@ function ruleForm(c, rerender) {
   let outcome = null;
   const err = h("p", { class: "error", role: "alert" });
   const pick = (value, label) => {
-    const b = h("button", { type: "button", class: "btn btn-ancho", "aria-pressed": "false", "data-fallo": value }, label);
+    const mark = h("span", { class: "marca", "aria-hidden": "true", hidden: true }, "✓");
+    const b = h("button", { type: "button", class: "btn btn-ancho opcion", "aria-pressed": "false", "data-fallo": value }, mark, label);
     b.addEventListener("click", () => {
       outcome = value;
+      err.textContent = "";
       form.querySelectorAll("[data-fallo]").forEach((o) => {
         const on = o === b;
         o.setAttribute("aria-pressed", String(on));
-        o.classList.toggle("btn-principal", on);
+        o.querySelector(".marca").hidden = !on;
       });
     });
     return b;
   };
   const note = h("textarea", { id: "nota", rows: "4", maxlength: "1000" });
+  note.addEventListener("input", () => (err.textContent = ""));
   const go = h("button", { type: "submit", class: "btn btn-principal btn-ancho" }, "Confirmar con mi huella");
   const form = h("form", { class: "tarjeta pila", novalidate: true },
     h("h2", {}, "Tu decisión"),
@@ -1911,7 +1917,7 @@ function ruleForm(c, rerender) {
     const text = note.value.trim();
     if (!outcome) return void (err.textContent = "Elige a quién se le entrega el dinero.");
     if (!text) return void (err.textContent = "Escribe el motivo de tu decisión.");
-    if (!passkeysSupported()) return void (err.textContent = passkeyMessage(null));
+    if (!passkeysSupported()) return void (err.textContent = RULING_ERRORS.PASSKEY_REQUIRED);
     go.disabled = true;
     try {
       await api.rule(c.dealId, outcome, text, await passkeys.proof());
