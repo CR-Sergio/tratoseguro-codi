@@ -33,6 +33,7 @@ from trato.adapters.webauthn import (
     verify_assertion,
     verify_registration,
 )
+from trato.config import key_fingerprint
 from trato.domain.edges import can_hold_money, public_status
 from trato.domain.ledger import balances, hold, late_funds, payable
 from trato.domain.model import Cancelled, Closed, Expired
@@ -71,7 +72,10 @@ def _can_remove_email(a: Account) -> bool:
 
 
 def _account_json(a: Account) -> Body:
-    creds = [{"id": c.id, "alg": c.alg, "signCount": c.sign_count} for c in a.credentials]
+    creds = [
+        {"id": c.id, "alg": c.alg, "signCount": c.sign_count, "fingerprint": key_fingerprint(c.public_key)}
+        for c in a.credentials
+    ]
     email = None if a.email is None else mask_email(a.email)
     return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds, "email": email,
             "emailAt": a.email_at,
@@ -566,9 +570,11 @@ def _password_reset(body: Body) -> Response:
 
 @dataclass(frozen=True, slots=True)
 class Proven:
-    """A proof that passed: `passkey` is the id of the asserted passkey, None for the password."""
+    """A proof that passed: `passkey` is the id of the asserted passkey and `public_key` its stored public key,
+    both None for the password."""
 
     passkey: str | None
+    public_key: str | None = None
 
 
 _PROOF_REQUIRED = resp(
@@ -610,7 +616,11 @@ def _proof(account: Account, token: str, body: Body) -> Proven | Response:
         )
     except WebAuthnError:
         return _PROOF_INVALID
-    return Proven(stored.id) if deps.accounts.bump_sign_count(account, stored, count) else _PROOF_INVALID
+    return (
+        Proven(stored.id, stored.public_key)
+        if deps.accounts.bump_sign_count(account, stored, count)
+        else _PROOF_INVALID
+    )
 
 
 def _older_than_email(account: Account, proven: Proven) -> bool:

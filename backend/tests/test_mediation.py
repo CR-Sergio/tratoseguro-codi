@@ -1,6 +1,8 @@
 """The mediator routes on moto: who may read a case and rule on it, and what a mediator never sees.
 A ruling moves held money, so each guard here has a test that fails when the guard is removed."""
 
+import base64
+import hashlib
 import json
 from dataclasses import dataclass, replace
 from typing import Any
@@ -51,14 +53,20 @@ def proof(phone: Authenticator, **kw: Any) -> dict[str, Any]:
     return {"challengeId": opts["challengeId"], "credential": cred}
 
 
+def fingerprint(public_key: str) -> str:
+    """The pin, computed here on its own: base64url of the SHA-256 of the stored public key's bytes."""
+    raw = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
+    return base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).rstrip(b"=").decode()
+
+
 def authorize(*people: Person) -> None:
-    """What `-c mediators=` pins on a deploy: each account with the passkeys it has now."""
+    """What `-c mediators=` pins on a deploy: each account with the fingerprints of the keys it has now."""
     deps = wiring.get()
     pinned: dict[str, frozenset[str]] = {}
     for p in people:
         found = deps.accounts.get(p.id)
         assert found is not None
-        pinned[p.id] = frozenset(c.id for c in found.credentials)
+        pinned[p.id] = frozenset(fingerprint(c.public_key) for c in found.credentials)
     deps.mediators = pinned
 
 
@@ -451,10 +459,10 @@ def test_a_cold_start_without_mediators_signs_deals_without_dispute_rules(
 
 
 def test_a_cold_start_with_mediators_keeps_the_dispute_rules(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    ids = f"{'A' * 22}:{'x' * 22},{'b' * 22}:{'y' * 22}"
+    ids = f"{'A' * 22}:{'x' * 43},{'b' * 22}:{'y' * 43}"
     _boot(monkeypatch, ids)
     assert (
-        wiring.get().mediators == {"A" * 22: {"x" * 22}, "b" * 22: {"y" * 22}}
+        wiring.get().mediators == {"A" * 22: {"x" * 43}, "b" * 22: {"y" * 43}}
         and wiring.get().policy.disputes is not None
     )
     made = env.call("POST", "/deals", {"title": "Bici", "amount": "50.00"})
@@ -463,7 +471,7 @@ def test_a_cold_start_with_mediators_keeps_the_dispute_rules(env: Env, monkeypat
 
 
 def test_a_bad_id_stops_the_cold_start_and_names_the_fix(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    _boot(monkeypatch, "not-an-account-id")  # no credential id: refused
+    _boot(monkeypatch, "not-an-account-id")  # no fingerprint: refused
     with pytest.raises(ValueError, match=r"-c mediators="):
         wiring.get()
 
@@ -480,14 +488,15 @@ def test_a_deal_made_with_no_mediators_cannot_be_disputed_for_its_whole_life(wor
 
 
 def test_parse_mediators() -> None:
-    a, b, c1, c2 = "A" * 22, "b_-" + "c" * 19, "x" * 22, "y_-" + "z" * 40
+    a, b, c1, c2 = "A" * 22, "b_-" + "c" * 19, "x" * 43, "y_-" + "z" * 40
     assert parse_mediators(None) == parse_mediators("") == parse_mediators("  ") == {}
     assert parse_mediators(f" {a}:{c1} , {b}:{c2} ") == {a: {c1}, b: {c2}}
     assert parse_mediators(f"{a}:{c1},{a}:{c2},{a}:{c1}") == {a: {c1, c2}}
-    bad_ids = ("short", f"{a}", f"{a}:", f":{c1}", f"{a}:{c1}:{c2}", f"{a}:short", f"{a}:{'x' * 1025}", f"{a}:{c1}+")
+    bad_ids = ("short", f"{a}", f"{a}:", f":{c1}", f"{a}:{c1}:{c2}", f"{a}:short", f"{a}:{'x' * 42}")
+    bad_ids += (f"{a}:{'x' * 44}", f"{a}:{'x' * 22}", f"{a}:{'x' * 42}+", f"{a}:{'x' * 42}=", f"{a}:{'é' * 43}")
     bad_ids += ("A" * 21 + f":{c1}", "A" * 23 + f":{c1}", "é" * 22 + f":{c1}", f"{a}:{c1},", f"{a}:{c1},,{b}:{c2}")
     for bad in bad_ids:
-        with pytest.raises(ValueError, match=r"-c mediators=<accountId>:<credentialId>"):
+        with pytest.raises(ValueError, match=r"-c mediators=<accountId>:<fingerprint>"):
             parse_mediators(bad)
 
 
@@ -499,4 +508,6 @@ def test_dev_mediator_adds_only_the_signed_in_account_to_the_list(env: Env) -> N
     _, ana = passkey_person(env, "Ana")
     assert Dev.make_mediator(ana.session) == (200, {"mediator": True})
     account = deps.accounts.get(ana.id)
-    assert account is not None and deps.mediators == {ana.id: frozenset(c.id for c in account.credentials)}
+    assert account is not None and deps.mediators == {
+        ana.id: frozenset(fingerprint(c.public_key) for c in account.credentials)
+    }

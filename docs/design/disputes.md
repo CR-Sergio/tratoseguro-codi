@@ -153,22 +153,29 @@ entry. The state keeps one `EvidenceRef` per entry, enough for the caps and the 
 ## The team mediates through an allowlist
 
 - A mediator is an account whose id is in `MEDIATOR_ACCOUNT_IDS`, a comma-separated variable on the
-  `api` Lambda, and the allowlist pins passkeys, not just accounts. Each entry is
-  `<accountId>:<credentialId>`, and an account may appear with several credentials. A human sets the list
-  at deploy time with `cdk deploy -c mediators=<accountId>:<credentialId>,...`. A mediator account is
-  created with a passkey. Each team member reads their account id and credential id from Cuenta, that is
-  `GET /me`, in `account.id` and `account.credentials[].id`.
-- A ruling passes only when its proof is an assertion by a pinned credential of that same account. A
-  password proof, or a passkey that is not pinned, gets `403 PASSKEY_REQUIRED`. This matters because
-  `/me/devices/verify` accepts a password proof, so a thief who phished the password or reads the
-  mailbox can add a passkey of their own to the account. That passkey is not pinned, so it rules nothing.
-- An account id and a credential id are not secrets. They open nothing without the passkey itself. The
-  ids come in at deploy time and never enter the repo, so
+  `api` Lambda, and the allowlist pins keys, not accounts and not credential ids. Each entry is
+  `<accountId>:<fingerprint>`, and an account may appear with several fingerprints. The fingerprint is the
+  base64url of the SHA-256 of the stored public key's bytes, 43 characters. One function,
+  `config.py#key_fingerprint`, computes it for the ruling check, `GET /me` and `POST /dev/mediator`. A human
+  sets the list at deploy time with `cdk deploy -c mediators=<accountId>:<fingerprint>,...`. A mediator
+  account is created with a passkey. Each team member reads their account id and key fingerprint from Cuenta,
+  that is `GET /me`, in `account.id` and `account.credentials[].fingerprint`.
+- A ruling passes only when its proof is an assertion by a stored passkey of that same account whose
+  fingerprint is pinned. `_rule` takes the stored credential that `_proof` verified the assertion against and
+  compares its fingerprint with the account's pinned set. A password proof, or a key that is not pinned, gets
+  `403 PASSKEY_REQUIRED` and the deal stays `Disputed`. A credential id is not trusted: the authenticator
+  chooses it, and `/me/devices/verify` accepts a password proof. So a thief who has the password or the
+  mailbox can remove the pinned passkey and register his own key under the same id, and it still rules
+  nothing, because its public key has another fingerprint. Only the mediator's own device can rule.
+- A password reset or an email removal can drop a pinned passkey from the account. The mediator then rules
+  nothing until the team pins the new key's fingerprint and deploys again. That fails closed.
+- An account id and a fingerprint are not secrets. They open nothing without the private key, which never
+  leaves her device. They come in at deploy time and never enter the repo, so
   `infra/tests/test_stack.py#test_no_secret_value_is_in_the_template` stays true.
 - `backend/trato/config.py` parses the list at the boundary, like `parse_max_amount`. Each account id must
-  have the shape of `secrets.token_urlsafe(16)`, 22 URL-safe characters, and each credential id must be
-  base64url of 16 to 1,024 characters. A bad entry fails `cdk synth` and the cold start, and the message
-  names the fix.
+  have the shape of `secrets.token_urlsafe(16)`, 22 URL-safe characters, and each fingerprint must be exactly
+  43 base64url characters. A bad entry fails `cdk synth` and the cold start, and the message names where to
+  read a fingerprint.
 - An empty list means that nobody can decide. Then `POST /deals/<id>/dispute` answers
   `409 DISPUTES_OFF`, and `config.json` says `"disputes": false`, so the web hides the report button.
   The route checks the list on every request, so a deal created while the list had mediators cannot be
@@ -240,9 +247,9 @@ today. The team's promise to rule inside the window protects that seller.
 - **A mediator account taken over.** Each of these limits holds:
   - The allowlist changes only with a deploy, so a thief cannot add an account.
   - Each ruling carries a passkey assertion in the same request, checked by the existing `_proof`, and
-    the passkey must be one pinned for that account. A password proof or an unpinned passkey gets
+    the key's fingerprint must be pinned for that account. A password proof or an unpinned key gets
     `403 PASSKEY_REQUIRED`, so a stolen session, a phished password, a reset through the mailbox and a
-    passkey the thief adds later cannot rule. Only the mediator's own device can.
+    key the thief adds later, even under the pinned credential id, cannot rule. Only the mediator's own device can.
   - A ruling picks only which party of the deal gets the held amount. It sets no amount and no
     destination.
   - A release needs the buyer's answer or `answer_by` passed, so a thief cannot release a fresh dispute
@@ -428,8 +435,8 @@ Mediator routes accept the `X-Trato-Session` of an allowlisted account. A reques
 |---|---|---|
 | `GET /mediation/disputes` | | `{disputes: [{dealId, title, amount, state, openedAt, answerBy, decideBy, answered, ready}]}` |
 | `GET /mediation/disputes/<dealId>` | | the case view |
-| `POST /mediation/disputes/<dealId>/rule` | `{outcome, note, proof}` | `200` and the case view. `403 OWN_DEAL`, `PROOF_REQUIRED`, `PROOF_INVALID`, or `PASSKEY_REQUIRED` (a password or an unpinned passkey). `409 AWAITING_ANSWER`, `DISPUTE_OVER`, or `NOT_ACCEPTED_IN_STATE`. `429` |
-| `GET /me` | | `account.mediator: true` for an allowlisted account |
+| `POST /mediation/disputes/<dealId>/rule` | `{outcome, note, proof}` | `200` and the case view. `403 OWN_DEAL`, `PROOF_REQUIRED`, `PROOF_INVALID`, or `PASSKEY_REQUIRED` (a password or a key whose fingerprint is not pinned). `409 AWAITING_ANSWER`, `DISPUTE_OVER`, or `NOT_ACCEPTED_IN_STATE`. `429` |
+| `GET /me` | | `account.mediator: true` for an allowlisted account; each `account.credentials[]` has `fingerprint` |
 | `GET /me/deals` | | each deal gains `disputed`, true when its event log has `DisputeOpened` |
 
 `infra/stack.py` adds `GET` and `POST /mediation/{proxy+}` on the `api` Lambda, the variable
@@ -559,9 +566,10 @@ rebases on the first.
 
 Three steps stay with the humans:
 
-- Create each mediator account with a passkey, and read its account id and credential id from Cuenta
-  (`GET /me`).
-- Deploy with `-c mediators=<accountId>:<credentialId>,...`, one entry per pinned passkey.
+- Create each mediator account with a passkey, and read its account id and key fingerprint from Cuenta
+  (`GET /me`, `account.credentials[].fingerprint`).
+- Deploy with `-c mediators=<accountId>:<fingerprint>,...`, one entry per pinned key. After a password reset
+  or an email removal that dropped a pinned passkey, pin the new key and deploy again.
 - Name dispute evidence in the privacy notice, which the app does not have yet.
 
 The lead amended this table, the photo rule, and the human steps after an independent fact-check of

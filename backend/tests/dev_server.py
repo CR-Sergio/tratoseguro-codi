@@ -25,7 +25,7 @@ from moto import mock_aws
 from trato.adapters.aws import SimulatedPayout
 from trato.adapters.fakes import FakeMailer, FakePey, FakePhotoStore, FakeScheduler
 from trato.adapters.store import DealStore
-from trato.config import parse_max_amount
+from trato.config import key_fingerprint, parse_max_amount
 from trato.domain.model import AwaitingFunds
 from trato.domain.money import parse_mxn, to_decimal_string
 from trato.handlers import api, outbox, pey_webhook, wiring
@@ -100,13 +100,16 @@ class Dev:
     @staticmethod
     def make_mediator(session: str) -> tuple[int, dict[str, Any]]:
         """Dev only: the signed-in account joins the mediator list with its current passkeys pinned, as
-        `-c mediators=<accountId>:<credentialId>` does on a deploy."""
+        `-c mediators=<accountId>:<fingerprint>` does on a deploy."""
         deps = wiring.get()
         found = deps.accounts.session(session, deps.now_ms() // 1000)
         account = None if found is None else deps.accounts.get(found.account_id)
         if account is None:
             return 401, {"error": "sign in first"}
-        deps.mediators = {**deps.mediators, account.id: frozenset(c.id for c in account.credentials)}
+        deps.mediators = {
+            **deps.mediators,
+            account.id: frozenset(key_fingerprint(c.public_key) for c in account.credentials),
+        }
         return 200, {"mediator": True}
 
     def pay(self, deal_id: str) -> tuple[int, dict[str, Any]]:
