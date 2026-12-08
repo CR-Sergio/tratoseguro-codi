@@ -1,5 +1,6 @@
 """The ops report reads a moto table and never writes to it."""
 
+from dataclasses import replace
 from typing import Any
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from test_slice import sign_both
 
 from trato import ops
 from trato.domain import ledger
+from trato.domain.model import Changed
 
 
 def run(env: Env, *argv: str) -> list[str]:
@@ -100,3 +102,22 @@ def test_all_reports_a_malformed_deal_row_and_goes_on(env: Env) -> None:
     assert "deal broken-1  unreadable" in text
     assert f"deal {good}  state=" in text
     assert "UNMATCHED payments: 0" in text
+
+
+def test_late_funds_without_a_refund_leg_are_not_called_returning(env: Env) -> None:
+    deal_id, _, buyer = sign_both(env)
+    qr = env.call("GET", f"/deals/{deal_id}", token=buyer)["charge"]["qrId"]
+    env.webhook(*env.pey.pay(qr, env.now_s()))
+    assert env.webhook(*env.pey.pay(qr, env.now_s()))["result"] == "LateFundsRecorded"
+    loaded = env.store.load(deal_id)
+    assert loaded is not None
+    deal = loaded[0]
+    assert getattr(deal.state, "refunding", ())
+    text = "\n".join(run(env, deal_id))
+    assert "0.01 returning" in text and "not scheduled" not in text
+
+    legacy = Changed(replace(deal.state, refunding=()), "Legacy", ())
+    env.store.commit(deal, legacy, "test", "SYSTEM", env.now_s() * 1000, ())
+    text = "\n".join(run(env, deal_id))
+    assert "0.00 returning" in text
+    assert "0.01 not scheduled: settle by hand" in text
