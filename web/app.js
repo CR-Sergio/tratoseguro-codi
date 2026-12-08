@@ -43,6 +43,7 @@ const LOOK = {
   REFUNDED: ["e-reembolso", "Reembolsado", "reembolsado"],
   EXPIRED: ["e-reembolso", "Expirado", "reembolsado"],
   CANCELLED: ["e-reembolso", "Cancelado", "reembolsado"],
+  DISPUTED: ["e-disputa", "En disputa", "disputa"],
 };
 const look = (status) => LOOK[status] ?? LOOK.PROPOSED;
 const badge = (status) => {
@@ -211,6 +212,7 @@ const SCREENS = {
   PartiallySigned: contract,
   AwaitingFunds: { BUYER: pay, SELLER: waitForPayment },
   FundedInPerson: { BUYER: handover, SELLER: scan },
+  Disputed: disputed,
   Settling: settled,
   Closed: settled,
   Expired: expired,
@@ -265,7 +267,7 @@ async function shrink(file) {
 }
 
 // "Agrega fotos": thumbnails upload as soon as they are picked; `picked` keeps their sha256 in order.
-function photoPicker() {
+function photoPicker({ max = MAX_PHOTOS, help = "Toma fotos del artículo, su número de serie y sus detalles. Sin datos personales." } = {}) {
   const picked = []; // { id, sha256 | null, preview, failed }
   const input = h("input", { type: "file", accept: "image/*", capture: "environment", multiple: true, hidden: true, id: "fotos" });
   const row = h("div", { class: "fotos" });
@@ -275,17 +277,18 @@ function photoPicker() {
       h("div", { class: `foto${p.sha256 ? "" : " subiendo"}`, "data-estado": p.failed ? "error" : p.sha256 ? "listo" : "subiendo" },
         h("img", { src: p.preview, alt: "Foto elegida" }),
         h("button", { type: "button", class: "quitar", "aria-label": "Quitar foto", onClick: () => { picked.splice(picked.indexOf(p), 1); draw(); } }, "×"))),
-      ...(picked.length < MAX_PHOTOS ? [add] : []));
+      ...(picked.length < max ? [add] : []));
   };
   input.addEventListener("change", async () => {
-    const files = [...input.files].slice(0, MAX_PHOTOS - picked.length);
+    const files = [...input.files].slice(0, max - picked.length);
     input.value = "";
     for (const file of files) {
-      const p = { sha256: null, preview: "", failed: false };
+      const p = { sha256: null, preview: "", failed: false, data: "" };
       picked.push(p);
       try {
         const { data, preview } = await shrink(file);
         p.preview = preview;
+        p.data = data;
         draw();
         p.sha256 = (await api.uploadPhoto(data)).sha256;
       } catch (e) {
@@ -297,8 +300,13 @@ function photoPicker() {
   });
   draw();
   const el = h("div", { class: "campo pila" }, h("span", { class: "lbl" }, "Fotos (opcional)"), row, input,
-    h("p", { class: "ayuda" }, "Toma fotos del artículo, su número de serie y sus detalles. Sin datos personales."));
-  return { el, ready: () => picked.every((p) => p.sha256), shas: () => picked.map((p) => p.sha256) };
+    h("p", { class: "ayuda" }, help));
+  const reupload = async () => {
+    const shas = [];
+    for (const p of picked) shas.push((await api.uploadPhoto(p.data)).sha256);
+    return shas;
+  };
+  return { el, ready: () => picked.every((p) => p.sha256), shas: () => picked.map((p) => p.sha256), reupload };
 }
 
 // ---------- screens ----------
@@ -524,7 +532,7 @@ function handover({ view, dealId, token, ui }) {
     view.deadline ? h("p", { class: "chico suave centro" }, "Si no se ven en ", countdown(view.deadline), ", tu dinero regresa completo.") : null);
 }
 
-function scan({ view, dealId, token, ui, cleanup }) {
+function passInput(dealId, token) {
   const code = h("input", { id: "pase", autocomplete: "off", spellcheck: "false", placeholder: "Código del pase" });
   const send = h("button", { class: "btn btn-ancho" }, "Confirmar con el código");
   let sending = false; // the camera and the button must not both send the same code
@@ -540,7 +548,58 @@ function scan({ view, dealId, token, ui, cleanup }) {
     }
   };
   send.addEventListener("click", () => (code.value.trim() ? confirm(code.value) : toast("Escribe el código que te dicta quien compra.")));
+  return { code, send, confirm };
+}
 
+// ---------- disputes: the report form, the case file, the settled copy ----------
+const MAX_STATEMENT = 1000;
+const MAX_EVIDENCE_PHOTOS = 4;
+const dateOf = (ms) => new Date(ms).toLocaleString("es-MX", { dateStyle: "long", timeStyle: "short" });
+
+// One form for the opening and for later entries. The draft lives in `ui[key]`, so a refresh does not erase it.
+// Every photo goes up again right before filing: the API seals a photo only from its pending copy.
+function evidenceForm(ui, key, { question, lead, button, file }) {
+  const draft = (ui[key] ??= { text: "", picker: photoPicker({ max: MAX_EVIDENCE_PHOTOS, help: "Hasta 4 fotos de lo que pasó. Sin datos personales." }) });
+  const text = h("textarea", { id: "relato", rows: "4", maxlength: String(MAX_STATEMENT) });
+  text.value = draft.text;
+  text.addEventListener("input", () => { draft.text = text.value; });
+  const go = h("button", { type: "button", class: "btn btn-principal btn-ancho" }, button);
+  go.addEventListener("click", () => {
+    const statement = text.value.trim();
+    if (!statement) return toast("Cuéntanos con unas palabras qué pasó.");
+    if (!draft.picker.ready()) return toast("Espera a que terminen de subir las fotos.");
+    act(go, async () => {
+      await file(statement, await draft.picker.reupload());
+      ui[key] = null;
+      ui.formOpen = false;
+    });
+  });
+  return h("div", { class: "tarjeta pila" },
+    h("div", { class: "campo" }, h("label", { for: "relato" }, question), text),
+    draft.picker.el,
+    lead ? h("p", { class: "aviso aviso-custodia chico" }, lead) : null,
+    go,
+    h("button", { type: "button", class: "btn btn-ancho", onClick: () => { ui.formOpen = false; live?.rerender(); } }, "Ahora no"));
+}
+
+function reportBlock(view, dealId, token, ui) {
+  const slot = h("div", { class: "pila" });
+  getConfig().then((c) => {
+    if (!c.disputes || !(view.deadline > Date.now())) return;
+    slot.append(ui.formOpen
+      ? evidenceForm(ui, "report", {
+          question: "¿Qué pasó?",
+          lead: `El dinero se queda guardado mientras el equipo revisa. Si nadie decide a tiempo (nunca antes del ${dateOf(view.deadline)}), regresa a quien compra.`,
+          button: "Pedir revisión",
+          file: (statement, photos) => api.dispute(dealId, token, statement, photos),
+        })
+      : h("button", { type: "button", class: "btn btn-ancho", id: "reportar", onClick: () => { ui.formOpen = true; live.rerender(); } }, "Reportar un problema"));
+  });
+  return slot;
+}
+
+function scan({ view, dealId, token, ui, cleanup }) {
+  const { code, send, confirm } = passInput(dealId, token);
   let camera = null;
   if (ui.scanning) {
     const video = h("video", { playsinline: true, muted: true, "aria-label": "Cámara para escanear el QR" });
@@ -564,7 +623,8 @@ function scan({ view, dealId, token, ui, cleanup }) {
     h("div", { class: "campo" }, h("label", { for: "pase" }, canScan ? "O escribe el código del pase" : "Código del pase"), code),
     send,
     view.passIssued ? null : h("p", { class: "chico suave" }, "Quien compra todavía no genera su pase."),
-    view.deadline ? h("p", { class: "chico suave" }, "Tienen ", countdown(view.deadline), " para verse.") : null);
+    view.deadline ? h("p", { class: "chico suave" }, "Tienen ", countdown(view.deadline), " para verse.") : null,
+    reportBlock(view, dealId, token, ui));
 }
 
 async function startScanner(video, onCode, cleanup) {
@@ -587,8 +647,94 @@ async function startScanner(video, onCode, cleanup) {
   tick();
 }
 
+const SIDE = { SELLER: "Quien vende", BUYER: "Quien compra" };
+const buyerAnswered = (view) => (view.dispute?.entries ?? []).some((e) => e.by === "BUYER");
+
+function entryCard(e, role) {
+  const photos = e.photos.length
+    ? h("div", { class: "fotos", "aria-label": "Fotos de la evidencia" },
+        e.photos.map((p, i) => h("a", { class: "foto", href: p.url, target: "_blank", rel: "noopener", "aria-label": `Ver foto ${i + 1} de ${e.photos.length}` },
+          h("img", { src: p.url, alt: `Foto ${i + 1} de la evidencia`, loading: "lazy" }))))
+    : null;
+  return h("article", { class: "tarjeta pila", "data-lado": e.by, style: "gap:var(--esp-2)" },
+    h("div", { class: "fila", style: "justify-content:space-between" },
+      h("span", { class: `chip ${e.by === "BUYER" ? "chip-comprador" : "chip-vendedor"}` }, e.by === role ? `${SIDE[e.by]} (tú)` : SIDE[e.by]),
+      h("span", { class: "mono suave" }, dateOf(e.at))),
+    h("p", { style: "white-space:pre-wrap" }, e.statement),
+    photos);
+}
+
+function disputed({ view, role, dealId, token, ui }) {
+  if (role === "BUYER" && ui.pass) return handover({ view, dealId, token, ui });
+  const d = view.dispute;
+  const entries = [...d.entries].sort((a, b) => a.at - b.at);
+  const answered = buyerAnswered(view);
+  const mine = role === "BUYER"
+    ? h("div", { class: "tarjeta pila" },
+        h("p", {}, "Si ya tienes el artículo, muéstrale tu QR y el dinero se libera a quien vende."),
+        (() => {
+          const show = h("button", { class: "btn btn-principal btn-ancho" }, "Ya lo tengo, mostrar QR");
+          show.addEventListener("click", () => act(show, async () => {
+            const r = await api.issuePass(dealId, token);
+            if (r?.pass) { ui.pass = r.pass; ui.passVersion = undefined; }
+          }));
+          return show;
+        })())
+    : (() => {
+        const { code, send } = passInput(dealId, token);
+        return h("div", { class: "tarjeta pila" },
+          h("p", { class: "chico" }, "Si quien compra te muestra su QR, el dinero es tuyo al escanearlo."),
+          h("div", { class: "campo" }, h("label", { for: "pase" }, "Código del pase"), code), send);
+      })();
+  const add = d.left > 0
+    ? (ui.formOpen
+        ? evidenceForm(ui, "more", {
+            question: "¿Qué quieres agregar?",
+            button: "Enviar evidencia",
+            file: (statement, photos) => api.evidence(dealId, token, statement, photos),
+          })
+        : h("button", { type: "button", class: "btn btn-ancho", id: "agregar", onClick: () => { ui.formOpen = true; live.rerender(); } }, "Agregar evidencia"))
+    : h("p", { class: "chico suave" }, "Ya usaste todas tus entradas de evidencia.");
+  return h("section", { class: "pila", style: "gap:var(--esp-6)" },
+    h("div", { class: "tarjeta pila" }, head(view, role)),
+    h("div", { class: "pila" },
+      h("h1", {}, "Algo no cuadra. Lo revisamos juntos."),
+      h("p", {}, "El dinero sigue guardado. Nadie lo mueve mientras el equipo revisa.")),
+    role === "BUYER" && !answered
+      ? h("p", { class: "aviso aviso-alerta", id: "te-toca" }, h("b", {}, "Te toca responder. "), "Cuéntanos tu versión con evidencia, antes de que venza el plazo.")
+      : null,
+    h("div", { class: "tarjeta pila", style: "gap:var(--esp-2)" },
+      h("p", { class: "chico" }, "Quien compra responde en ", countdown(d.answerBy), " (", dateOf(d.answerBy), ")."),
+      h("p", { class: "chico" }, "El equipo decide en ", countdown(d.decideBy), " (", dateOf(d.decideBy), "). Si nadie decide, el dinero regresa a quien compra.")),
+    h("div", { class: "pila" }, h("h2", {}, "Lo que dice cada parte"), entries.map((e) => entryCard(e, role))),
+    add,
+    mine);
+}
+
+function disputeEnded(view, role, st) {
+  const lapsed = st.reason === "DISPUTE_LAPSED";
+  const toSeller = Number(st.toSeller) > 0;
+  const heading = toSeller
+    ? (role === "SELLER" ? `Recibes ${formatMxn(st.toSeller)}` : `Quien vende recibió ${formatMxn(st.toSeller)}`)
+    : (role === "BUYER" ? `Te regresamos ${formatMxn(st.toBuyer)}` : `Regresó a quien compra: ${formatMxn(st.toBuyer)}`);
+  const decision = lapsed
+    ? REFUND_WHY.DISPUTE_LAPSED
+    : toSeller ? "El equipo decidió liberar el dinero a quien vende." : "El equipo decidió devolver el dinero a quien compra.";
+  return h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
+    face(view.status, "candado-grande"), badge(view.status),
+    h("h1", {}, heading),
+    h("p", { id: "decision" }, decision),
+    st.ruling ? h("div", { class: "tarjeta pila", style: "text-align:left;gap:var(--esp-2)" },
+      h("span", { class: "etiqueta suave" }, "Motivo del equipo"),
+      h("p", { id: "motivo", style: "white-space:pre-wrap" }, st.ruling.note)) : null,
+    h("p", { class: "mono suave" }, view.title.toUpperCase()),
+    receiptLink(view),
+    h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear otro trato"));
+}
+
 function settled({ view, role }) {
   const st = view.settlement ?? { toSeller: "0.00", toBuyer: "0.00", reason: "" };
+  if (st.reason === "DISPUTE_RULING" || st.reason === "DISPUTE_LAPSED") return disputeEnded(view, role, st);
   if (view.status === "REFUNDING" || view.status === "REFUNDED") return refunded(view, role, st);
   const line = role === "SELLER" ? `Recibes ${formatMxn(st.toSeller)}` : `Quien vende recibió ${formatMxn(st.toSeller)}`;
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
@@ -601,7 +747,8 @@ function settled({ view, role }) {
       h("div", { class: "nota pila", style: "gap:4px" },
         h("h2", {}, line),
         h("p", { class: "mono suave" }, view.status === "RELEASING" ? "LIBERANDO · SIMULADO (MODELO C)" : "LIBERADO · SIMULADO (MODELO C)"),
-        h("p", { class: "chico" }, view.title))),
+        h("p", { class: "chico" }, view.title),
+        view.dispute ? h("p", { class: "chico" }, "La disputa terminó porque quien compra mostró su QR y quien vende lo escaneó.") : null)),
     receiptLink(view),
     h("a", { class: "btn btn-fiesta btn-ancho", href: "#/nuevo" }, "Crear otro trato"),
     h("a", { class: "btn btn-ancho", href: "#/" }, "Ver mis tratos"));
@@ -610,6 +757,8 @@ function settled({ view, role }) {
 const REFUND_WHY = {
   FUNDING_LAPSED_PARTIAL: "El pago no se completó a tiempo, así que regresamos lo que se pagó.",
   MEETUP_DEADLINE_MISSED: "No se confirmó la entrega a tiempo, así que el dinero regresó a quien compra.",
+  DISPUTE_LAPSED: "Nadie decidió a tiempo. El dinero regresó a quien compra, como dicen las reglas.",
+  DISPUTE_RULING: "El equipo decidió devolver el dinero a quien compra.",
 };
 function refunded(view, role, st) {
   return h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
@@ -645,13 +794,31 @@ const row = (label, ...value) => h("div", { class: "renglon" }, h("span", { clas
 function howItEnded(view, r) {
   const st = r.settlement;
   if (!st) return [row("Cómo terminó", ENDED[r.endedBy] ?? "El trato venció."), row("Fecha", when(r.closedAt))];
-  const released = st.reason === "HANDOVER_CONFIRMED";
+  const released = Number(st.toSeller) > 0;
+  const how = st.reason === "DISPUTE_RULING" ? "El equipo lo decidió." : "Quien vende escaneó el QR de quien compra.";
   return [
     row("Cómo terminó", released
-      ? `Se liberó a quien vende: ${formatMxn(st.toSeller)}. Quien vende escaneó el QR de quien compra.`
+      ? `Se liberó a quien vende: ${formatMxn(st.toSeller)}. ${how}`
       : `Se reembolsó a quien compra: ${formatMxn(st.toBuyer)}. ${REFUND_WHY[st.reason] ?? ""}`),
     Number(st.fee) > 0 ? row("Comisión", formatMxn(st.fee)) : null,
     row("Fecha", when(r.closedAt)),
+  ];
+}
+
+const DISPUTE_ENDED = {
+  RULING: "Lo decidió el equipo.",
+  LAPSED: "Nadie decidió a tiempo, así que el dinero regresó a quien compra.",
+  HANDOVER: "Quien compra mostró su QR y quien vende lo escaneó.",
+};
+function disputeRows(dispute) {
+  if (!dispute) return [];
+  const ruling = dispute.ruling;
+  return [
+    row("Disputa abierta", when(dispute.openedAt)),
+    row("Evidencias", `Quien vende: ${dispute.entries.SELLER} · Quien compra: ${dispute.entries.BUYER}`),
+    row("Cómo terminó la disputa", DISPUTE_ENDED[dispute.endedBy]),
+    ruling ? row("Decisión", `${ruling.outcome === "RELEASE" ? "Liberar a quien vende" : "Devolver a quien compra"} · ${when(ruling.at)}`) : null,
+    ruling ? row("Motivo", ruling.note) : null,
   ];
 }
 
@@ -681,6 +848,7 @@ function receipt({ view }) {
       ...signed,
       r.paid ? row("Pago recibido", `${formatMxn(r.paid.amount)} · ${when(r.paid.at)}`) : row("Pago recibido", "Nadie pagó"),
       ...howItEnded(view, r)),
+    r.dispute ? h("div", { class: "tarjeta pila", id: "disputa" }, h("span", { class: "etiqueta suave" }, "Disputa"), ...disputeRows(r.dispute)) : null,
     h("p", { class: "mono suave" }, `Comprobante visto el ${when(Date.now())} · Prototipo académico: el dinero de las pruebas es simbólico.`),
     h("div", { class: "pila sin-imprimir" },
       h("button", { type: "button", class: "btn btn-principal btn-ancho", onClick: () => window.print() }, "Guardar o imprimir"),
@@ -748,6 +916,7 @@ const isClosed = (d) => d.state === "Closed" || d.state === "Expired" || d.state
 const TOCA = {
   AwaitingFunds: { BUYER: "Te toca pagar" },
   FundedInPerson: { BUYER: "Te toca revisar y mostrar tu QR", SELLER: "Te toca entregar" },
+  Disputed: { BUYER: "Te toca responder" },
 };
 const WAITING = {
   Draft: "Faltan firmas",
@@ -756,9 +925,10 @@ const WAITING = {
   AwaitingFunds: "Esperando el pago de quien compra",
   FundedInPerson: "Esperando la entrega",
   Settling: "Liberando el dinero",
+  Disputed: "En revisión",
 };
 const SHARE = "Comparte el link";
-const toca = (d) => TOCA[d.state]?.[d.role] ?? (d.role === "SELLER" && WAITING_BUYER.has(d.state) && sessions.get(d.dealId)?.invite ? SHARE : null);
+const toca = (d) => (d.answered ? null : TOCA[d.state]?.[d.role]) ?? (d.role === "SELLER" && WAITING_BUYER.has(d.state) && sessions.get(d.dealId)?.invite ? SHARE : null);
 const WAITING_BUYER = new Set(["Draft", "Proposed"]);
 
 const dealRow = (d, note) =>
@@ -1114,7 +1284,7 @@ function revisaCorreo(id, { email, pendingId = "" }) {
 }
 
 // ---- Ocultar: a deal leaves this person's lists and never the database ----
-const MONEY_STATES = new Set(["AwaitingFunds", "FundedInPerson", "Settling"]); // mirrors can_hold_money; the API has the last word
+const MONEY_STATES = new Set(["AwaitingFunds", "FundedInPerson", "Disputed", "Settling"]); // mirrors can_hold_money; the API has the last word
 function toastUndo(text, onUndo) {
   const t = document.getElementById("toast");
   t.replaceChildren(h("span", {}, text + " "), h("button", { type: "button", class: "btn", onClick: onUndo }, "Deshacer"));
@@ -1154,6 +1324,13 @@ async function inicio(id) {
     return pageError(id, e);
   }
   account.setName(me.account.displayName);
+  await Promise.all(deals.filter((d) => d.state === "Disputed" && d.role === "BUYER").map(async (d) => {
+    try {
+      d.answered = buyerAnswered(await api.get(d.dealId, sessions.get(d.dealId)?.token));
+    } catch {
+      d.answered = false;
+    }
+  }));
   const active = deals.filter((d) => !isClosed(d));
   const mine = active.filter(toca), rest = active.filter((d) => !toca(d));
   const kept = me.stats.protectedAmount;
@@ -1231,6 +1408,8 @@ const MOVE = {
   MEETUP_DEADLINE_MISSED: "Regresado a quien compra",
   PAYOUT: "Depositado (simulado)",
   LATE_REFUND: "Pago tardío devuelto",
+  DISPUTE_RULING: "Decisión del equipo",
+  DISPUTE_LAPSED: "Nadie decidió: regresado a quien compra",
 };
 function whereMoney(d) {
   const seller = d.role === "SELLER";
@@ -1239,6 +1418,14 @@ function whereMoney(d) {
   const late = sum("LATE_REFUND") >= arrived
     ? "Llegó un pago después de que el trato terminó y ya se devolvió a quien pagó."
     : "Llegó un pago después de que el trato terminó. Se devuelve solo a quien pagó.";
+  const reasons = new Set(d.movements.map((m) => m.reason));
+  if (d.state === "Disputed") return "El dinero sigue guardado mientras el equipo revisa.";
+  if (reasons.has("DISPUTE_LAPSED")) return "Nadie decidió a tiempo. El dinero regresó a quien compra, como dicen las reglas.";
+  if (reasons.has("DISPUTE_RULING")) {
+    const toSeller = d.status === "RELEASED" || d.status === "RELEASING";
+    if (toSeller) return seller ? "El equipo decidió a tu favor. Recibes tu dinero." : "El equipo decidió liberar el dinero a quien vende.";
+    return seller ? "El equipo decidió devolver el dinero a quien compra." : "El equipo decidió devolverte el dinero.";
+  }
   switch (d.status) {
     case "FUNDED": return seller ? "El dinero de quien compra está guardado. Es tuyo al entregar." : "Tu dinero está guardado. Nadie lo puede mover.";
     case "RELEASING": return seller ? "Estamos depositando tu dinero." : "Estamos liberando el dinero a quien vende.";
@@ -1463,7 +1650,7 @@ async function cuenta(id) {
     account.clear();
     go("#/bienvenida");
   });
-  const done = deals.filter((d) => d.status === "RELEASED").length;
+  const done = deals.filter((d) => d.status === "RELEASED" && !d.disputed).length;
   const help = (q, a) => h("details", { class: "pregunta" }, h("summary", {}, q), h("p", { class: "chico" }, a));
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("h1", {}, "Cuenta"),

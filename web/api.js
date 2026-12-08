@@ -5,7 +5,7 @@ const KEY = "tratoseguro:v1";
 const config = fetch("config.json", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
   .catch(() => ({}))
-  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true, maxAmount: typeof c.maxAmount === "string" ? c.maxAmount : null }));
+  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true, disputes: c.disputes === true, maxAmount: typeof c.maxAmount === "string" ? c.maxAmount : null }));
 
 export const getConfig = () => config;
 
@@ -151,6 +151,8 @@ export const api = {
   get: (dealId, token) => call("GET", dealPath(dealId), { token }),
   sign: (dealId, token, termsHash) => call("POST", dealPath(dealId, "/sign"), { token, body: { termsHash } }),
   cancel: (dealId, token) => call("POST", dealPath(dealId, "/cancel"), { token, body: {} }),
+  dispute: (dealId, token, statement, photos) => call("POST", dealPath(dealId, "/dispute"), { token, body: { statement, photos } }),
+  evidence: (dealId, token, statement, photos) => call("POST", dealPath(dealId, "/evidence"), { token, body: { statement, photos } }),
   issuePass: (dealId, token) => call("POST", dealPath(dealId, "/handover-pass"), { token, body: {} }),
   confirmHandover: (dealId, token, pass) => call("POST", dealPath(dealId, "/handover"), { token, body: { pass } }),
   devPay: (dealId) => call("POST", `/dev/pay/${checked(dealId)}`),

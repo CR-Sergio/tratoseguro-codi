@@ -2,7 +2,7 @@
 // Service worker: keeps the app shell available offline. Bump VERSION when the shell list changes.
 // Network first, so an online phone always gets the newest files; the cache answers only when offline.
 // The deal API (/deals, /dev), the account API (/auth, /me) and config.json are never cached: money state must come from the server.
-const VERSION = "v2";
+const VERSION = "v3";
 const CACHE = `tratoseguro-shell-${VERSION}`;
 const SHELL = [
   "./",
@@ -21,6 +21,7 @@ const SHELL = [
   "assets/cerradura.svg",
   "assets/confeti.svg",
   "assets/custodia.svg",
+  "assets/disputa.svg",
   "assets/esperando.svg",
   "assets/grano.svg",
   "assets/liberado.svg",
