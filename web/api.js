@@ -10,11 +10,13 @@ const config = fetch("config.json", { cache: "no-store" })
 export const getConfig = () => config;
 
 export class ApiError extends Error {
-  constructor(status, code, detail, maxAmount) {
+  constructor(status, code, detail, maxAmount, fields = {}, title = null) {
     super(detail || code);
     this.status = status;
     this.code = code;
     this.maxAmount = maxAmount;
+    this.fields = fields; // FIELDS_INVALID: { key: code } for every bad field
+    this.title = title; // FIELDS_INVALID: the title's own code, when the template asks for one
   }
 }
 
@@ -57,7 +59,7 @@ async function call(method, path, { body, token } = {}) {
       account.clear(); // expired or revoked
       onSessionEnded();
     }
-    throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail, data.maxAmount);
+    throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail, data.maxAmount, data.fields ?? {}, data.title ?? null);
   }
   if (data.noop) return null; // a repeated action changed nothing; the caller re-reads the deal
   if (typeof data.device === "string") device.save(data.device);
@@ -145,11 +147,12 @@ const device = {
 
 // ---- API ----
 export const api = {
-  create: (title, amount, photos = []) => call("POST", "/deals", { body: { title, amount, photos } }),
+  templates: () => call("GET", "/deals/templates"),
+  create: (body) => call("POST", "/deals", { body }),
   uploadPhoto: (data) => call("POST", "/photos", { body: { data } }), // base64 JPEG -> { sha256 }
   join: (dealId, invite, token) => call("POST", dealPath(dealId, "/join"), { token, body: { invite } }),
   get: (dealId, token) => call("GET", dealPath(dealId), { token }),
-  sign: (dealId, token, termsHash) => call("POST", dealPath(dealId, "/sign"), { token, body: { termsHash } }),
+  sign: (dealId, token, termsHash, name) => call("POST", dealPath(dealId, "/sign"), { token, body: { termsHash, agreed: true, name } }),
   cancel: (dealId, token) => call("POST", dealPath(dealId, "/cancel"), { token, body: {} }),
   dispute: (dealId, token, statement, photos) => call("POST", dealPath(dealId, "/dispute"), { token, body: { statement, photos } }),
   evidence: (dealId, token, statement, photos) => call("POST", dealPath(dealId, "/evidence"), { token, body: { statement, photos } }),
