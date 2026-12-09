@@ -348,3 +348,26 @@ ol.clausulas li { counter-increment: cl; }
 ol.clausulas li::before { content: counter(cl); width: 24px; height: 24px; margin-top: 0; display: grid; place-items: center; border-radius: var(--radio-pildora);
   background: var(--azul-luz); color: var(--sobre-color); font: 500 12px/1 var(--mono); }
 .firma-nombre { font-weight: 700; }
+
+/* ---- F-40: Historial, the deal frame, pay, wait, handover, scan and the endings in the Ilustrado style ---- */
+.cara { display: block; flex: none; width: 72px; }
+.cara .cand { width: 100%; }
+.cara-grande { width: 132px; }
+.cara-chica { flex: none; width: 40px; }
+.cara-fiesta { width: 120px; }
+.arco-foto.grande[data-cara] { flex: none; }
+article.historia { border: 2px solid var(--rosa); background: var(--rosa-velo); padding: var(--esp-3); }
+article.historia.t-vende { border-color: var(--azul); background: var(--azul-velo); }
+article.historia .trato { background: none; border: 0; padding: var(--esp-3) 0 0; }
+article.historia .aviso-custodia { background: var(--papel-elevado); }
+.qr-hero { position: relative; border: 2px solid var(--rosa); box-shadow: var(--sombra-registro); padding-top: var(--esp-6); }
+.qr-hero .sticker { right: var(--esp-3); top: calc(-1 * var(--esp-2)); background: var(--amarillo); transform: rotate(4deg); }
+.espera { background: var(--azul-velo); border-radius: var(--radio-grande); padding: var(--esp-6) var(--esp-4); }
+.pase { position: relative; }
+.pase .sticker { position: static; background: var(--amarillo); transform: rotate(3deg); }
+.aviso-k { display: flex; align-items: center; gap: var(--esp-3); }
+.escaner { background: var(--azul-velo); border: 2px solid var(--azul); border-radius: var(--radio-grande); padding: var(--esp-4); }
+.fiesta .over { width: 190px; height: 190px; left: auto; right: -40px; top: -30px; mix-blend-mode: normal; }
+.fiesta .over-azul { right: -18px; top: -18px; color: var(--azul-luz); }
+.fiesta .salta { width: 120px; }
+.fiesta .nota { color: var(--tinta); }

@@ -52,6 +52,10 @@ const badge = (status) => {
   const [cls, text] = look(status);
   return h("span", { class: `insignia ${cls}` }, h("i", { "aria-hidden": "true" }), text);
 };
+// The padlock face for a status, drawn from the shared sprite. Decoration only: the state is always written in words.
+const FACE_OF = { disputa: "esperando" };
+const faceName = (status) => FACE_OF[look(status)[2]] ?? look(status)[2];
+const cara = (status, cls) => h("span", { class: `cara ${cls ?? ""}`.trim(), "data-cara": faceName(status), "aria-hidden": "true" }, B.candado(faceName(status)));
 const face = (status, cls = "candado") => img(look(status)[2], `Candado: ${look(status)[1].toLowerCase()}`, cls);
 const OTHER = { BUYER: "quien vende", SELLER: "quien compra" };
 const roleChip = (role) =>
@@ -200,7 +204,9 @@ async function refresh(force = false) {
     else if (view.version !== mine.ui.passVersion) {
       mine.ui.pass = null;
       mine.ui.passVersion = undefined;
-      toast("Ese QR ya no sirve: se generó uno nuevo en otro lugar. Muestra tu pase otra vez.");
+      // Only a new pass moves the version while the deal stays at the same step. A handover or a
+      // dispute moves the deal on, and its new screen says what happened.
+      if (prev && prev.status === view.status) toast("Ese QR ya no sirve: se generó uno nuevo en otro lugar. Muestra tu pase otra vez.");
     }
   }
   if (changed || force) renderDeal();
@@ -245,7 +251,7 @@ const head = (view, role) =>
         h("h2", {}, view.title),
         h("div", { class: "monto" }, formatMxn(view.amount)),
         role ? h("div", { class: "fila", style: "margin-top:6px" }, roleChip(role)) : null),
-      face(view.status)),
+      h("div", { class: `arco-foto grande ${role === "SELLER" ? "azul-b" : ""}`.trim(), "data-cara": faceName(view.status), "aria-hidden": "true" }, B.candado(faceName(view.status)))),
     gallery(view.photos));
 
 // ---------- photos ----------
@@ -428,12 +434,13 @@ function cancelled({ view, role }) {
   const mine = view.cancelledBy === role;
   const who = mine ? "Cancelaste este trato." : `${view.cancelledBy === "SELLER" ? "Quien vende" : "Quien compra"} canceló este trato.`;
   return h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
-    face("CANCELLED", "candado-grande"), badge("CANCELLED"),
+    cara("CANCELLED", "cara-grande"), badge("CANCELLED"),
     h("h1", {}, "Trato cancelado"),
     h("p", {}, who),
     h("p", {}, hadLatePayment(view) ? `${lateNote(view.events)} La invitación ya no funciona.` : "No se movió dinero y la invitación ya no funciona. Pueden crear otro trato cuando quieran."),
     h("p", { class: "mono suave" }, view.title.toUpperCase()),
-    h("a", { class: "btn btn-principal btn-ancho", href: "#/" }, "Ir a Inicio"));
+    h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear otro trato"),
+    h("a", { class: "btn btn-ancho", href: "#/" }, "Ir a Inicio"));
 }
 
 const inviteLink = (dealId, invite) => `${location.origin}${location.pathname}#deal=${dealId}&invite=${invite}`;
@@ -472,7 +479,8 @@ function pay({ view, dealId, role, token }) {
   const charge = view.charge;
   const partial = view.received && view.received !== "0.00";
   const body = charge
-    ? h("div", { class: "tarjeta pila centro" },
+    ? h("div", { class: "tarjeta pila centro qr-hero" },
+        B.sticker("CoDi", "s-codi"),
         h("div", { class: "qr" },
           charge.qrImage
             ? h("img", { src: `data:image/png;base64,${charge.qrImage}`, alt: "Código QR de cobro CoDi" })
@@ -490,7 +498,7 @@ function pay({ view, dealId, role, token }) {
       h("h1", {}, "Paga con CoDi"),
       h("p", {}, "Tu dinero queda guardado hasta que tengas el artículo en tus manos.")),
     h("div", { class: "fila", style: "flex-wrap:nowrap" },
-      face("SIGNED"),
+      cara("SIGNED"),
       h("div", {}, h("div", { class: "chico suave" }, partial ? "Falta por pagar" : "Total a guardar"),
         h("div", { class: "monto" }, formatMxn(view.due ?? view.amount)),
         partial ? h("div", { class: "mono suave" }, `RECIBIDO ${formatMxn(view.received)}`) : null)),
@@ -506,7 +514,7 @@ function pay({ view, dealId, role, token }) {
 function waitForPayment({ view, dealId, role, token }) {
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "tarjeta pila" }, head(view, "SELLER")),
-    h("div", { class: "pila centro" },
+    h("div", { class: "pila centro espera" },
       h("h1", {}, "Los dos firmaron"),
       h("p", {}, "Ahora quien compra paga con CoDi. En cuanto el dinero quede guardado te avisamos aquí."),
       h("p", { class: "cargando", role: "status", style: "padding:var(--esp-4) 0" },
@@ -519,9 +527,9 @@ function waitForPayment({ view, dealId, role, token }) {
 function handover({ view, dealId, token, ui }) {
   if (ui.pass) {
     return h("section", { class: "pila", style: "gap:var(--esp-6)" },
-      h("div", { class: "tarjeta-tinta pila centro" },
+      h("div", { class: "tarjeta-tinta pila centro pase" },
         h("div", { class: "fila", style: "justify-content:space-between;width:100%" },
-          h("span", { class: "etiqueta" }, "Pase de entrega"), h("span", { class: "etiqueta" }, "Un solo uso")),
+          h("span", { class: "etiqueta" }, "Pase de entrega"), B.sticker("Un solo uso", "s-uso")),
         h("div", { class: "qr", style: "width:248px;height:248px" }, qrSvg(ui.pass, "QR de entrega para que lo escanee quien vende")),
         h("h2", {}, "Que quien vende lo escanee"),
         h("p", { class: "chico" }, `En cuanto lo haga, recibe sus ${formatMxn(view.amount)}. No lo muestres antes de revisar el artículo.`),
@@ -544,7 +552,7 @@ function handover({ view, dealId, token, ui }) {
   });
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "pila centro" },
-      face("FUNDED", "candado-grande"), badge("FUNDED"),
+      cara("FUNDED", "cara-grande"), badge("FUNDED"),
       h("h1", {}, "Tu dinero está guardado"),
       h("p", {}, "Quien vende ya sabe que puede entregarte. Nadie toca tu dinero hasta que lo tengas en tus manos.")),
     h("div", { class: "pila" },
@@ -635,15 +643,16 @@ function scan({ view, dealId, token, ui, cleanup }) {
   const canScan = "BarcodeDetector" in window && navigator.mediaDevices?.getUserMedia;
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "tarjeta pila" }, head(view, "SELLER")),
-    h("p", { class: "aviso aviso-custodia" }, h("b", {}, "El dinero ya está guardado. "),
-      "Entrega el artículo. Cuando quien compra lo revise, te mostrará un QR: escanéalo y el dinero es tuyo."),
-    camera,
-    canScan
-      ? h("button", { class: "btn btn-principal btn-ancho", onClick: () => { ui.scanning = !ui.scanning; live.rerender(); } },
-          ui.scanning ? "Cerrar cámara" : "Escanear QR de quien compra")
-      : null,
-    h("div", { class: "campo" }, h("label", { for: "pase" }, canScan ? "O escribe el código del pase" : "Código del pase"), code),
-    send,
+    h("p", { class: "aviso aviso-custodia aviso-k" }, cara("FUNDED", "cara-chica"), h("span", {}, h("b", {}, "El dinero ya está guardado. "),
+      "Entrega el artículo. Cuando quien compra lo revise, te mostrará un QR: escanéalo y el dinero es tuyo.")),
+    h("div", { class: "pila escaner" },
+      camera,
+      canScan
+        ? h("button", { class: "btn btn-principal btn-ancho", onClick: () => { ui.scanning = !ui.scanning; live.rerender(); } },
+            ui.scanning ? "Cerrar cámara" : "Escanear QR de quien compra")
+        : null,
+      h("div", { class: "campo" }, h("label", { for: "pase" }, canScan ? "O escribe el código del pase" : "Código del pase"), code),
+      send),
     view.passIssued ? null : h("p", { class: "chico suave" }, "Quien compra todavía no genera su pase."),
     view.deadline ? h("p", { class: "chico suave" }, "Tienen ", countdown(view.deadline), " para verse.") : null,
     reportBlock(view, dealId, token, ui));
@@ -761,11 +770,10 @@ function settled({ view, role }) {
   const line = role === "SELLER" ? `Recibes ${formatMxn(st.toSeller)}` : `Quien vende recibió ${formatMxn(st.toSeller)}`;
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "fiesta" },
-      h("div", { class: "arco", "aria-hidden": "true", style: "right:-90px;top:-60px;width:220px;height:170px;border-width:32px;border-color:#FF48B0;border-radius:120px 120px 0 0" }),
-      h("div", { class: "arco", "aria-hidden": "true", style: "left:-50px;top:300px;width:170px;height:130px;border-width:28px;border-color:#3255A4;border-radius:85px 85px 0 0;transform:rotate(-12deg)" }),
+      B.sobreimpresion("o-fiesta"),
       h("div", { class: "grano", "aria-hidden": "true" }),
       h("h1", { class: "cartel" }, "¡Trato", h("br"), "hecho!"),
-      img("liberado", "Candado liberado", "candado salta"),
+      h("span", { class: "salta cara", "data-cara": "liberado", "aria-hidden": "true" }, B.candado("liberado", "cara-fiesta")),
       h("div", { class: "nota pila", style: "gap:4px" },
         h("h2", {}, line),
         h("p", { class: "mono suave" }, view.status === "RELEASING" ? "LIBERANDO · SIMULADO (MODELO C)" : "LIBERADO · SIMULADO (MODELO C)"),
@@ -784,7 +792,7 @@ const REFUND_WHY = {
 };
 function refunded(view, role, st) {
   return h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
-    face(view.status, "candado-grande"), badge(view.status),
+    cara(view.status, "cara-grande"), badge(view.status),
     h("h1", {}, role === "BUYER" ? `Te regresamos ${formatMxn(st.toBuyer)}` : "El trato se canceló"),
     h("p", {}, REFUND_WHY[st.reason] ?? "El dinero regresó a quien compra."),
     h("p", { class: "mono suave" }, view.title.toUpperCase()),
@@ -794,7 +802,7 @@ function refunded(view, role, st) {
 
 function expired({ view }) {
   return h("section", { class: "pila centro", style: "gap:var(--esp-4)" },
-    face("EXPIRED", "candado-grande"), badge("EXPIRED"),
+    cara("EXPIRED", "cara-grande"), badge("EXPIRED"),
     h("h1", {}, "Este trato venció"),
     h("p", {}, hadLatePayment(view) ? `No se completó a tiempo. ${lateNote(view.events)}` : "No se completó a tiempo, así que nadie pagó nada. Pueden crear uno nuevo cuando quieran."),
     h("p", { class: "mono suave" }, view.title.toUpperCase()),
@@ -965,14 +973,6 @@ const SHARE = "Comparte el link";
 const toca = (d) => (d.answered ? null : TOCA[d.state]?.[d.role]) ?? (d.role === "SELLER" && WAITING_BUYER.has(d.state) && sessions.get(d.dealId)?.invite ? SHARE : null);
 const WAITING_BUYER = new Set(["Draft", "Proposed"]);
 
-const dealRow = (d, note) =>
-  h("a", { class: "trato-fila", href: `#/trato/${d.dealId}` },
-    face(d.status),
-    h("div", { class: "crece" },
-      h("div", { class: "titulo" }, d.title),
-      h("div", { class: "mono suave" }, d.role === "BUYER" ? "TÚ COMPRAS" : "TÚ VENDES"),
-      note ? h("div", { class: "chico" }, note) : null),
-    h("div", { style: "text-align:right" }, h("div", { style: "font-weight:800;font-size:18px" }, formatMxn(d.amount)), badge(d.status)));
 const listOf = (rows) => h("ul", { class: "lista-tratos" }, rows.map((r) => h("li", {}, r)));
 const steps = () =>
   h("div", { class: "pila" },
@@ -1499,12 +1499,10 @@ async function inicio(id) {
 }
 
 // An Inicio row: the deal in an arch window, pink when you buy and blue when you sell. `urgent` bolds the note.
-const FACE_OF = { disputa: "esperando" };
 const tile = (d, note, urgent = false) => {
-  const [, , faceName] = look(d.status);
   const buying = d.role === "BUYER";
   return h("a", { class: `trato trato-fila ${buying ? "t-compra" : "t-vende"}`, href: `#/trato/${d.dealId}` },
-    h("div", { class: `arco-foto ${buying ? "" : "azul-b"}`.trim(), "aria-hidden": "true" }, B.candado(FACE_OF[faceName] ?? faceName)),
+    h("div", { class: `arco-foto ${buying ? "" : "azul-b"}`.trim(), "aria-hidden": "true" }, B.candado(faceName(d.status))),
     h("div", { class: "crece" },
       h("div", { class: "titulo" }, d.title),
       h("div", { class: "mono suave" }, buying ? "TÚ COMPRAS" : "TÚ VENDES"),
@@ -1598,10 +1596,18 @@ function whereMoney(d) {
     default: return "Todavía no hay dinero en este trato.";
   }
 }
+// The arch-window row of one deal: the padlock face for its state, the title, who buys, the state and the amount.
+const dealRow = (d, buying) =>
+  h("a", { class: "trato trato-fila", href: `#/trato/${d.dealId}` },
+    h("div", { class: `arco-foto ${buying ? "" : "azul-b"}`.trim(), "aria-hidden": "true" }, B.candado(faceName(d.status))),
+    h("div", { class: "crece" }, h("div", { class: "titulo" }, d.title), h("div", { class: "mono suave" }, buying ? "TÚ COMPRAS" : "TÚ VENDES"), h("div", { class: "estado" }, badge(d.status))),
+    h("div", { class: "der" }, h("div", { class: "precio" }, formatMxn(d.amount))));
+// One deal as an arch-window card: pink border when you buy, blue when you sell, the state in words.
 function historyCard(d) {
+  const buying = d.role === "BUYER";
   const moves = d.movements.map((m) => h("li", {}, h("span", {}, MOVE[m.reason] ?? "Movimiento"), h("b", {}, formatMxn(m.amount))));
-  return h("article", { class: "tarjeta pila", style: "gap:var(--esp-3)" },
-    dealRow(d),
+  return h("article", { class: `tarjeta pila historia ${buying ? "t-compra" : "t-vende"}`, "data-rol": buying ? "compra" : "vende", style: "gap:var(--esp-3)" },
+    dealRow(d, buying),
     h("p", { class: "aviso aviso-custodia chico" }, whereMoney(d)),
     h("details", {}, h("summary", { class: "chico" }, `Movimientos (${moves.length})`),
       moves.length ? h("ul", { class: "movimientos" }, moves) : h("p", { class: "chico suave" }, "Sin movimientos todavía.")),
@@ -1616,25 +1622,25 @@ async function historial(id) {
   } catch (e) {
     return pageError(id, e);
   }
-  let filter = !deals.length || deals.some((d) => !isClosed(d)) ? "activos" : "cerrados";
   let query = "";
-  const list = h("ul", { class: "lista-tratos", "aria-live": "polite" });
-  const buttons = Object.entries({ activos: "Activos", cerrados: "Cerrados" }).map(([k, text]) =>
-    h("button", { type: "button", class: "filtro", "data-filtro": k, onClick: () => { filter = k; paint(); } }, text));
+  const list = h("div", { class: "pila", style: "gap:var(--esp-4)", "aria-live": "polite" });
   const search = h("input", { type: "search", id: "buscar", placeholder: "Buscar por nombre del trato", autocomplete: "off" });
   search.addEventListener("input", () => { query = search.value; paint(); });
+  const group = (key, title, rows) =>
+    h("div", { class: "pila", "data-grupo": key },
+      h("h2", {}, title),
+      h("ul", { class: "lista-tratos" }, rows.map((d) => h("li", {}, withHide(d, historyCard(d))))));
   function paint() {
-    buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.filtro === filter)));
     const q = query.trim().toLowerCase();
-    const rows = deals.filter((d) => (filter === "cerrados") === isClosed(d) && d.title.toLowerCase().includes(q));
-    const none = q ? "No hay tratos con ese nombre."
-      : filter === "activos" ? "No tienes tratos activos." : "Todavía no cierras ningún trato.";
-    list.replaceChildren(...(rows.length ? rows.map((d) => h("li", {}, withHide(d, historyCard(d)))) : [h("li", { class: "suave" }, none)]));
+    const rows = deals.filter((d) => d.title.toLowerCase().includes(q));
+    const open = rows.filter((d) => !isClosed(d)), done = rows.filter(isClosed);
+    const none = q ? "No hay tratos con ese nombre." : "Todavía no tienes tratos. Cuando crees uno, aparece aquí.";
+    list.replaceChildren(...(rows.length ? [open.length ? group("en-marcha", "En marcha", open) : null, done.length ? group("terminados", "Terminados", done) : null].filter(Boolean)
+      : [h("p", { class: "suave" }, none)]));
   }
   paint();
   show(id, h("section", { class: "pila", style: "gap:var(--esp-4)" },
     h("h1", {}, "Historial"),
-    h("div", { class: "filtros", role: "group", "aria-label": "Filtrar tratos" }, buttons),
     h("div", { class: "campo" }, h("label", { for: "buscar", class: "lbl" }, "Buscar"), search),
     list,
     hiddenDeals()));
