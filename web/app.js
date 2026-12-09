@@ -146,7 +146,7 @@ const MESSAGES = {
   AMOUNT_OVER_LIMIT: "El precio pasa el límite por trato.",
   CATEGORY_INVALID: "Ese tipo de venta no existe. Vuelve a elegir qué vendes.",
   FIELDS_INVALID: "Revisa los datos del formulario e inténtalo otra vez.",
-  TITLE_INVALID: "Escribe qué vendes con letras y números, sin enlaces.",
+  TITLE_INVALID: "Escribe qué vendes con letras y números, sin enlaces, correos ni símbolos especiales.",
   NAME_INVALID: "Escribe tu nombre completo, solo con letras: de 2 a 80 caracteres.",
   AMOUNT_INVALID: "El precio tiene que ser mayor a cero, por ejemplo 4300 o 0.01.",
   NOT_ACCEPTED_IN_STATE: "Eso ya no se puede hacer en este paso del trato.",
@@ -2056,9 +2056,9 @@ function fieldMessage(code, spec, bounds) {
   const limit = spec?.maxLength ?? 0;
   const lines = {
     REQUIRED: "Falta este dato. Escríbelo para seguir.",
-    NOT_TEXT: "Usa solo letras, números y signos comunes.",
+    NOT_TEXT: "Quita los símbolos especiales. Usa solo letras, números y signos comunes.",
     TOO_LONG: `Es muy largo. Usa máximo ${limit} caracteres.`,
-    HAS_LINK: "Quita el enlace. Escribe solo el dato, sin direcciones web.",
+    HAS_LINK: "Quita la dirección web o el correo; el contrato no puede llevar enlaces.",
     NOT_AN_OPTION: "Elige una de las opciones de la lista.",
     NOT_A_NUMBER: "Escribe solo números, sin letras ni signos.",
     BAD_DATE: "Esa fecha no existe. Elígela del calendario.",
@@ -2066,7 +2066,7 @@ function fieldMessage(code, spec, bounds) {
     IMEI_CHECK: "Ese IMEI no es válido. Revísalo dígito por dígito; marca *#06# para verlo otra vez.",
     BAD_SERIAL: "El número de serie lleva de 4 a 30 letras y números. Revísalo.",
     UNKNOWN_FIELD: "Este dato no va en este contrato. Quítalo.",
-    TITLE_INVALID: "Escribe qué vendes con letras y números, sin enlaces ni direcciones web. Máximo 80 caracteres.",
+    TITLE_INVALID: "Escribe qué vendes con letras y números, sin enlaces, correos ni símbolos especiales. Máximo 80 caracteres.",
   };
   if (code === "OUT_OF_RANGE") {
     if (spec?.kind === "INT") return `Escribe un número de ${spec.min} a ${spec.max}.`;

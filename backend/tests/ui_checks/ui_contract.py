@@ -129,7 +129,7 @@ def main() -> int:
             p.fill("#titulo", "Guitarra Yamaha")
             p.fill("#f-notes", "Mira http://ejemplo.com")
             p.get_by_role("button", name="Crear trato").click()
-            expect(p.locator("#e-notes")).to_contain_text("Quita el enlace")
+            expect(p.locator("#e-notes")).to_contain_text("Quita la dirección web o el correo")
             if p.input_value("#titulo") != "Guitarra Yamaha" or p.input_value("#monto") != "500":
                 return "the refused form lost what was typed"
             return None
