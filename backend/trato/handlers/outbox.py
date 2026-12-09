@@ -47,7 +47,8 @@ def _notify(deps: wiring.Deps, deal_id: str, effect: Notify) -> None:
                 continue
             link = f"{deps.web_origin}/#/trato/{deal_id}"
             details = receipt.mail_text(deal) if effect.template == "RECEIPT" else ""
-            subject, body = compose(effect.template, deal.terms.title, deal.terms.amount, link, details)
+            sealed = deal.terms.contract is not None
+            subject, body = compose(effect.template, deal.terms.title, deal.terms.amount, link, details, sealed)
             deps.mailer.send(Mail(account.email, subject, body))
     except Exception as e:
         sys.stderr.write(f"notice not sent: {deal_id} {effect.template} {type(e).__name__}\n")

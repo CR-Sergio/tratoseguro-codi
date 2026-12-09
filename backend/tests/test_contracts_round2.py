@@ -277,3 +277,30 @@ def test_the_last_meeting_day_ends_before_the_refund_deadline(env: Env) -> None:
     late = {**ok, "fields": {"meet_date": deadline_day}}
     r = raw_call(env, "POST", "/deals", {"amount": "0.01", **late})
     assert (r["http"], r["fields"]["meet_date"]) == (400, "OUT_OF_RANGE")
+
+
+# ---------------------------------------------------------------- item 3: the legacy RECEIPT mail
+def test_a_legacy_receipt_mail_does_not_call_the_clauses_signed_text(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from trato.domain.model import Notify
+    from trato.handlers import outbox
+
+    d = parties(env, BODIES["GENERAL"])
+    for who in ("seller", "buyer"):
+        h = env.call("GET", f"/deals/{d['id']}")["termsHash"]
+        raw_call(env, "POST", f"/deals/{d['id']}/sign", {"termsHash": h}, d[who])
+    env.drain(d["id"])
+    fund(env, d["id"], d["buyer"])
+    pass_token = env.call("POST", f"/deals/{d['id']}/handover-pass", {}, d["buyer"])["pass"]
+    env.call("POST", f"/deals/{d['id']}/handover", {"pass": pass_token}, d["seller"])
+    env.drain(d["id"])
+    sealed_mails = len(receipts())
+    assert sealed_mails == 2 and "Este es el contrato que los dos firmaron" in receipts()[0].body
+    deps = wiring.get()
+    loaded = deps.store.load(d["id"])
+    assert loaded is not None
+    legacy = replace(loaded[0], terms=replace(loaded[0].terms, contract=None))
+    monkeypatch.setattr(deps.store, "load", lambda _id: (legacy, loaded[1]))
+    outbox._notify(deps, d["id"], Notify("BUYER", "RECEIPT"))
+    body = receipts()[sealed_mails].body
+    assert LEGACY_NOTE in body
+    assert "firmaron" not in body.split(LEGACY_NOTE)[0]

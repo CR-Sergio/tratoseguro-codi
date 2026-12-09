@@ -16,8 +16,8 @@ FOOTER = "Te escribimos porque tu cuenta es parte de este trato."
 money = format_mxn
 
 
-def _copy(template: NotifyTemplate) -> tuple[str, str, str]:
-    """(subject lead, what happened, what to do next)."""
+def _copy(template: NotifyTemplate, sealed: bool = True) -> tuple[str, str, str]:
+    """(subject lead, what happened, what to do next). `sealed` is false for a deal made before per-sale contracts."""
     match template:
         case "PROPOSED":
             return (
@@ -100,15 +100,19 @@ def _copy(template: NotifyTemplate) -> tuple[str, str, str]:
         case "RECEIPT":
             return (
                 "Tu comprobante del trato",
-                "El trato terminó. Este es el contrato que los dos firmaron, con su huella.",
+                "El trato terminó. Este es el contrato que los dos firmaron, con su huella."
+                if sealed
+                else "El trato terminó. Este es su comprobante, con la huella del trato.",
                 "Guárdalo: es lo que acordaron.",
             )
         case _:
             assert_never(template)
 
 
-def compose(template: NotifyTemplate, title: str, amount: Mxn, link: str, details: str = "") -> tuple[str, str]:
-    lead, happened, next_step = _copy(template)
+def compose(
+    template: NotifyTemplate, title: str, amount: Mxn, link: str, details: str = "", sealed: bool = True
+) -> tuple[str, str]:
+    lead, happened, next_step = _copy(template, sealed)
     one_line = " ".join(title.split())
     shown = f"{details.strip()}\n\n" if details.strip() else ""
     body = (
