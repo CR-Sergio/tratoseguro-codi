@@ -970,6 +970,118 @@ def receipt(run: Run) -> bool:
     return run.finish(failed, pages)
 
 
+def dispute(run: Run) -> bool:
+    """A mediator is pinned, the seller reports from the scan screen, the buyer answers, the mediator releases from
+    Mediación with a passkey, both parties see the ruling and the receipt, and the seller's record stays at 0."""
+    base, failed, pages = run.server.base, None, []
+    note = "La foto y la charla muestran la entrega"
+    try:
+        mediator = run.phone("mediator", passkey=True)
+        pages.append(mediator)
+
+        def pin() -> None:
+            sign_up_passkey(mediator, base, "Mona Mediadora")
+            status = mediator.evaluate(
+                """async () => (await fetch("/dev/mediator", {method: "POST", headers: {"x-trato-session":
+                JSON.parse(localStorage.getItem("tratoseguro:account")).session}})).status"""
+            )
+            _assert(status == 200, f"POST /dev/mediator answered {status}")
+            mediator.goto(base + "/#/cuenta")
+            mediator.reload()
+            expect(mediator.locator("#ir-mediacion")).to_be_visible()
+
+        run.step("a signed-in account is pinned as mediator: Cuenta offers Mediación", pin)
+        run.shot(mediator, "cuenta-mediacion")
+        seller = run.phone("seller", passkey=True)
+        buyer = run.phone("buyer")
+        pages.extend([seller, buyer])
+        deal: list[str] = []
+
+        def fund() -> None:
+            sign_up_passkey(seller, base, "Vera Vende")
+            invite = new_deal(seller, "Bici de montaña", "1500")
+            deal.append(deal_id_of(invite))
+            sign_contract(seller)
+            buyer.goto(invite)
+            expect(btn(buyer, "Firmar trato")).to_be_visible()
+            sign_contract(buyer, last=True)
+            buyer.get_by_role("button", name=re.compile("Simular pago")).click()
+            expect(buyer.get_by_role("heading", name="Tu dinero está guardado")).to_be_visible()
+
+        run.step("seller and buyer sign, buyer pays: money guarded", fund)
+
+        def report() -> None:
+            expect(seller.locator("#pase")).to_be_visible()
+            btn(seller, "Reportar un problema").click()
+            seller.fill("#relato", "Le entregué la bici en el café y no confirmó.")
+            btn(seller, "Pedir revisión").click()
+            expect(seller.get_by_role("heading", name="Algo no cuadra. Lo revisamos juntos.")).to_be_visible()
+            expect(buyer.get_by_role("heading", name="Algo no cuadra. Lo revisamos juntos.")).to_be_visible()
+
+        run.step("seller reports from the scan screen; both see the dispute", report)
+        run.shot(seller, "vendedor-disputa")
+
+        def mediator_waits() -> None:
+            mediator.goto(base + "/#/mediacion")
+            expect(mediator.locator("[data-grupo='Esperando respuesta']")).to_contain_text("Bici de montaña")
+            mediator.locator("[data-grupo='Esperando respuesta']").get_by_role("link").click()
+            expect(mediator.locator("article[data-lado=SELLER]")).to_contain_text("Le entregué la bici")
+
+        run.step("Mediación lists the case under Esperando respuesta and opens it", mediator_waits)
+        run.shot(mediator, "mediacion-esperando")
+
+        def buyer_answers() -> None:
+            btn(buyer, "Agregar evidencia").click()
+            buyer.fill("#relato", "Nunca me la entregaron.")
+            btn(buyer, "Enviar evidencia").click()
+            expect(buyer.locator("article[data-lado=BUYER]")).to_have_count(1)
+
+        run.step("buyer answers with their side", buyer_answers)
+
+        def refused_then_ruled() -> None:
+            mediator.goto(base + "/#/mediacion")
+            ready = mediator.locator("[data-grupo='Lista para decidir']")
+            expect(ready).to_contain_text("Bici de montaña")
+            ready.get_by_role("link").click()
+            expect(mediator.locator("article[data-lado]")).to_have_count(2)
+            btn(mediator, "Confirmar con mi huella").click()
+            expect(mediator.get_by_text("Elige a quién")).to_be_visible()
+            mediator.locator("[data-fallo=RELEASE]").click()
+            mediator.fill("#nota", note)
+            expect(mediator.get_by_text("Ambas partes leerán este motivo.")).to_be_visible()
+            run.shot(mediator, "caso-listo")
+            btn(mediator, "Confirmar con mi huella").click()
+            expect(mediator.locator("#decision")).to_have_text("Se liberó a quien vende.")
+
+        run.step(
+            "the case moves to Lista para decidir; an empty choice is refused; the passkey rules", refused_then_ruled
+        )
+        run.shot(mediator, "caso-resuelto")
+
+        def parties_see_it() -> None:
+            seller.goto(f"{base}/#/trato/{deal[0]}")
+            expect(seller.get_by_text("Recibes $1,500")).to_be_visible()
+            expect(buyer.locator("#decision")).to_contain_text("El equipo decidió liberar el dinero a quien vende.")
+            for page in (seller, buyer):
+                expect(page.locator("#motivo")).to_contain_text(note)
+                page.get_by_role("link", name="Ver comprobante").click()
+                expect(page.locator("#disputa")).to_contain_text("Lo decidió el equipo.")
+
+        run.step("both parties see the ruling, its note and the receipt", parties_see_it)
+        run.shot(seller, "comprobante-vendedor")
+        run.shot(buyer, "comprobante-comprador")
+
+        def record_stays_zero() -> None:
+            seller.goto(base + "/#/cuenta")
+            expect(seller.locator("#reputacion")).to_have_text("0")
+
+        run.step("the seller's tratos cerrados sin disputa stays at 0", record_stays_zero)
+        run.shot(seller, "cuenta-cero")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
 def _assert(cond: bool, why: str) -> None:
     if not cond:
         raise AssertionError(why)
@@ -987,6 +1099,7 @@ JOURNEYS: dict[str, Callable[[Run], bool]] = {
     "pay-release": pay_release,
     "cancel": cancel,
     "receipt": receipt,
+    "dispute": dispute,
 }
 
 

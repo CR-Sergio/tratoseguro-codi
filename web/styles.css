@@ -33,6 +33,8 @@ a { color: var(--azul); }
 .btn-principal { background: var(--tinta); color: var(--sobre-tinta); }
 .btn-fiesta { background: var(--amarillo); color: var(--sobre-color); border-color: var(--sobre-color); box-shadow: var(--sombra-registro); }
 .btn-ancho { width: 100%; }
+.opcion[aria-pressed="true"] { background: var(--amarillo); color: var(--sobre-color); border-color: var(--sobre-color); box-shadow: var(--sombra-registro); }
+.opcion .marca { font-weight: 800; }
 .enlace { background: none; border: 0; padding: var(--esp-2); font: 600 14px/20px var(--display); color: var(--azul); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 .tarjeta { background: var(--papel-elevado); border: 1px solid var(--linea); border-radius: var(--radio-grande); padding: var(--esp-6); }
@@ -48,6 +50,7 @@ a { color: var(--azul); }
 .e-esperando { background: var(--papel-hundido); color: var(--tinta-suave); } .e-esperando i { background: var(--tinta-suave); }
 .e-custodia { background: var(--trato-velo); color: var(--trato); } .e-custodia i { background: var(--trato); }
 .e-liberado { background: var(--amarillo-velo); color: var(--tinta); } .e-liberado i { background: var(--amarillo); box-shadow: 0 0 0 1px var(--sobre-color); }
+.e-disputa { background: var(--naranja-velo); color: var(--naranja-texto); } .e-disputa i { background: var(--naranja); }
 .e-reembolso { background: var(--rosa-velo); color: var(--rosa-texto); } .e-reembolso i { background: var(--rosa); }
 
 .chip { padding: 4px 10px; border-radius: var(--radio-pildora); font-size: 14px; line-height: 20px; }
@@ -56,6 +59,7 @@ a { color: var(--azul); }
 .candado-grande { width: 152px; height: 152px; border-radius: 36px; }
 
 .campo label, .lbl { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.campo textarea { font: 400 16px/24px var(--display); width: 100%; padding: var(--esp-3); border-radius: var(--radio-chico); border: 1px solid var(--linea); background: var(--papel-hundido); color: var(--tinta); resize: vertical; }
 .campo input { font: 400 16px/24px var(--display); width: 100%; min-height: 48px; padding: 0 var(--esp-3);
   border-radius: var(--radio-chico); border: 1px solid var(--linea); background: var(--papel-hundido); color: var(--tinta); }
 .campo input.precio { font-weight: 700; font-size: 20px; }

@@ -16,7 +16,8 @@ MAX_LINKS = 100
 def counterpart(store: DealStore, accounts: AccountStore, deal_id: str, viewer: Party) -> dict[str, Any] | None:
     """The record of the party opposite `viewer`. None while that party has not joined (a seller looking at
     an invite nobody redeemed). `{"account": False}` when they have no linked account. Otherwise
-    `released` counts their linked deals whose public status is RELEASED, hidden ones included, reading at
+    `released` counts their linked deals whose public status is RELEASED and whose event log has no
+    `DisputeOpened`, hidden ones included, reading at
     most the `MAX_LINKS` most recent links to bound the reads; `since` is the account's createdAt in ms."""
     other: Party = "SELLER" if viewer == "BUYER" else "BUYER"
     loaded = store.load(deal_id)
@@ -29,6 +30,10 @@ def counterpart(store: DealStore, accounts: AccountStore, deal_id: str, viewer: 
     released = 0
     for link in accounts.linked_deals(account_id)[:MAX_LINKS]:
         found = store.load(link.deal_id)
-        if found is not None and public_status(found[0].state) == "RELEASED":
+        if (
+            found is not None
+            and public_status(found[0].state) == "RELEASED"
+            and "DisputeOpened" not in store.events(link.deal_id)
+        ):
             released += 1
     return {"account": True, "released": released, "since": account.created_at}
