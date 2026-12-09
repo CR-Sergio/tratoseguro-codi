@@ -13,6 +13,8 @@ from typing import Any
 
 from boto3.dynamodb.types import TypeDeserializer
 
+from trato.adapters.accounts import AccountStore
+from trato.adapters.profile import SPEI_BANKS
 from trato.adapters.store import DealStore
 from trato.domain import ledger
 from trato.domain.ledger import LedgerTx
@@ -52,7 +54,22 @@ def deal_lines(store: DealStore, deal: Deal) -> list[str]:
         lines.append("  ledger (empty)")
     lines.append(_late_funds_line(txs, ledger.late_funds(deal.id), getattr(deal.state, "refunding", ())))
     lines += _dispute_lines(store, deal)
+    lines += _payout_lines(store, deal)
     return lines
+
+
+def _payout_lines(store: DealStore, deal: Deal) -> list[str]:
+    """The one place the seller's whole CLABE is shown: to the operator who sends the SPEI. Missing says so, so the
+    team asks the seller for it."""
+    s = deal.state
+    if not (isinstance(s, Settling) and any(leg.to == "SELLER" for leg in s.pending)):
+        return []
+    seller = next((a for a, party in store.load_accounts(deal.id).items() if party == "SELLER"), None)
+    account = None if seller is None else AccountStore(store.table, store.db).get(seller)
+    if account is None or account.payout_clabe is None:
+        return ["  seller payout: no CLABE on file: ask the seller to add one in Cuenta before sending the SPEI"]
+    bank = SPEI_BANKS.get(account.payout_clabe[:3], "unknown bank")
+    return [f"  seller payout: send SPEI to CLABE {account.payout_clabe} ({bank})"]
 
 
 def _dispute_lines(store: DealStore, deal: Deal) -> list[str]:
