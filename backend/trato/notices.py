@@ -8,14 +8,12 @@ from __future__ import annotations
 from typing import assert_never
 
 from trato.domain.model import NotifyTemplate
-from trato.domain.money import Mxn
+from trato.domain.money import Mxn, format_mxn
 
 FOOTER = "Te escribimos porque tu cuenta es parte de este trato."
 
 
-def money(amount: Mxn) -> str:
-    pesos, cents = divmod(amount.centavos, 100)
-    return f"${pesos:,}.{cents:02d}"
+money = format_mxn
 
 
 def _copy(template: NotifyTemplate) -> tuple[str, str, str]:
