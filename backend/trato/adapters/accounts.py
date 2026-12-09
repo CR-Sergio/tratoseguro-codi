@@ -4,6 +4,8 @@ pk                  sk                  what
 ACCOUNT#<id>        META                displayName, createdAt, epoch, recovery?, credentials [{id, alg, publicKey,
                                         signCount, createdAt}], email?, emailAt?, emailKeeps? (held passkeys older
                                         than it)
+                                        legalName?, phone? (unverified), payoutClabe? (whole: never leaves the backend
+                                        but through trato.ops), privacyVersion?, privacyAt?
 ACCOUNT#<id>        DEAL#<dealId>       role, title, amount, linkedAt, hiddenAt?, hiddenAtVersion?
 CRED#<credentialId> META                accountId
 CHALLENGE#<id>      META                kind, challenge, accountId, displayName, epoch, ttl (one use)
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from botocore.exceptions import ClientError
@@ -62,6 +64,11 @@ class Account:
     email_at: int | None = None
     email_keeps: tuple[str, ...] = ()
     recovery: str = ""
+    legal_name: str | None = None
+    phone: str | None = None
+    payout_clabe: str | None = field(default=None, repr=False)
+    privacy_version: str | None = None
+    privacy_at: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +111,19 @@ def epoch_is(epoch: str, path: str = "epoch") -> tuple[str, dict[str, Any]]:
     return f"{path} = :epoch", {":epoch": epoch}
 
 
+def _profile_fields(it: dict[str, Any]) -> dict[str, Any]:
+    def text(key: str) -> str | None:
+        return None if it.get(key) is None else str(it[key])
+
+    return {
+        "legal_name": text("legalName"),
+        "phone": text("phone"),
+        "payout_clabe": text("payoutClabe"),
+        "privacy_version": text("privacyVersion"),
+        "privacy_at": None if it.get("privacyAt") is None else int(it["privacyAt"]),
+    }
+
+
 def _cred_item(c: Credential) -> dict[str, Any]:
     return {"id": c.id, "alg": c.alg, "publicKey": c.public_key, "signCount": c.sign_count, "createdAt": c.created_at}
 
@@ -137,6 +157,7 @@ class AccountStore:
             None if email_at is None else int(email_at),
             tuple(str(i) for i in it.get("emailKeeps", [])),
             str(it.get("recovery", "")),
+            **_profile_fields(it),
         )
 
     def account_for_credential(self, credential_id: str) -> str | None:
@@ -205,6 +226,50 @@ class AccountStore:
             UpdateExpression="SET displayName = :n",
             ConditionExpression="attribute_exists(pk)",
             ExpressionAttributeValues=_item({":n": display_name}),
+        )
+
+    # ---- profile ----
+    def set_profile(self, account_id: str, legal_name: str, phone: str | None) -> None:
+        """Legal name and phone (None removes it). The phone is never verified, so nothing here treats it as proof."""
+        names, values = {"#n": "legalName", "#p": "phone"}, {":n": legal_name}
+        expression = "SET #n = :n" + (", #p = :p" if phone else " REMOVE #p")
+        if phone:
+            values[":p"] = phone
+        self.db.update_item(
+            TableName=self.table,
+            Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+            UpdateExpression=expression,
+            ConditionExpression="attribute_exists(pk)",
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=_item(values),
+        )
+
+    def set_payout(self, account_id: str, clabe: str | None, epoch: str) -> None:
+        """Set or remove the payout CLABE, only while the account's epoch is still `epoch`, the one the request's
+        session and proof were checked against: a change racing a reset loses. AccountConflict then."""
+        same, values = epoch_is(epoch)
+        if clabe is not None:
+            values[":c"] = clabe
+        try:
+            self.db.update_item(
+                TableName=self.table,
+                Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+                UpdateExpression="SET payoutClabe = :c" if clabe is not None else "REMOVE payoutClabe",
+                ConditionExpression=f"attribute_exists(pk) AND {same}",
+                **({"ExpressionAttributeValues": _item(values)} if values else {}),
+            )
+        except ClientError as e:
+            if _code(e) != "ConditionalCheckFailedException":
+                raise
+            raise AccountConflict("the account changed") from e
+
+    def accept_privacy(self, account_id: str, version: str, now_ms: int) -> None:
+        self.db.update_item(
+            TableName=self.table,
+            Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+            UpdateExpression="SET privacyVersion = :v, privacyAt = :t",
+            ConditionExpression="attribute_exists(pk)",
+            ExpressionAttributeValues=_item({":v": version, ":t": now_ms}),
         )
 
     def bump_sign_count(self, account: Account, cred: Credential, new_count: int) -> bool:

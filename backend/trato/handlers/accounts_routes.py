@@ -24,6 +24,7 @@ from trato.adapters.passwords import (
     password_problem,
     verify_password,
 )
+from trato.adapters.profile import clabe_problem, mask_clabe, normalize_legal_name, normalize_phone
 from trato.adapters.webauthn import (
     ALGS,
     StoredKey,
@@ -33,7 +34,7 @@ from trato.adapters.webauthn import (
     verify_assertion,
     verify_registration,
 )
-from trato.config import key_fingerprint
+from trato.config import PRIVACY_VERSION, key_fingerprint
 from trato.domain.edges import can_hold_money, public_status
 from trato.domain.ledger import balances, hold, late_funds, payable
 from trato.domain.model import Cancelled, Closed, Expired
@@ -833,7 +834,87 @@ def _me(account: Account) -> Response:
     held = sum(int(d["held"]) for d in deals if d not in done)
     stats = {"active": len(deals) - len(done), "closed": len(done), "protectedAmount": to_decimal_string(Mxn(held))}
     listed = {"mediator": True} if account.id in wiring.get().mediators else {}
-    return resp(200, {"account": {**_account_json(account), **listed}, "stats": stats})
+    return resp(
+        200, {"account": {**_account_json(account), **listed}, "stats": stats, "profile": _profile_json(account)}
+    )
+
+
+def _profile_json(a: Account) -> Body:
+    """The profile as the screens see it. The CLABE is only ever its bank and last 4 digits; the phone is the owner's
+    own and is never verified."""
+    return {
+        "legalName": a.legal_name,
+        "phone": None if a.phone is None else {"number": a.phone, "verified": False},
+        "clabe": None if a.payout_clabe is None else mask_clabe(a.payout_clabe),
+        "privacy": None if a.privacy_version is None else {"version": a.privacy_version, "at": a.privacy_at},
+    }
+
+
+def _profile_answer(account_id: str, fallback: Account) -> Response:
+    return resp(200, {"profile": _profile_json(wiring.get().accounts.get(account_id) or fallback)})
+
+
+def _set_profile(account: Account, body: Body) -> Response:
+    name = normalize_legal_name(body.get("legalName"))
+    if name is None:
+        return resp(
+            400,
+            {"error": "LEGAL_NAME_INVALID", "detail": "Escribe tu nombre completo, como aparece en tu identificación: "
+             "de 2 a 120 letras, sin números ni símbolos."},
+        )  # fmt: skip
+    raw_phone, phone = body.get("phone"), None
+    if raw_phone not in (None, ""):
+        phone = normalize_phone(raw_phone)
+        if phone is None:
+            return resp(
+                400, {"error": "PHONE_INVALID", "detail": "Escribe un celular de 10 números, por ejemplo 8112345678."}
+            )
+    wiring.get().accounts.set_profile(account.id, name, phone)
+    return _profile_answer(account.id, account)
+
+
+def _payout(account: Account, epoch: str, token: str, body: Body, remove: bool) -> Response:
+    """Set or remove the payout CLABE. A session alone is never enough: money would go where a thief says, so the
+    same proof as an access change rides in the request. The account's mailbox hears of it, with the last 4 digits."""
+    deps = wiring.get()
+    clabe = None if remove else body.get("clabe")
+    if remove and account.payout_clabe is None:
+        return resp(404, {"error": "PAYOUT_NOT_FOUND", "detail": "Tu cuenta no tiene una CLABE guardada."})
+    if not remove:
+        problem = clabe_problem(clabe)
+        if problem is not None:
+            return resp(400, {"error": "CLABE_INVALID", "detail": problem})
+    proven = _proof(account, token, body)
+    if not isinstance(proven, Proven):
+        return proven
+    try:
+        deps.accounts.set_payout(account.id, None if remove else str(clabe), epoch)
+    except AccountConflict:
+        return _RETRY
+    if account.email is not None:
+        shown = account.payout_clabe if remove else str(clabe)
+        last4 = "" if shown is None else shown[-4:]
+        what = (
+            f"Quitaron la CLABE para cobrar que terminaba en {last4} de tu cuenta."
+            if remove
+            else f"Ahora tus cobros llegarán a la CLABE que termina en {last4}."
+        )
+        _mail(
+            account.email,
+            "Cambió tu cuenta para cobrar en TratoSeguro",
+            f"{what} Si fuiste tú, no tienes que hacer nada. Si no fuiste tú, alguien pudo entrar a tu cuenta: "
+            "cambia tu contraseña con “¿Olvidaste tu contraseña?” y revisa tus accesos en Cuenta.",
+        )
+    return _profile_answer(account.id, account)
+
+
+def _accept_privacy(account: Account, body: Body) -> Response:
+    if body.get("version") != PRIVACY_VERSION:
+        detail = "El aviso de privacidad cambió. Léelo de nuevo para aceptarlo."
+        return resp(400, {"error": "PRIVACY_VERSION_STALE", "detail": detail, "version": PRIVACY_VERSION})
+    deps = wiring.get()
+    deps.accounts.accept_privacy(account.id, PRIVACY_VERSION, deps.now_ms())
+    return _profile_answer(account.id, account)
 
 
 def _remove_device(account: Account, token: str, body: Body) -> Response:
@@ -935,4 +1016,10 @@ def handle(
                 return resp(401, {"error": "SESSION_INVALID", "detail": "sign in again"})
             return resp(409, {"error": "CREDENTIAL_EXISTS", "detail": "this passkey is already registered"})
         return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
+    if method == "PATCH" and path == "/me/profile":
+        return _set_profile(account, body)
+    if method in ("PUT", "DELETE") and path == "/me/payout":
+        return _payout(account, found.epoch, token, body, remove=method == "DELETE")
+    if method == "POST" and path == "/me/privacy":
+        return _accept_privacy(account, body)
     return resp(404, {"error": "no such route"})

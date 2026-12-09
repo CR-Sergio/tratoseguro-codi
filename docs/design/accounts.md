@@ -47,11 +47,19 @@ so the CoDi charge is still shown only to the buyer.
 | `POST /auth/login/options` | `{}` | `{challengeId, publicKey}` (no `allowCredentials`: discoverable) |
 | `POST /auth/login/verify` | `{challengeId, credential}` | `{session, account}`; rejects a sign count that goes backwards, except 0 |
 | `POST /auth/logout` | `{}` | `{}` |
-| `GET /me` | | `{account, stats: {active, closed, protectedAmount}}` |
+| `GET /me` | | `{account, stats: {active, closed, protectedAmount}, profile}` |
 | `POST /me` | `{displayName}` | `{account}` |
 | `GET /me/deals` | | `{deals: [{dealId, role, title, amount, state, status, linkedAt, movements: [{reason, amount}]}]}`, newest first; `movements` comes from the deal's ledger transactions (`store.ledger`) |
 | `POST /me/deals/claim` | `{dealId, token}` | `{deal}`; links a deal this browser already holds a token for |
+| `PATCH /me/profile` | `{legalName, phone?}` | `{profile}`; the phone is never verified |
+| `PUT /me/payout`, `DELETE /me/payout` | `{clabe, proof}`, `{proof}` | `{profile}`; the same proof as an access change, and a mail with the last 4 digits |
+| `POST /me/privacy` | `{version}` | `{profile}`; only `PRIVACY_VERSION` (`trato/config.py`, also `privacyVersion` in `config.json`) |
 | `POST /me/devices/options`, `POST /me/devices/verify` | as register | adds a passkey to the signed-in account |
+
+`profile` is `{legalName, phone: {number, verified: false} | null, clabe: {bank, last4} | null, privacy:
+{version, at} | null}`. The whole CLABE (`ACCOUNT#<id>` `payoutClabe`) never leaves the backend through the API, a
+mail or a log: only `python -m trato.ops` prints it, for a seller whose release waits for the SPEI. The CDK context
+`contactEmail` (optional, public) reaches `config.json` for the privacy notice.
 
 `POST /deals` and `POST /deals/<id>/join` link the deal to the account when a session is present.
 A party already linked to another account cannot be claimed again (409 `ALREADY_LINKED`).
