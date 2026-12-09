@@ -41,8 +41,9 @@ from trato.domain.model import (
     Terms,
 )
 from trato.domain.money import MoneyError, parse_mxn, to_decimal_string
-from trato.domain.transition import pass_hash, terms_hash
-from trato.handlers import accounts_routes, disputes, mediation, wiring
+from trato.domain.templates import Drafted
+from trato.domain.transition import pass_hash
+from trato.handlers import accounts_routes, contracts, disputes, mediation, receipt, wiring
 from trato.handlers.accounts_routes import header, resp, session_account
 from trato.ports import PhotoUnknown
 from trato.reputation import counterpart
@@ -56,7 +57,6 @@ DISCLAIMER = (
 )
 
 
-MAX_TITLE = 80
 MAX_PHOTOS, MAX_PHOTO_BYTES = 6, 1_500_000
 PHOTOS_PER_IP, PHOTO_WINDOW_S = 30, 3600
 _JPEG = b"\xff\xd8\xff"
@@ -152,40 +152,13 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
             settlement["ruling"] = disputes.ruling_json(st.ruling.outcome, st.ruling.note, st.ruling.at)
     if viewer is not None and (dispute := disputes.case(deal, viewer)) is not None:
         out["dispute"] = dispute
+    if viewer is not None:
+        out["contract"] = contracts.contract_view(deal)
     if isinstance(s, Settling):
         out["release"] = "SIMULATED (modelo C)"
     if viewer is not None and isinstance(s, Closed | Expired):
-        out["receipt"] = _receipt(deal, s)
+        out["receipt"] = receipt.receipt(deal, s)
     return out
-
-
-LATE_EVENTS = ("LateFundsRecorded", "LateRefundPaid")  # after the end: they never say how the deal ended
-
-
-def _receipt(deal: Deal, s: Closed | Expired) -> dict[str, Any]:
-    """The closing record, for the deal's parties only: who signed and when, what was paid and when, how it
-    ended. Only times, amounts and reasons: never tokens, account ids or pey identifiers."""
-    log = wiring.get().store.event_log(deal.id)
-    signatures = [{"party": actor, "at": at} for event, actor, at in log if event in ("Signed", "BothSigned")]
-    receipt: dict[str, Any] = {"termsHash": terms_hash(deal), "signatures": signatures, "paid": None}
-    funding = [at for event, _, at in log if event in ("PartiallyFunded", "Funded")]
-    match s:
-        case Closed():
-            st = s.settlement
-            receipt["paid"] = {"amount": to_decimal_string(st.to_seller + st.to_buyer + st.fee), "at": funding[-1]}
-            receipt["settlement"] = {
-                "toSeller": to_decimal_string(st.to_seller),
-                "toBuyer": to_decimal_string(st.to_buyer),
-                "fee": to_decimal_string(st.fee),
-                "reason": st.reason,
-            }
-            receipt["closedAt"] = s.closed_at
-            if (section := disputes.receipt_section(deal, s)) is not None:
-                receipt["dispute"] = section
-        case Expired():
-            receipt["endedBy"] = next(e for e, _, _ in reversed(log) if e not in LATE_EVENTS)
-            receipt["closedAt"] = s.at
-    return receipt
 
 
 def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
@@ -199,10 +172,9 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         return _resp(400, {"error": f"bad request: {e}"})
     if amount.centavos <= 0:
         return _resp(400, {"error": "AMOUNT_INVALID", "detail": "amount: more than zero"})
-    raw_title = body.get("title")
-    title = raw_title.strip() if isinstance(raw_title, str) else ""
-    if not title or len(title) > MAX_TITLE:
-        return _resp(400, {"error": "TITLE_INVALID", "detail": f"title: a text of 1 to {MAX_TITLE} characters"})
+    drafted = contracts.parse_new(body, amount)
+    if not isinstance(drafted, Drafted):
+        return drafted
     photos = body.get("photos", [])
     if (
         not isinstance(photos, list)
@@ -216,7 +188,7 @@ def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
     except PhotoUnknown:
         return _resp(400, {"error": "PHOTO_UNKNOWN", "detail": "one of the photos was never uploaded; upload it again"})
     now = deps.now_ms()
-    terms = Terms(title, amount, "IN_PERSON_QR", tuple(photos))
+    terms = Terms(drafted.title, amount, "IN_PERSON_QR", tuple(photos), drafted.contract)
     deal = Deal(deps.new_id(), 0, now, terms, deps.policy, Draft())
     seller, invite = deps.new_token(), deps.new_token()
     deps.store.create(deal, _token_hash(seller), _token_hash(invite))
@@ -362,6 +334,8 @@ def _route(event: dict[str, Any]) -> dict[str, Any]:
         return _upload_photo(body, ip)
     if method == "POST" and path == "/deals":
         return _create(body, headers)
+    if method == "GET" and path == "/deals/templates":
+        return _resp(200, contracts.templates_view())
     m = _ACTION.match(path)
     if m is None:
         return mediation.handle(method, path, body, headers)
@@ -383,7 +357,11 @@ def _route(event: dict[str, Any]) -> dict[str, Any]:
     inp: DealInput
     extra: dict[str, Any] = {}
     if action == "sign":
-        inp = Sign(str(body.get("termsHash", "")))
+        via_token = tokens.get(_token_hash(header(headers, "authorization").removeprefix("Bearer "))) is not None
+        evidence = contracts.sign_evidence(body, headers, ip, via_token)
+        if isinstance(evidence, dict):
+            return evidence
+        inp = Sign(str(body.get("termsHash", "")), evidence)
     elif action == "cancel":
         inp = Cancel()
     elif action == "handover-pass":
