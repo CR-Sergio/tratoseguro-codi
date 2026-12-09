@@ -1,6 +1,7 @@
 """F-38 round 2: guards the first suite let break (M numbers are the review's mutations), and the review's findings."""
 
 import json
+import unicodedata
 from dataclasses import replace
 from typing import Any
 
@@ -243,3 +244,21 @@ def test_a_link_never_reaches_a_drafted_contract(raw: str) -> None:
 def test_notes_ending_in_www_do_not_make_a_link_with_the_clause_dot() -> None:
     made = draft("GENERAL", {"notes": "ver www"}, "Silla", Mxn(10000), Bounds("2026-12-08", "2026-12-11"))
     assert isinstance(made, FieldErrors) or not any(has_link(c) for c in made.contract.clauses)
+
+
+# ---------------------------------------------------------------- item 5: the signer's name
+def test_a_name_typed_in_nfd_is_accepted_and_stored_in_nfc(env: Env) -> None:
+    made = create_as(env, BODIES["GENERAL"])
+    h = env.call("GET", f"/deals/{made['dealId']}")["termsHash"]
+    nfd = unicodedata.normalize("NFD", "José Pérez")
+    r = raw_call(env, "POST", f"/deals/{made['dealId']}/sign", {"termsHash": h, "name": nfd}, made["sellerToken"])
+    assert r["http"] == 200, r
+    assert env.store.signatures(made["dealId"])["SELLER"]["name"] == "José Pérez"
+
+
+@pytest.mark.parametrize("name", ["ㅤㅤ", "AnaㅤRuiz", "Anaᅟ Ruiz", "Ana͏ Ruiz"])
+def test_a_name_with_invisible_letters_is_refused(env: Env, name: str) -> None:
+    made = create_as(env, BODIES["GENERAL"])
+    h = env.call("GET", f"/deals/{made['dealId']}")["termsHash"]
+    r = raw_call(env, "POST", f"/deals/{made['dealId']}/sign", {"termsHash": h, "name": name}, made["sellerToken"])
+    assert (r["http"], r["error"]) == (400, "NAME_INVALID")

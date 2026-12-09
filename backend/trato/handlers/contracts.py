@@ -3,10 +3,11 @@ contract block. Every fact comes from the registry in domain/templates.py or fro
 
 from __future__ import annotations
 
+import unicodedata
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
 
-from trato.domain.contract_fields import Bounds, FieldSpec
+from trato.domain.contract_fields import INVISIBLE, Bounds, FieldSpec
 from trato.domain.contract_model import Category
 from trato.domain.model import Deal, SignEvidence
 from trato.domain.money import Mxn
@@ -106,6 +107,7 @@ def _is_name(name: object) -> bool:
     return (
         isinstance(name, str)
         and 2 <= len(name) <= 80
+        and INVISIBLE.search(name) is None
         and all(c.isalpha() or c in _NAME_MARKS for c in name)
         and sum(c.isalpha() for c in name) >= 2
     )
@@ -118,7 +120,7 @@ def sign_evidence(
     for a JSON true, and the name is optional but must look like a name when present."""
     name = body.get("name")
     if isinstance(name, str):
-        name = " ".join(name.split()) or None
+        name = unicodedata.normalize("NFC", " ".join(name.split())) or None
     if name is not None and not _is_name(name):
         return resp(400, {"error": "NAME_INVALID", "detail": "name: 2 to 80 letters, spaces, apostrophes, . and -"})
     account = None if via_token else session_account(headers)
