@@ -8,14 +8,9 @@ import json
 import re
 import sys
 
-from harness import Ctx, create_deal, guest, run, session
+from harness import Ctx, create_deal, guest, run, session, sign
 from playwright.sync_api import Page, expect
 from ui_cuenta import phone, sign_up
-
-
-def sign(page: Page) -> None:
-    page.check("#acepto")
-    page.get_by_role("button", name="Firmar trato").click()
 
 
 def ink(page: Page, token: str) -> str:
