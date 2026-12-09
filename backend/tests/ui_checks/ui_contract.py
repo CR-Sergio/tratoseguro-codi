@@ -1,6 +1,6 @@
 # pyright: reportMissingImports=false
-"""F-39: the contract screens. Pick what you sell, fill the guided form, read and sign the sealed contract, find it in the
-receipt. Run: OUT=.agents/runs/F-39-ui python3 backend/tests/ui_checks/ui_contract.py"""
+"""F-39: the contract screens. Pick what you sell, fill the guided form, read and sign the sealed contract,
+find it in the receipt. Run: OUT=.agents/runs/F-39-ui python3 backend/tests/ui_checks/ui_contract.py"""
 
 from __future__ import annotations
 
@@ -80,7 +80,12 @@ def main() -> int:
             if p.locator("a.elige svg.cand").count() != 4:
                 return "each card shows the padlock next to its object"
             shoot(c, p, "1-cards")
-            for label, field in (("Electrónica", "#f-imei_or_serial"), ("Boletos", "#f-event"), ("Bicicleta", "#f-serial"), ("Otra cosa", "#titulo")):
+            for label, field in (
+                ("Electrónica", "#f-imei_or_serial"),
+                ("Boletos", "#f-event"),
+                ("Bicicleta", "#f-serial"),
+                ("Otra cosa", "#titulo"),
+            ):
                 p.goto(base + "/#/nuevo")
                 p.locator("a.elige", has_text=label).click()
                 expect(p.locator(field)).to_be_visible()
@@ -97,7 +102,13 @@ def main() -> int:
             p.get_by_role("button", name="Crear trato").click()
             expect(p.locator("#e-imei_or_serial")).to_contain_text("IMEI no es válido")
             shoot(c, p, "2-electronics-error")
-            kept = [p.input_value("#f-brand"), p.input_value("#f-model"), p.input_value("#f-imei_or_serial"), p.input_value("#f-condition"), p.input_value("#monto")]
+            kept = [
+                p.input_value("#f-brand"),
+                p.input_value("#f-model"),
+                p.input_value("#f-imei_or_serial"),
+                p.input_value("#f-condition"),
+                p.input_value("#monto"),
+            ]
             if kept != ["Apple", "iPhone 13", BAD_IMEI, "GOOD", "7000"]:
                 return f"the refused form lost what was typed: {kept}"
             if "#/trato/" in p.url:
@@ -128,7 +139,11 @@ def main() -> int:
             expect(seller.get_by_role("heading", name="En pocas palabras")).to_be_visible()
             expect(seller.get_by_role("heading", name="El contrato completo")).to_be_visible()
             expect(seller.get_by_text("Escribe tu nombre completo", exact=True)).to_be_visible()
-            expect(seller.get_by_text("Tu nombre queda en el contrato. También guardamos la IP y el dispositivo desde donde firmas.")).to_be_visible()
+            expect(
+                seller.get_by_text(
+                    "Tu nombre queda en el contrato. También guardamos la IP y el dispositivo desde donde firmas."
+                )
+            ).to_be_visible()
             if seller.locator("ol.clausulas li").count() < 5:
                 return "the sign screen shows no numbered clauses"
             shoot(c, seller, "3-sign")
@@ -141,8 +156,16 @@ def main() -> int:
             seller.fill("#firma-nombre", "Ana Pérez")
             seller.get_by_role("button", name="Firmar trato").click()
             expect(seller.locator("#firma-error")).to_contain_text("Marca que leíste")
-            status, view = c.server.api("GET", f"/deals/{deal_id}", token=seller.evaluate("JSON.parse(localStorage.getItem('tratoseguro:v1')).deals")[deal_id]["token"])
-            return None if status == 200 and not view.get("signedBy") else f"a refused sign reached the server: {view.get('signedBy')}"
+            status, view = c.server.api(
+                "GET",
+                f"/deals/{deal_id}",
+                token=seller.evaluate("JSON.parse(localStorage.getItem('tratoseguro:v1')).deals")[deal_id]["token"],
+            )
+            return (
+                None
+                if status == 200 and not view.get("signedBy")
+                else f"a refused sign reached the server: {view.get('signedBy')}"
+            )
 
         def receipt_shows_the_contract() -> str | None:
             deal_id, d, seller = seller_creates(c)
@@ -167,13 +190,16 @@ def main() -> int:
             shoot(c, seller, "4-receipt")
             return None
 
-        return run({
-            "four cards from the API, each opens its form": cards,
-            "a bad IMEI shows its error and keeps the typed values": bad_imei_keeps_values,
-            "a link in the title or in a text field is refused in Spanish": links_are_refused,
-            "Firmar trato asks for the checkbox and the name": sign_asks_for_both,
-            "the receipt shows version, hash and both typed names, no IP": receipt_shows_the_contract,
-        }, c)
+        return run(
+            {
+                "four cards from the API, each opens its form": cards,
+                "a bad IMEI shows its error and keeps the typed values": bad_imei_keeps_values,
+                "a link in the title or in a text field is refused in Spanish": links_are_refused,
+                "Firmar trato asks for the checkbox and the name": sign_asks_for_both,
+                "the receipt shows version, hash and both typed names, no IP": receipt_shows_the_contract,
+            },
+            c,
+        )
 
 
 def legacy() -> int:
@@ -182,7 +208,9 @@ def legacy() -> int:
         base = c.server.base
 
         def legacy_deal() -> str | None:
-            status, made = c.server.api("POST", "/deals", {"category": "LEGACY", "title": "Bici vieja", "amount": "800"})
+            status, made = c.server.api(
+                "POST", "/deals", {"category": "LEGACY", "title": "Bici vieja", "amount": "800"}
+            )
             if status != 201:
                 return f"could not seed a legacy deal: {status} {made}"
             deal_id = made["dealId"]
@@ -190,7 +218,16 @@ def legacy() -> int:
             seller.goto(base + "/#/")
             seller.evaluate(
                 "([id, s]) => localStorage.setItem('tratoseguro:v1', JSON.stringify({deals: {[id]: s}}))",
-                [deal_id, {"role": "SELLER", "token": made["sellerToken"], "invite": made["invite"], "title": "Bici vieja", "amount": "800.00"}],
+                [
+                    deal_id,
+                    {
+                        "role": "SELLER",
+                        "token": made["sellerToken"],
+                        "invite": made["invite"],
+                        "title": "Bici vieja",
+                        "amount": "800.00",
+                    },
+                ],
             )
             seller.goto(f"{base}/#/trato/{deal_id}")
             seller.reload()
