@@ -237,3 +237,9 @@ def test_a_link_never_reaches_a_drafted_contract(raw: str) -> None:
     made = draft("GENERAL", {"notes": raw}, "Silla", Mxn(10000), Bounds("2026-12-08", "2026-12-11"))
     assert isinstance(made, FieldErrors)
     assert dict(made.fields) == {"notes": "HAS_LINK"}
+
+
+# ---------------------------------------------------------------- item 6: notes that end in "www"
+def test_notes_ending_in_www_do_not_make_a_link_with_the_clause_dot() -> None:
+    made = draft("GENERAL", {"notes": "ver www"}, "Silla", Mxn(10000), Bounds("2026-12-08", "2026-12-11"))
+    assert isinstance(made, FieldErrors) or not any(has_link(c) for c in made.contract.clauses)
