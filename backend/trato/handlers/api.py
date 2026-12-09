@@ -42,7 +42,7 @@ from trato.domain.model import (
 )
 from trato.domain.money import MoneyError, parse_mxn, to_decimal_string
 from trato.domain.transition import pass_hash, terms_hash
-from trato.handlers import accounts_routes, wiring
+from trato.handlers import accounts_routes, disputes, mediation, wiring
 from trato.handlers.accounts_routes import header, resp, session_account
 from trato.ports import PhotoUnknown
 from trato.reputation import counterpart
@@ -142,11 +142,16 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
         out["deadline"], out["passIssued"] = s.meetup_deadline, s.pass_hash is not None
     if isinstance(s, Settling | Closed):
         st = s.settlement
-        out["settlement"] = {
+        settlement: dict[str, Any] = {
             "toSeller": to_decimal_string(st.to_seller),
             "toBuyer": to_decimal_string(st.to_buyer),
             "reason": st.reason,
         }
+        out["settlement"] = settlement
+        if st.ruling is not None and viewer is not None:
+            settlement["ruling"] = disputes.ruling_json(st.ruling.outcome, st.ruling.note, st.ruling.at)
+    if viewer is not None and (dispute := disputes.case(deal, viewer)) is not None:
+        out["dispute"] = dispute
     if isinstance(s, Settling):
         out["release"] = "SIMULATED (modelo C)"
     if viewer is not None and isinstance(s, Closed | Expired):
@@ -175,6 +180,8 @@ def _receipt(deal: Deal, s: Closed | Expired) -> dict[str, Any]:
                 "reason": st.reason,
             }
             receipt["closedAt"] = s.closed_at
+            if (section := disputes.receipt_section(deal, s)) is not None:
+                receipt["dispute"] = section
         case Expired():
             receipt["endedBy"] = next(e for e, _, _ in reversed(log) if e not in LATE_EVENTS)
             receipt["closedAt"] = s.at
@@ -306,7 +313,7 @@ def _outcome(result: object, viewer: Party) -> dict[str, Any]:
             raise TypeError(type(result).__name__)
 
 
-_ACTION = re.compile(r"^/deals/([0-9a-f]{32})(?:/(join|sign|cancel|handover-pass|handover))?$")
+_ACTION = re.compile(r"^/deals/([0-9a-f]{32})(?:/(join|sign|cancel|handover-pass|handover|dispute|evidence))?$")
 
 
 def _has_lone_surrogate(value: object) -> bool:
@@ -357,7 +364,7 @@ def _route(event: dict[str, Any]) -> dict[str, Any]:
         return _create(body, headers)
     m = _ACTION.match(path)
     if m is None:
-        return _resp(404, {"error": "no such route"})
+        return mediation.handle(method, path, body, headers)
     deal_id, action = m.group(1), m.group(2)
     loaded = deps.store.load(deal_id)
     if loaded is None:
@@ -370,6 +377,9 @@ def _route(event: dict[str, Any]) -> dict[str, Any]:
         return _join(deal, body, headers, party)
     if method != "POST" or party is None:
         return _resp(401, {"error": "send the party token as Authorization: Bearer <token>"})
+    if action in ("dispute", "evidence"):
+        submitted = disputes.submit(deal_id, action, body, party)
+        return submitted if isinstance(submitted, dict) else _outcome(submitted, party)
     inp: DealInput
     extra: dict[str, Any] = {}
     if action == "sign":

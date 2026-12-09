@@ -25,7 +25,7 @@ from moto import mock_aws
 from trato.adapters.aws import SimulatedPayout
 from trato.adapters.fakes import FakeMailer, FakePey, FakePhotoStore, FakeScheduler
 from trato.adapters.store import DealStore
-from trato.config import parse_max_amount
+from trato.config import key_fingerprint, parse_max_amount
 from trato.domain.model import AwaitingFunds
 from trato.domain.money import parse_mxn, to_decimal_string
 from trato.handlers import api, outbox, pey_webhook, wiring
@@ -97,6 +97,21 @@ class Dev:
         self.drain(deal_id)
         return r["statusCode"], json.loads(r["body"])
 
+    @staticmethod
+    def make_mediator(session: str) -> tuple[int, dict[str, Any]]:
+        """Dev only: the signed-in account joins the mediator list with its current passkeys pinned, as
+        `-c mediators=<accountId>:<fingerprint>` does on a deploy."""
+        deps = wiring.get()
+        found = deps.accounts.session(session, deps.now_ms() // 1000)
+        account = None if found is None else deps.accounts.get(found.account_id)
+        if account is None:
+            return 401, {"error": "sign in first"}
+        deps.mediators = {
+            **deps.mediators,
+            account.id: frozenset(key_fingerprint(c.public_key) for c in account.credentials),
+        }
+        return 200, {"mediator": True}
+
     def pay(self, deal_id: str) -> tuple[int, dict[str, Any]]:
         loaded = self.store.load(deal_id)
         if loaded is None or not isinstance(loaded[0].state, AwaitingFunds) or loaded[0].state.charge is None:
@@ -151,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(r["statusCode"], r["body"].encode(), "application/json")
 
     def do_GET(self) -> None:
-        if self.path.startswith(("/deals/", "/me")):
+        if self.path.startswith(("/deals/", "/me", "/mediation/")):
             return self._api("GET")
         if self.path.startswith("/dev/photos/"):
             photo = self.dev.photos.sealed.get(self.path.removeprefix("/dev/photos/"))
@@ -176,10 +191,13 @@ class Handler(BaseHTTPRequestHandler):
             amount = dict(parse_qsl(target.query)).get("amount")
             status, body = self.dev.pay_stale(target.path.removeprefix("/dev/paylate/"), amount)
             return self._json(status, body)
+        if self.path == "/dev/mediator":
+            status, body = self.dev.make_mediator(self.headers.get("x-trato-session", ""))
+            return self._json(status, body)
         if self.path.startswith("/dev/pay/"):
             status, body = self.dev.pay(self.path.removeprefix("/dev/pay/"))
             return self._json(status, body)
-        if self.path.startswith(("/deals", "/auth/", "/me", "/photos")):
+        if self.path.startswith(("/deals", "/auth/", "/me", "/photos", "/mediation/")):
             return self._api("POST")
         return self._json(404, {"error": "no such route"})
 

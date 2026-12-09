@@ -33,6 +33,7 @@ from trato.adapters.webauthn import (
     verify_assertion,
     verify_registration,
 )
+from trato.config import key_fingerprint
 from trato.domain.edges import can_hold_money, public_status
 from trato.domain.ledger import balances, hold, late_funds, payable
 from trato.domain.model import Cancelled, Closed, Expired
@@ -71,7 +72,17 @@ def _can_remove_email(a: Account) -> bool:
 
 
 def _account_json(a: Account) -> Body:
-    creds = [{"id": c.id, "alg": c.alg, "signCount": c.sign_count} for c in a.credentials]
+    pinned = wiring.get().mediators.get(a.id, frozenset())
+    creds = [
+        {
+            "id": c.id,
+            "alg": c.alg,
+            "signCount": c.sign_count,
+            "fingerprint": (fp := key_fingerprint(c.public_key)),
+            "pinned": fp in pinned,
+        }
+        for c in a.credentials
+    ]
     email = None if a.email is None else mask_email(a.email)
     return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds, "email": email,
             "emailAt": a.email_at,
@@ -566,9 +577,11 @@ def _password_reset(body: Body) -> Response:
 
 @dataclass(frozen=True, slots=True)
 class Proven:
-    """A proof that passed: `passkey` is the id of the asserted passkey, None for the password."""
+    """A proof that passed: `passkey` is the id of the asserted passkey and `public_key` its stored public key,
+    both None for the password."""
 
     passkey: str | None
+    public_key: str | None = None
 
 
 _PROOF_REQUIRED = resp(
@@ -610,7 +623,11 @@ def _proof(account: Account, token: str, body: Body) -> Proven | Response:
         )
     except WebAuthnError:
         return _PROOF_INVALID
-    return Proven(stored.id) if deps.accounts.bump_sign_count(account, stored, count) else _PROOF_INVALID
+    return (
+        Proven(stored.id, stored.public_key)
+        if deps.accounts.bump_sign_count(account, stored, count)
+        else _PROOF_INVALID
+    )
 
 
 def _older_than_email(account: Account, proven: Proven) -> bool:
@@ -740,9 +757,10 @@ def _logout(headers: dict[str, str]) -> Response:
     return resp(200, {})
 
 
-def _my_deals(account_id: str, hidden: bool = False) -> list[Body]:
+def _my_deals(account_id: str, hidden: bool = False, flag_disputes: bool = False) -> list[Body]:
     """The account's deals. Hidden ones are left out, or are the only ones with `hidden`. A hidden deal whose
-    version moved since it was hidden counts as visible again."""
+    version moved since it was hidden counts as visible again. `disputed` costs one query per deal, so only
+    the list that shows it asks for it."""
     deps = wiring.get()
     out: list[Body] = []
     for link in deps.accounts.linked_deals(account_id):
@@ -769,6 +787,7 @@ def _my_deals(account_id: str, hidden: bool = False) -> list[Body]:
                 "linkedAt": link.linked_at,
                 "movements": moves,
                 "held": max(held.centavos, 0),
+                **({"disputed": "DisputeOpened" in deps.store.events(link.deal_id)} if flag_disputes else {}),
             }
         )
     return out
@@ -813,7 +832,8 @@ def _me(account: Account) -> Response:
     done = [d for d in deals if d["state"] in (Closed.__name__, Expired.__name__, Cancelled.__name__)]
     held = sum(int(d["held"]) for d in deals if d not in done)
     stats = {"active": len(deals) - len(done), "closed": len(done), "protectedAmount": to_decimal_string(Mxn(held))}
-    return resp(200, {"account": _account_json(account), "stats": stats})
+    listed = {"mediator": True} if account.id in wiring.get().mediators else {}
+    return resp(200, {"account": {**_account_json(account), **listed}, "stats": stats})
 
 
 def _remove_device(account: Account, token: str, body: Body) -> Response:
@@ -881,7 +901,7 @@ def handle(
         deps.accounts.rename(account.id, name)
         return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
     if method == "GET" and path == "/me/deals":
-        shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1")
+        shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1", flag_disputes=True)
         return resp(200, {"deals": [{k: v for k, v in d.items() if k != "held"} for d in shown]})
     if method == "POST" and path == "/me/email":
         return _add_email(account, found.epoch, token, body, ip)
