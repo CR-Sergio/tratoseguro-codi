@@ -113,6 +113,8 @@ def test_gap_a_token_signer_with_a_session_records_no_account(env: Env) -> None:
 
 def test_gap_http_alone_is_a_link() -> None:  # M35
     assert clean_text("paga en http//pago-trato.mx", 80) == (None, "HAS_LINK")
+    # No dot and no domain, so only the "http" mark can refuse it.
+    assert clean_text("paga por http", 80) == (None, "HAS_LINK")
 
 
 def test_gap_released_labels_and_the_legacy_text_are_pinned() -> None:  # M50 M51 M52
