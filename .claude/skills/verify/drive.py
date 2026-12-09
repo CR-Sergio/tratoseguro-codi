@@ -605,8 +605,6 @@ def pay_release(run: Run) -> bool:
 
         def second_view() -> None:  # the stored result, read through a different screen
             seller.goto(base + "/#/historial")
-            run_filter = seller.get_by_role("button", name="Cerrados")
-            run_filter.click()
             card = seller.get_by_role("article").filter(has_text="Bici de montaña")
             expect(card.get_by_text("Recibiste tu dinero.")).to_be_visible()
             card.get_by_text(re.compile(r"Movimientos \(\d+\)")).click()
