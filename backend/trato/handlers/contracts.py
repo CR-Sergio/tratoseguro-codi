@@ -42,7 +42,8 @@ def stamp(ms: int) -> str:
 def bounds() -> Bounds:
     deps = wiring.get()
     now = deps.now_ms()
-    return Bounds(_day(now), _day(now + deps.policy.meetup_ttl_ms))
+    # The refund deadline is a clock time on its day; the day before ends ahead of it, whenever the deal is paid.
+    return Bounds(_day(now), _day(now + deps.policy.meetup_ttl_ms - 24 * 3600 * 1000))
 
 
 def _field(spec: FieldSpec) -> dict[str, Any]:

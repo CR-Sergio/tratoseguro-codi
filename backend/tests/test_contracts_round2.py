@@ -262,3 +262,18 @@ def test_a_name_with_invisible_letters_is_refused(env: Env, name: str) -> None:
     h = env.call("GET", f"/deals/{made['dealId']}")["termsHash"]
     r = raw_call(env, "POST", f"/deals/{made['dealId']}/sign", {"termsHash": h, "name": name}, made["sellerToken"])
     assert (r["http"], r["error"]) == (400, "NAME_INVALID")
+
+
+# ---------------------------------------------------------------- item 2: a meeting before the refund deadline
+def test_the_last_meeting_day_ends_before_the_refund_deadline(env: Env) -> None:
+    from trato.handlers import contracts
+
+    deadline_day = contracts.stamp(env.clock[0] + wiring.get().policy.meetup_ttl_ms)[:10]
+    last = raw_call(env, "GET", "/deals/templates")["meetBy"]
+    assert last < deadline_day  # any time of day on `last` is before the deadline, even if paid at once
+    assert last == "2025-12-07"
+    ok = {"category": "GENERAL", "title": "Silla", "fields": {"meet_date": last, "meet_time": "23:59"}}
+    assert raw_call(env, "POST", "/deals", {"amount": "0.01", **ok})["http"] == 201
+    late = {**ok, "fields": {"meet_date": deadline_day}}
+    r = raw_call(env, "POST", "/deals", {"amount": "0.01", **late})
+    assert (r["http"], r["fields"]["meet_date"]) == (400, "OUT_OF_RANGE")
