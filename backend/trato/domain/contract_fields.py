@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Literal, assert_never
 
@@ -58,9 +59,20 @@ INVISIBLE = re.compile(
 )
 
 
+_DOMAIN = re.compile(r"[^\W_]\.[^\W\d_]{2}")  # a letter or digit, a dot, two letters: pago.mx, bit.ly, wa.me
+_EMAIL = re.compile(r"[^\s@]@[^\s@]")
+
+
 def has_link(text: str) -> bool:
-    low = text.lower()
-    return "http" in low or "www." in low or "://" in low
+    """A scheme, a `www.`, an email address or a domain-like word, however it is spelled: full-width characters,
+    ideographic dots, invisible joiners and spaces inside the scheme do not hide one."""
+    folded = INVISIBLE.sub("", unicodedata.normalize("NFKC", text)).casefold().replace("\u3002", ".")
+    squashed = "".join(folded.split())
+    return (
+        any(mark in squashed for mark in ("http", "://", "www.", "mailto:"))
+        or _EMAIL.search(folded) is not None
+        or _DOMAIN.search(folded) is not None
+    )
 
 
 def clean_text(raw: object, max_len: int) -> tuple[str | None, str | None]:
@@ -72,7 +84,7 @@ def clean_text(raw: object, max_len: int) -> tuple[str | None, str | None]:
     text = " ".join(raw.split())
     if len(text) > max_len:
         return None, "TOO_LONG"
-    if has_link(text):
+    if has_link(text) or has_link(text + "."):  # the clause that holds the text ends it with a dot
         return None, "HAS_LINK"
     return text, None
 

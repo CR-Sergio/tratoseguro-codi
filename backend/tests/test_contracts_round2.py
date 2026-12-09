@@ -12,9 +12,10 @@ from test_receipt import fund
 
 from trato.adapters.fakes import FakeMailer
 from trato.adapters.store import VersionConflict
-from trato.domain.contract_fields import clean_text
+from trato.domain.contract_fields import Bounds, clean_text, has_link
 from trato.domain.model import Changed, RecordSignature, SignEvidence
-from trato.domain.templates import LEGACY_CLAUSES, LEGACY_NOTE, TEMPLATES
+from trato.domain.money import Mxn
+from trato.domain.templates import LEGACY_CLAUSES, LEGACY_NOTE, TEMPLATES, FieldErrors, draft
 from trato.handlers import accounts_routes, wiring
 
 IP_S, IP_B, UA_S, UA_B = "203.0.113.7", "198.51.100.2", "SellerPhone/9.9 (Pruebas)", "BuyerPhone/8.8 (Pruebas)"
@@ -180,3 +181,59 @@ def test_an_invisible_character_is_not_text(ch: str) -> None:
 @pytest.mark.parametrize("raw", ["<b>NUEVO</b>", "a < b", "5 > 3", '<a href="x">y</a>'])
 def test_angle_brackets_are_not_text(raw: str) -> None:
     assert clean_text(raw, 80) == (None, "NOT_TEXT")
+
+
+# ---------------------------------------------------------------- item 1: links without a scheme
+LINKS = [
+    "paga el apartado en pago-trato.mx/qr",
+    "fotos en bit.ly/3xYzAb",
+    "escribeme wa.me/5215550000000",
+    "ｗｗｗ．pago-trato．mx",
+    "www。pago-trato。mx",
+    "ｈｔｔｐｓ：／／pago-trato.mx",
+    "h t t p s : / / pago-trato . mx",
+    "www .pago-trato.mx",
+    "w w w . pago-trato.mx",
+    "mailto:pagos@pago-trato.mx",
+    "mailto :pagos",
+    "pagos@pago-trato.mx",
+    "pagos＠pago-trato．mx",
+    "paga en http//pago-trato.mx",
+    "HTTPS://X",
+]
+PLAIN = [
+    "Incluye cargador. Sin caja.",
+    "Talla M, rodada 29.",
+    "Batería al 87 %.",
+    "Sección B, fila 12, asiento 7.",
+    "2.5 kg",
+    "S.A. de C.V.",
+    "No. 12, Col. Centro",
+    "Dr. Martens",
+    "a.m.",
+    "Se entrega a las 10 a.m. en la plaza.",
+]
+
+
+@pytest.mark.parametrize("raw", LINKS)
+def test_a_link_in_any_spelling_is_refused(raw: str) -> None:
+    assert has_link(raw)
+    assert clean_text(raw, 80) == (None, "HAS_LINK")
+
+
+def test_an_invisible_joiner_does_not_hide_a_link() -> None:
+    assert has_link("ww\u200dw.pago-trato.mx")
+    assert clean_text("ww\u200dw.pago-trato.mx", 80)[1] is not None
+
+
+@pytest.mark.parametrize("raw", PLAIN)
+def test_ordinary_text_is_not_a_link(raw: str) -> None:
+    assert not has_link(raw)
+    assert clean_text(raw, 80) == (raw, None)
+
+
+@pytest.mark.parametrize("raw", LINKS)
+def test_a_link_never_reaches_a_drafted_contract(raw: str) -> None:
+    made = draft("GENERAL", {"notes": raw}, "Silla", Mxn(10000), Bounds("2026-12-08", "2026-12-11"))
+    assert isinstance(made, FieldErrors)
+    assert dict(made.fields) == {"notes": "HAS_LINK"}
