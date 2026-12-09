@@ -200,7 +200,9 @@ async function refresh(force = false) {
     else if (view.version !== mine.ui.passVersion) {
       mine.ui.pass = null;
       mine.ui.passVersion = undefined;
-      toast("Ese QR ya no sirve: se generó uno nuevo en otro lugar. Muestra tu pase otra vez.");
+      // Only a new pass moves the version while the deal stays at the same step. A handover or a
+      // dispute moves the deal on, and its new screen says what happened.
+      if (prev && prev.status === view.status) toast("Ese QR ya no sirve: se generó uno nuevo en otro lugar. Muestra tu pase otra vez.");
     }
   }
   if (changed || force) renderDeal();

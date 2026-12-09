@@ -30,7 +30,7 @@ def ink(page: Page, token: str) -> str:
 def flow(c: Ctx, scheme: str, results: dict[str, str | None]) -> None:
     base = c.server.base
     tag = scheme
-    _, me = phone(c, scheme)
+    me_ctx, me = phone(c, scheme)
     sign_up(c, me, "Ana Ilustrada", f"ana-{scheme}@example.com")
     create_deal(c, me, "Guitarra Yamaha", "3200")
     sign(me)  # I sell this one and nobody has joined it yet
@@ -93,13 +93,26 @@ def flow(c: Ctx, scheme: str, results: dict[str, str | None]) -> None:
         me.get_by_role("button", name="Ya lo tengo, mostrar QR").click()
         expect(me.get_by_role("heading", name="Que quien vende lo escanee")).to_be_visible()
         c.shot(me, f"F-40-handover-{tag}")
-        code = (me.locator("details p.mono").text_content() or "").strip()
+        # A second tab of the same buyer shows a new pass: the first tab's QR dies and says so.
+        again = me_ctx.new_page()
+        c.watch(again)
+        again.goto(f"{base}/#/trato/{deal_id}")
+        for i in range(3):
+            again.check(f"#c{i}")
+        again.get_by_role("button", name="Ya lo tengo, mostrar QR").click()
+        expect(again.get_by_role("heading", name="Que quien vende lo escanee")).to_be_visible()
+        expect(me.locator("#toast")).to_contain_text("Ese QR ya no sirve", timeout=20000)
+        code = (again.locator("details p.mono").text_content() or "").strip()
+        again.close()
         seller.fill("#pase", code)
         seller.get_by_role("button", name="Confirmar con el código").click()
         expect(seller.get_by_role("heading", name=re.compile(r"Recibes \$4,300"))).to_be_visible()
         expect(seller.locator("[data-cara=liberado]")).to_be_visible()
         expect(seller.get_by_text("LIBERADO", exact=False).first).to_be_visible()
         expect(me.get_by_role("heading", name=re.compile("Quien vende recibió"))).to_be_visible(timeout=20000)
+        note = me.locator("#toast")
+        if note.is_visible() and "Ese QR ya no sirve" in (note.text_content() or ""):
+            return "the buyer's closed deal says the QR stopped working, though the handover just used it"
         c.shot(me, f"F-40-cerrado-{tag}")
         return None
 
