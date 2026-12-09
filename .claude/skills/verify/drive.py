@@ -270,9 +270,10 @@ def submit_deal(page: Page) -> str:
     return invite
 
 
-def sign_contract(page: Page, *, last: bool = False) -> None:
-    """Tick the read box and sign. The first signer waits for the other; the last signer moves on to paying."""
+def sign_contract(page: Page, *, last: bool = False, name: str = "Ana Pérez") -> None:
+    """Tick the read box, type the name and sign. The first signer waits for the other; the last moves on to paying."""
     page.check("#acepto")
+    page.fill("#firma-nombre", name)
     btn(page, "Firmar trato").click()
     if not last:
         expect(page.get_by_text("Ya firmaste")).to_be_visible()
@@ -280,7 +281,7 @@ def sign_contract(page: Page, *, last: bool = False) -> None:
 
 def new_deal(page: Page, title: str, amount: str) -> str:
     """Nuevo trato form, filled and sent. Returns the invite link the seller sees."""
-    page.goto(page.url.split("#")[0] + "#/nuevo")
+    page.goto(page.url.split("#")[0] + "#/nuevo/general")
     page.fill("#titulo", title)
     page.fill("#monto", amount)
     return submit_deal(page)
@@ -338,7 +339,7 @@ def passkey(run: Run) -> bool:
         def buyer_opens() -> None:
             buyer.goto(invite[0])
             expect(buyer.get_by_role("heading", name="Bici de montaña")).to_be_visible()
-            expect(buyer.get_by_text("Contrato de confianza")).to_be_visible()
+            expect(buyer.get_by_role("heading", name="El contrato completo")).to_be_visible()
             expect(btn(buyer, "Firmar trato")).to_be_visible()
 
         run.step("buyer opens the invite without an account and sees the contract", buyer_opens)
@@ -461,7 +462,10 @@ def photos(run: Run) -> bool:
         page.goto(base)
         run.step(
             "continue without an account",
-            lambda: (page.get_by_role("button", name="Seguir sin cuenta").click(), page.goto(base + "/#/nuevo")),
+            lambda: (
+                page.get_by_role("button", name="Seguir sin cuenta").click(),
+                page.goto(base + "/#/nuevo/general"),
+            ),
         )
         import base64
 
@@ -497,6 +501,93 @@ def photos(run: Run) -> bool:
 
         run.step("buyer sees 'Fotos selladas: 2' and both photos", buyer_sees)
         run.shot(buyer, "comprador-fotos")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def contract(run: Run) -> bool:
+    """An electronics deal made from the guided form: both parties sign with their names and the receipt shows
+    the contract's version, its hash and both names."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        seller = run.phone("seller")
+        pages.append(seller)
+        run.step(
+            "the four cards open the guided form",
+            lambda: (
+                seller.goto(base),
+                btn(seller, "Seguir sin cuenta").click(),
+                seller.goto(base + "/#/nuevo"),
+                expect(seller.locator("a.elige")).to_have_count(4),
+                seller.locator("a.elige", has_text="Electrónica").click(),
+                expect(seller.locator("#f-imei_or_serial")).to_be_visible(),
+            ),
+        )
+        run.shot(seller, "formulario-electronica")
+
+        def fill_and_create() -> None:
+            seller.fill("#f-brand", "Apple")
+            seller.fill("#f-model", "iPhone 13")
+            seller.fill("#f-imei_or_serial", "490154203237517")
+            seller.select_option("#f-condition", "GOOD")
+            seller.fill("#monto", "7000")
+            btn(seller, "Crear trato").click()
+            expect(seller.locator("#e-imei_or_serial")).to_contain_text("IMEI no es válido")
+            seller.fill("#f-imei_or_serial", "490154203237518")
+
+        run.step("a bad IMEI is refused with its own line and keeps the form", fill_and_create)
+        invite: list[str] = []
+        run.step("fixed, the deal is created", lambda: invite.append(submit_deal(seller)))
+        run.step(
+            "the sign screen leads with the summary, then the full contract",
+            lambda: (
+                expect(seller.get_by_role("heading", name="En pocas palabras")).to_be_visible(),
+                expect(seller.get_by_role("heading", name="El contrato completo")).to_be_visible(),
+            ),
+        )
+        run.shot(seller, "firma-contrato")
+        run.step("seller signs with a name", lambda: sign_contract(seller, name="Vera Vende"))
+        buyer = run.phone("buyer")
+        pages.append(buyer)
+        run.step(
+            "buyer opens the invite and signs with a name",
+            lambda: (
+                buyer.goto(invite[0]),
+                expect(btn(buyer, "Firmar trato")).to_be_visible(),
+                sign_contract(buyer, last=True, name="Luis Compra"),
+            ),
+        )
+        run.step(
+            "buyer pays, checks the item and shows the pass",
+            lambda: (
+                buyer.get_by_role("button", name=re.compile("Simular pago")).click(),
+                expect(buyer.get_by_role("heading", name="Tu dinero está guardado")).to_be_visible(),
+                [buyer.check(f"#c{i}") for i in range(3)],
+                btn(buyer, "Ya lo tengo, mostrar QR").click(),
+                expect(buyer.get_by_role("heading", name="Que quien vende lo escanee")).to_be_visible(),
+                seller.fill("#pase", (buyer.locator("details p.mono").text_content() or "").strip()),
+                btn(seller, "Confirmar con el código").click(),
+                expect(seller.get_by_role("heading", name=re.compile("Recibes"))).to_be_visible(),
+            ),
+        )
+
+        def receipt_shows_contract(who: str, page: Page) -> None:
+            page.reload()
+            page.get_by_role("link", name="Ver comprobante").click()
+            expect(page.get_by_text("Contrato de Electrónica, versión 1", exact=True)).to_be_visible()
+            expect(page.locator("#huella")).to_have_text(re.compile(r"^[0-9a-f]{64}$"))
+            expect(page.get_by_text("como «Vera Vende»")).to_be_visible()
+            expect(page.get_by_text("como «Luis Compra»")).to_be_visible()
+            run.shot(page, f"comprobante-contrato-{who}")
+
+        run.step(
+            "the seller's receipt shows version, hash and both names",
+            lambda: receipt_shows_contract("vendedor", seller),
+        )
+        run.step(
+            "the buyer's receipt shows version, hash and both names", lambda: receipt_shows_contract("comprador", buyer)
+        )
     except Failed as f:
         failed = f
     return run.finish(failed, pages)
@@ -1197,6 +1288,7 @@ JOURNEYS: dict[str, Callable[[Run], bool]] = {
     "email-change": email_change,
     "hide": hide,
     "photos": photos,
+    "contract": contract,
     "theme": theme,
     "pay-release": pay_release,
     "cancel": cancel,
