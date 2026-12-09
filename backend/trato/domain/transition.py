@@ -43,6 +43,7 @@ from trato.domain.model import (
     PayoutLeg,
     Propose,
     Proposed,
+    RecordSignature,
     Rejected,
     RequestCodiCharge,
     RequestPayout,
@@ -141,13 +142,14 @@ def _proposed(deal: Deal, s: Proposed | PartiallySigned, inp: DealInput, ctx: Ct
             if inp.terms_hash != s.terms_hash:
                 return Rejected("TERMS_CHANGED", "the signature is over different terms")
             sig = Signature(ctx.actor, s.terms_hash, ctx.now)
+            record = _record(deal, sig, inp)
             match s:
                 case Proposed():
-                    return Changed(PartiallySigned(s.terms_hash, s.expires_at, sig), "Signed", ())
+                    return Changed(PartiallySigned(s.terms_hash, s.expires_at, sig), "Signed", record)
                 case PartiallySigned():
                     if s.first.party == ctx.actor:
                         return NoOp("DUPLICATE_FACT")
-                    return _start_funding(deal, s, sig, ctx)
+                    return _start_funding(deal, s, sig, ctx, record)
                 case _:
                     assert_never(s)
         case TimerFired():
@@ -174,7 +176,18 @@ def _proposed(deal: Deal, s: Proposed | PartiallySigned, inp: DealInput, ctx: Ct
             assert_never(inp)
 
 
-def _start_funding(deal: Deal, s: PartiallySigned, second: Signature, ctx: Ctx) -> Changed:
+def _record(deal: Deal, sig: Signature, inp: Sign) -> tuple[Effect, ...]:
+    """The evidence of who agreed, written with the state. A Sign without evidence records none."""
+    if inp.evidence is None:
+        return ()
+    c = deal.terms.contract
+    template, version = ("LEGACY", 0) if c is None else (c.category, c.version)
+    return (RecordSignature(sig.party, sig.terms_hash, template, version, inp.evidence, sig.at),)
+
+
+def _start_funding(
+    deal: Deal, s: PartiallySigned, second: Signature, ctx: Ctx, record: tuple[Effect, ...] = ()
+) -> Changed:
     deadline = ctx.now + deal.policy.funding_ttl_ms
     amount = deal.terms.amount
     return Changed(
@@ -184,6 +197,7 @@ def _start_funding(deal: Deal, s: PartiallySigned, second: Signature, ctx: Ctx) 
             RequestCodiCharge(amount, f"TratoSeguro {deal.id[:8]}", deal.policy.qr_expiration_s),
             ScheduleTimer("FUNDING", deadline),
             Notify("BUYER", "FUNDING_REQUESTED"),
+            *record,
         ),
     )
 

@@ -6,11 +6,24 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from builders import new_deal, step
+from builders import T0, new_deal, step
 
 from trato.codec import decode, encode
 from trato.domain.contract_fields import Bounds, FieldSpec, Kind, long_date, parse_field, valid_date
-from trato.domain.model import Contract, Deal, Propose, Proposed
+from trato.domain.model import (
+    AwaitingFunds,
+    Changed,
+    Contract,
+    Deal,
+    NoOp,
+    PartiallySigned,
+    Propose,
+    Proposed,
+    RecordSignature,
+    Rejected,
+    Sign,
+    SignEvidence,
+)
 from trato.domain.money import Mxn, format_mxn
 from trato.domain.templates import CATEGORIES, TEMPLATES, Drafted, FieldErrors, Template, draft, newest
 from trato.domain.transition import terms_hash
@@ -326,3 +339,43 @@ def test_the_hash_reads_the_stored_text_and_not_the_template_registry(monkeypatc
 def test_the_stored_hash_is_the_hash_of_the_terms() -> None:
     deal, _ = step(with_contract(sample_contract()), Propose(), "SELLER")
     assert isinstance(deal.state, Proposed) and deal.state.terms_hash == terms_hash(deal)
+
+
+def evidence(**kw: Any) -> SignEvidence:
+    return SignEvidence(
+        **{"agreed": True, "name": "Ana Pérez", "ip": "203.0.113.7", "user_agent": "UA/1", "account_id": None, **kw}
+    )
+
+
+def proposed(contract: Contract | None) -> Deal:
+    deal, _ = step(with_contract(contract), Propose(), "SELLER")
+    return deal
+
+
+def test_a_sign_with_evidence_emits_one_record_signature_with_its_template() -> None:
+    deal = proposed(sample_contract())
+    ev = evidence()
+    signed, result = step(deal, Sign(terms_hash(deal), ev), "SELLER", T0 + 5)
+    assert isinstance(result, Changed) and isinstance(signed.state, PartiallySigned)
+    assert result.effects == (RecordSignature("SELLER", terms_hash(deal), "GENERAL", 1, ev, T0 + 5),)
+    second, result = step(signed, Sign(terms_hash(deal), evidence(name=None)), "BUYER", T0 + 9)
+    assert isinstance(second.state, AwaitingFunds) and isinstance(result, Changed)
+    records = [e for e in result.effects if isinstance(e, RecordSignature)]
+    assert [(r.party, r.evidence.name, r.at) for r in records] == [("BUYER", None, T0 + 9)]
+
+
+def test_a_legacy_deal_records_its_signature_as_legacy() -> None:
+    deal = proposed(None)
+    _, result = step(deal, Sign(terms_hash(deal), evidence()), "SELLER")
+    assert isinstance(result, Changed)
+    assert [(r.template, r.version) for r in result.effects if isinstance(r, RecordSignature)] == [("LEGACY", 0)]
+
+
+def test_a_sign_without_evidence_and_a_repeated_sign_record_nothing() -> None:
+    deal = proposed(sample_contract())
+    signed, result = step(deal, Sign(terms_hash(deal)), "SELLER")
+    assert isinstance(result, Changed) and result.effects == ()
+    _, again = step(signed, Sign(terms_hash(deal), evidence()), "SELLER")
+    assert again == NoOp("DUPLICATE_FACT")
+    _, wrong = step(deal, Sign("0" * 64, evidence()), "SELLER")
+    assert isinstance(wrong, Rejected) and wrong.code == "TERMS_CHANGED"
