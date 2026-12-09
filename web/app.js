@@ -1573,18 +1573,18 @@ function whereMoney(d) {
     default: return "Todavía no hay dinero en este trato.";
   }
 }
+// The arch-window row of one deal: the padlock face for its state, the title, who buys, the state and the amount.
+const dealRow = (d, buying) =>
+  h("a", { class: "trato trato-fila", href: `#/trato/${d.dealId}` },
+    h("div", { class: `arco-foto ${buying ? "" : "azul-b"}`.trim(), "aria-hidden": "true" }, B.candado(faceName(d.status))),
+    h("div", { class: "crece" }, h("div", { class: "titulo" }, d.title), h("div", { class: "mono suave" }, buying ? "TÚ COMPRAS" : "TÚ VENDES"), h("div", { class: "estado" }, badge(d.status))),
+    h("div", { class: "der" }, h("div", { class: "precio" }, formatMxn(d.amount))));
 // One deal as an arch-window card: pink border when you buy, blue when you sell, the state in words.
 function historyCard(d) {
   const buying = d.role === "BUYER";
   const moves = d.movements.map((m) => h("li", {}, h("span", {}, MOVE[m.reason] ?? "Movimiento"), h("b", {}, formatMxn(m.amount))));
   return h("article", { class: `tarjeta pila historia ${buying ? "t-compra" : "t-vende"}`, "data-rol": buying ? "compra" : "vende", style: "gap:var(--esp-3)" },
-    h("a", { class: "trato trato-fila", href: `#/trato/${d.dealId}` },
-      h("div", { class: `arco-foto ${buying ? "" : "azul-b"}`.trim(), "aria-hidden": "true" }, B.candado(faceName(d.status))),
-      h("div", { class: "crece" },
-        h("div", { class: "titulo" }, d.title),
-        h("div", { class: "mono suave" }, buying ? "TÚ COMPRAS" : "TÚ VENDES"),
-        h("div", { class: "estado" }, badge(d.status))),
-      h("div", { class: "der" }, h("div", { class: "precio" }, formatMxn(d.amount)))),
+    dealRow(d, buying),
     h("p", { class: "aviso aviso-custodia chico" }, whereMoney(d)),
     h("details", {}, h("summary", { class: "chico" }, `Movimientos (${moves.length})`),
       moves.length ? h("ul", { class: "movimientos" }, moves) : h("p", { class: "chico suave" }, "Sin movimientos todavía.")),
