@@ -9,35 +9,13 @@ from __future__ import annotations
 import re
 import unicodedata
 
-LEGAL_NAME_MIN, LEGAL_NAME_MAX = 2, 120
-_NAME_PART = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
-_WEIGHTS = (3, 7, 1)
+from trato.adapters.spei_banks import SPEI_BANKS
 
-SPEI_BANKS: dict[str, str] = {
-    "002": "Banamex",
-    "012": "BBVA México",
-    "014": "Santander",
-    "021": "HSBC",
-    "030": "BanBajío",
-    "036": "Inbursa",
-    "042": "Mifel",
-    "044": "Scotiabank",
-    "058": "Banregio",
-    "059": "Invex",
-    "062": "Afirme",
-    "072": "Banorte",
-    "127": "Banco Azteca",
-    "130": "Compartamos",
-    "137": "BanCoppel",
-    "138": "Ualá",
-    "145": "BBASE",
-    "638": "Nu México",
-    "646": "STP",
-    "684": "Transfer",
-    "721": "Albo",
-    "722": "Mercado Pago",
-    "728": "Spin by OXXO",
-}
+LEGAL_NAME_MIN, LEGAL_NAME_MAX = 2, 120
+_SEPARATORS = "'’-"
+# Letters by category that draw nothing: the Hangul fillers and the like.
+_BLANK = frozenset("\u115f\u1160\u3164\uffa0\u17b4\u17b5\u180e\u2800")
+_WEIGHTS = (3, 7, 1)
 
 
 def normalize_legal_name(raw: object) -> str | None:
@@ -48,19 +26,35 @@ def normalize_legal_name(raw: object) -> str | None:
     name = unicodedata.normalize("NFC", " ".join(raw.split()))
     if not LEGAL_NAME_MIN <= len(name) <= LEGAL_NAME_MAX:
         return None
-    return name if all(_NAME_PART.fullmatch(word) for word in name.split(" ")) else None
+    return name if all(_is_word(word) for word in name.split(" ")) else None
+
+
+def _is_word(word: str) -> bool:
+    """Letters only (str.isalpha: no digits of any script, no numerals such as ² ½ Ⅳ ① 〇), no blank fillers, joined by
+    single hyphens or apostrophes."""
+    parts = re.split(f"[{_SEPARATORS}]", word)
+    return all(p.isalpha() and not _BLANK.intersection(p) for p in parts)
 
 
 def normalize_phone(raw: object) -> str | None:
-    """Ten Mexican digits. Spaces, dashes, dots and parentheses are dropped; a leading +52 or 52 is accepted."""
+    """Ten Mexican digits. Spaces, dashes, dots and parentheses are dropped; a leading +52, 0052 or 52 (with the old
+    mobile 1 after it) and the old 044 and 045 dialing prefixes are accepted."""
     if not isinstance(raw, str):
         return None
     digits = re.sub(r"[\s\-.()]", "", raw)
-    if digits.startswith("+52"):
-        digits = digits[3:]
-    elif len(digits) == 12 and digits.startswith("52"):
-        digits = digits[2:]
-    return digits if re.fullmatch(r"[0-9]{10}", digits) and digits.isascii() else None
+    if not (digits.isascii() and digits.removeprefix("+").isdigit()):
+        return None
+    if len(digits) != 10:
+        for prefix in ("+52", "0052", "52"):
+            if digits.startswith(prefix):
+                digits = digits[len(prefix) :]
+                if len(digits) == 11 and digits.startswith("1"):
+                    digits = digits[1:]
+                break
+        else:
+            if digits[:3] in ("044", "045"):
+                digits = digits[3:]
+    return digits if len(digits) == 10 and digits.isdigit() else None
 
 
 def check_digit(first17: str) -> int:
@@ -70,7 +64,7 @@ def check_digit(first17: str) -> int:
 
 def clabe_problem(raw: object) -> str | None:
     """Why this is not a payout CLABE, in words for the person typing it, or None when it is one."""
-    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]+", raw) or not raw.isascii():
+    if not isinstance(raw, str) or not raw.isdigit() or not raw.isascii():
         return "La CLABE son 18 números, sin espacios ni letras."
     if len(raw) != 18:
         return f"La CLABE debe tener 18 números y esta tiene {len(raw)}."

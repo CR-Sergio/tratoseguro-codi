@@ -862,14 +862,15 @@ def _set_profile(account: Account, body: Body) -> Response:
             {"error": "LEGAL_NAME_INVALID", "detail": "Escribe tu nombre completo, como aparece en tu identificación: "
              "de 2 a 120 letras, sin números ni símbolos."},
         )  # fmt: skip
-    raw_phone, phone = body.get("phone"), None
-    if raw_phone not in (None, ""):
+    keep_phone, phone = "phone" not in body, None
+    raw_phone = body.get("phone")
+    if not keep_phone and raw_phone not in (None, ""):
         phone = normalize_phone(raw_phone)
         if phone is None:
             return resp(
                 400, {"error": "PHONE_INVALID", "detail": "Escribe un celular de 10 números, por ejemplo 8112345678."}
             )
-    wiring.get().accounts.set_profile(account.id, name, phone)
+    wiring.get().accounts.set_profile(account.id, name, phone, keep_phone=keep_phone)
     return _profile_answer(account.id, account)
 
 

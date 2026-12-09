@@ -229,12 +229,18 @@ class AccountStore:
         )
 
     # ---- profile ----
-    def set_profile(self, account_id: str, legal_name: str, phone: str | None) -> None:
-        """Legal name and phone (None removes it). The phone is never verified, so nothing here treats it as proof."""
-        names, values = {"#n": "legalName", "#p": "phone"}, {":n": legal_name}
-        expression = "SET #n = :n" + (", #p = :p" if phone else " REMOVE #p")
+    def set_profile(self, account_id: str, legal_name: str, phone: str | None, keep_phone: bool = False) -> None:
+        """Legal name and phone (None removes it; `keep_phone` leaves the saved one alone). The phone is never
+        verified, so nothing here treats it as proof."""
+        names, values = {"#n": "legalName"}, {":n": legal_name}
+        expression = "SET #n = :n"
         if phone:
+            names["#p"] = "phone"
             values[":p"] = phone
+            expression += ", #p = :p"
+        elif not keep_phone:
+            names["#p"] = "phone"
+            expression += " REMOVE #p"
         self.db.update_item(
             TableName=self.table,
             Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
