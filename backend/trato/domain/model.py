@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from trato.domain.contract_model import Category as Category
+from trato.domain.contract_model import Contract as Contract
 from trato.domain.dispute_model import Disputed, DisputeRules, Outcome, Ruling
 from trato.domain.dispute_model import EvidenceRef as EvidenceRef
 from trato.domain.ledger import LedgerTx
@@ -56,6 +58,7 @@ class Terms:
     amount: Mxn
     delivery: Literal["IN_PERSON_QR"]
     photos: tuple[str, ...] = ()  # SHA-256 hex of each photo of the item, in the order the seller chose
+    contract: Contract | None = None  # None: proposed before contracts, so its hash seals no text
 
 
 @dataclass(frozen=True, slots=True)

@@ -41,3 +41,14 @@ class RecordSignature:
     version: int  # 0 for LEGACY
     evidence: SignEvidence
     at: int
+
+
+def canonical(c: Contract) -> dict[str, object]:
+    """What the terms hash seals of a contract: every value and the exact text both parties read."""
+    return {
+        "category": c.category,
+        "version": c.version,
+        "fields": dict(c.fields),
+        "summary": c.summary,
+        "clauses": list(c.clauses),
+    }

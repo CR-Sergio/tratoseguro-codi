@@ -2,13 +2,18 @@
 
 import hashlib
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
+from builders import new_deal, step
 
+from trato.codec import decode, encode
 from trato.domain.contract_fields import Bounds, FieldSpec, Kind, long_date, parse_field, valid_date
+from trato.domain.model import Contract, Deal, Propose, Proposed
 from trato.domain.money import Mxn, format_mxn
 from trato.domain.templates import CATEGORIES, TEMPLATES, Drafted, FieldErrors, Template, draft, newest
+from trato.domain.transition import terms_hash
 
 B = Bounds("2026-12-08", "2026-12-11")
 AMOUNT = Mxn(900000)
@@ -256,3 +261,68 @@ def test_the_newest_version_is_the_one_a_new_deal_uses() -> None:
         assert (
             drafted(category, SAMPLES[category][0], SAMPLES[category][2]).contract.version == newest(category).version
         )
+
+
+LEGACY_HASH = "04044e0e97347becc9cbd6d52363b24a7be9c3bb0efb07343eabd84689480fe8"
+LEGACY_PHOTO_HASH = "177ebe31c590f249129efb5536d7e459fd8bbc98ee72a0bc853be141aa44873d"
+
+
+def with_contract(contract: Contract | None) -> Deal:
+    deal = new_deal()
+    return replace(deal, terms=replace(deal.terms, contract=contract))
+
+
+def sample_contract() -> Contract:
+    return drafted("GENERAL", {"condition": "GOOD"}, "Bici rodada 29").contract
+
+
+def test_a_deal_proposed_before_contracts_keeps_its_hash() -> None:
+    deal = new_deal()
+    assert deal.terms.contract is None and terms_hash(deal) == LEGACY_HASH
+    photo = replace(deal, terms=replace(deal.terms, photos=("a" * 64,)))
+    assert terms_hash(photo) == LEGACY_PHOTO_HASH
+
+
+def test_a_deal_json_written_before_contracts_decodes_with_no_contract() -> None:
+    raw = encode(new_deal())
+    assert "contract" in raw["terms"]
+    del raw["terms"]["contract"]
+    old = decode(json.loads(json.dumps(raw)))
+    assert old.terms.contract is None and terms_hash(old) == LEGACY_HASH
+
+
+def test_a_contract_survives_the_store_round_trip_and_keeps_its_hash() -> None:
+    deal = with_contract(sample_contract())
+    again = decode(json.loads(json.dumps(encode(deal))))
+    assert again == deal and terms_hash(again) == terms_hash(deal) != LEGACY_HASH
+
+
+def test_changing_any_part_of_the_contract_changes_the_hash() -> None:
+    c = sample_contract()
+    base = terms_hash(with_contract(c))
+    other = drafted("GENERAL", {"condition": "GOOD", "notes": "con caja"}, "Bici rodada 29").contract
+    changes = [
+        replace(c, clauses=(*c.clauses[:-1], c.clauses[-1] + " ")),
+        replace(c, clauses=c.clauses[:-1]),
+        replace(c, clauses=()),
+        replace(c, summary=c.summary + "."),
+        replace(c, version=c.version + 1),
+        replace(c, category="BICYCLES"),
+        replace(c, fields=(*c.fields, ("notes", "x"))),
+        replace(c, fields=c.fields[:-1]),
+        other,
+    ]
+    hashes = {terms_hash(with_contract(x)) for x in changes}
+    assert base not in hashes and len(hashes) == len(changes)
+
+
+def test_the_hash_reads_the_stored_text_and_not_the_template_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    deal = with_contract(sample_contract())
+    before = terms_hash(deal)
+    monkeypatch.setattr("trato.domain.templates.TEMPLATES", {})
+    assert terms_hash(deal) == before
+
+
+def test_the_stored_hash_is_the_hash_of_the_terms() -> None:
+    deal, _ = step(with_contract(sample_contract()), Propose(), "SELLER")
+    assert isinstance(deal.state, Proposed) and deal.state.terms_hash == terms_hash(deal)
