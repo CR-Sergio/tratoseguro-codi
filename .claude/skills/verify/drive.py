@@ -723,7 +723,9 @@ def proof(run: Run) -> bool:
         def wrong() -> None:
             page.get_by_label("Tu contraseña de ahora").fill("mal-clave-12345")
             btn(page, "Agregar este teléfono").click()
-            expect(page.locator('details[data-sec="seguridad"] p.error[role=alert]')).to_contain_text("No pudimos confirmar que eres tú")
+            expect(page.locator('details[data-sec="seguridad"] p.error[role=alert]')).to_contain_text(
+                "No pudimos confirmar que eres tú"
+            )
             expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
             expect(btn(page, "Agregar este teléfono")).to_be_enabled()
             _assert(page.get_by_text("Acceso 1").count() == 0, "a wrong proof added a passkey")
