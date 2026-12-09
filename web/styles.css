@@ -202,3 +202,68 @@ article.tarjeta .trato-fila .titulo, .tarjeta-tinta .trato-fila .titulo { white-
   .comprobante .monto { font-size: 36px; }
   .comprobante .foto { width: 64px; height: 64px; }
 }
+
+/* ---- direction B, "Ilustrado": arch windows, stickers, progress dots, the bottom sheet (web/ilustrado.js) ---- */
+:root { --mezcla: multiply; }
+[data-tema="noche"] { --mezcla: screen; }
+.cand { display: block; aspect-ratio: 6 / 7; }
+.centrado { align-self: center; }
+.centro-texto { text-align: center; }
+.rosa-t { color: var(--rosa-texto); }
+.linea-1 { color: var(--tinta-suave); font-size: 16px; line-height: 22px; }
+
+.escena { position: relative; height: 252px; border-radius: var(--radio-grande); background: var(--papel-hundido);
+  border: 1px solid var(--linea); overflow: hidden; }
+.escena-alta { height: 372px; }
+.over { position: absolute; display: block; width: 160px; height: 160px; left: calc(50% - 109px); top: 50px; mix-blend-mode: var(--mezcla); }
+.over svg { width: 100%; height: 100%; display: block; }
+.over-rosa { color: var(--rosa); }
+.over-azul { color: var(--azul-luz); left: calc(50% - 87px); top: 62px; }
+.over.o2 { width: 230px; height: 230px; left: calc(50% - 129px); top: 70px; }
+.over.o2.over-azul { left: calc(50% - 107px); top: 84px; }
+.mascota { position: absolute; width: 108px; left: calc(50% - 54px); top: 78px; }
+.ventana { position: absolute; bottom: 0; width: 76px; height: 96px; display: grid; place-items: end center; padding-bottom: var(--esp-3);
+  background: var(--azul-velo); border: 3px solid var(--rosa); border-bottom: 0; border-radius: 38px 38px 0 0; transform-origin: bottom; }
+.ventana svg { width: 56px; height: 56px; }
+.v-izq { left: var(--esp-4); transform: rotate(-6deg); }
+.v-der { right: var(--esp-4); transform: rotate(6deg); }
+.ventana-grande { position: absolute; left: calc(50% - 88px); bottom: 0; width: 176px; height: 252px; display: grid; place-items: center;
+  background: var(--azul-velo); border: 4px solid var(--rosa); border-bottom: 0; border-radius: 88px 88px 0 0; transform: rotate(-3deg); transform-origin: bottom; }
+.mascota-g { width: 112px; }
+.sticker { position: absolute; display: inline-block; padding: 5px 12px; border: 2px solid var(--sobre-color); border-radius: var(--radio-pildora);
+  color: var(--sobre-color); box-shadow: var(--sombra-registro); white-space: nowrap; }
+.s-custodia { background: var(--amarillo); left: var(--esp-4); top: var(--esp-4); transform: rotate(-5deg); }
+.s-qr { background: var(--azul-luz); right: var(--esp-4); top: var(--esp-8); transform: rotate(4deg); }
+.s-monto { background: var(--amarillo); left: var(--esp-4); bottom: var(--esp-6); transform: rotate(-4deg); }
+.s-codi { background: var(--rosa); right: var(--esp-4); top: var(--esp-6); transform: rotate(6deg); }
+
+.bienvenida { display: flex; flex-direction: column; gap: var(--esp-4); }
+.bienvenida .cartel { font-size: 46px; }
+.como { display: flex; flex-direction: column; gap: var(--esp-2); }
+.tres { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--esp-2); }
+.tres li { position: relative; background: var(--papel-elevado); border: 1px solid var(--linea); border-radius: var(--radio-medio);
+  padding: var(--esp-3); display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 20px; }
+.tres .chico { font-size: 12px; line-height: 16px; }
+.tres .mini { width: 40px; margin-bottom: 2px; }
+.num { position: absolute; top: var(--esp-2); right: var(--esp-2); font: 500 11px/14px var(--mono); color: var(--tinta-suave); }
+
+.recorrido { display: flex; flex-direction: column; gap: var(--esp-4); }
+.barra-recorrido { display: flex; align-items: center; justify-content: space-between; padding-top: env(safe-area-inset-top); }
+body.en-recorrido > .barra { display: none; }
+.puntos { display: flex; gap: var(--esp-2); justify-content: center; padding: var(--esp-2) 0; }
+.puntos i { width: 10px; height: 10px; border-radius: var(--radio-pildora); background: var(--linea-fuerte); opacity: .25; }
+.puntos i.on { width: 32px; opacity: 1; }
+
+.capa { position: fixed; inset: 0; z-index: 20; }
+.velo { position: absolute; inset: 0; background: var(--tinta); opacity: .62; }
+[data-tema="noche"] .velo { background: var(--sobre-tinta); }
+.hoja { position: absolute; left: 0; right: 0; bottom: calc(var(--esp-8) + env(safe-area-inset-bottom)); margin: 0 auto;
+  width: calc(100% - 2 * var(--esp-4)); max-width: 428px; max-height: calc(100dvh - var(--esp-16)); overflow-y: auto;
+  background: var(--papel-elevado); border: 2px solid var(--linea-fuerte); border-radius: var(--radio-grande);
+  box-shadow: var(--sombra-registro); padding: var(--esp-6); display: flex; flex-direction: column; gap: var(--esp-3); }
+.hoja .pp-m { width: 72px; align-self: center; }
+.hoja h2 { text-align: center; font-size: 24px; line-height: 28px; font-weight: 700; }
+.cerrar { position: absolute; top: var(--esp-3); right: var(--esp-3); width: 48px; height: 48px; padding: 0; border-radius: var(--radio-pildora);
+  border: 0; background: var(--papel-hundido); color: var(--tinta); display: grid; place-items: center; cursor: pointer; }
+.cerrar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+@media (max-width: 380px) { .bienvenida .cartel { font-size: 40px; } .tres li { padding: var(--esp-2); } }

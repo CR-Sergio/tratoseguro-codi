@@ -62,6 +62,7 @@ class Account:
     email_at: int | None = None
     email_keeps: tuple[str, ...] = ()
     recovery: str = ""
+    tour_at: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +138,7 @@ class AccountStore:
             None if email_at is None else int(email_at),
             tuple(str(i) for i in it.get("emailKeeps", [])),
             str(it.get("recovery", "")),
+            None if it.get("tourAt") is None else int(it["tourAt"]),
         )
 
     def account_for_credential(self, credential_id: str) -> str | None:
@@ -205,6 +207,16 @@ class AccountStore:
             UpdateExpression="SET displayName = :n",
             ConditionExpression="attribute_exists(pk)",
             ExpressionAttributeValues=_item({":n": display_name}),
+        )
+
+    def finish_tour(self, account_id: str, now_ms: int) -> None:
+        """The account chose never to see the tour again. The first time is kept; asking again changes nothing."""
+        self.db.update_item(
+            TableName=self.table,
+            Key=_item({"pk": f"ACCOUNT#{account_id}", "sk": "META"}),
+            UpdateExpression="SET tourAt = if_not_exists(tourAt, :t)",
+            ConditionExpression="attribute_exists(pk)",
+            ExpressionAttributeValues=_item({":t": now_ms}),
         )
 
     def bump_sign_count(self, account: Account, cred: Credential, new_count: int) -> bool:

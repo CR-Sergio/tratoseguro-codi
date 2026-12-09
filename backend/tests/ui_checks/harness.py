@@ -126,6 +126,12 @@ def guest(c: Ctx, page: Page) -> None:
     expect(page.locator("#tabs")).to_be_visible()
 
 
+def leave_tour(page: Page) -> None:
+    """A new account starts in the tour: skip it and ask never to see it again, so the check can go on to Inicio."""
+    page.get_by_role("button", name="Saltar").click()
+    page.get_by_role("button", name="No volver a repetir").click()
+
+
 def stored(page: Page) -> dict:
     return json.loads(page.evaluate("localStorage.getItem('tratoseguro:v1') || '{}'")).get("deals", {})
 

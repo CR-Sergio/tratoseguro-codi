@@ -85,7 +85,7 @@ def _account_json(a: Account) -> Body:
     ]
     email = None if a.email is None else mask_email(a.email)
     return {"id": a.id, "displayName": a.display_name, "createdAt": a.created_at, "credentials": creds, "email": email,
-            "emailAt": a.email_at,
+            "emailAt": a.email_at, "tourDone": a.tour_at is not None,
             "canRemoveEmail": a.email is not None and _can_remove_email(a)}  # fmt: skip
 
 
@@ -899,6 +899,11 @@ def handle(
         if name is None:
             return resp(400, {"error": "displayName must be 1 to 40 characters"})
         deps.accounts.rename(account.id, name)
+        return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
+    if method == "POST" and path == "/me/tour":
+        if body.get("done") is not True:
+            return resp(400, {"error": 'send {"done": true}'})
+        deps.accounts.finish_tour(account.id, deps.now_ms())
         return resp(200, {"account": _account_json(deps.accounts.get(account.id) or account)})
     if method == "GET" and path == "/me/deals":
         shown = _my_deals(account.id, hidden=(query or {}).get("hidden") == "1", flag_disputes=True)

@@ -160,6 +160,7 @@ export const api = {
   mediationList: () => call("GET", "/mediation/disputes"),
   mediationCase: (dealId) => call("GET", `/mediation/disputes/${checked(dealId)}`),
   rule: (dealId, outcome, note, proof) => call("POST", `/mediation/disputes/${checked(dealId)}/rule`, { body: { outcome, note, proof } }),
+  tourDone: () => call("POST", "/me/tour", { body: { done: true } }),
   rename: (displayName) => call("POST", "/me", { body: { displayName } }),
   myDeals: (hidden = false) => call("GET", hidden ? "/me/deals?hidden=1" : "/me/deals"),
   hideDeal: (dealId) => call("POST", `/me/deals/${checked(dealId)}/hide`, { body: {} }),

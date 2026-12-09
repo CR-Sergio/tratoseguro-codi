@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sys
 
-from harness import Ctx, guest, run, session
+from harness import Ctx, guest, leave_tour, run, session
 from playwright.sync_api import BrowserContext, Page, expect
 
 PASSWORD = "una-clave-larga-42"
@@ -50,6 +50,7 @@ def passkey_then_email(c: Ctx, email: str) -> Page:
     p.get_by_role("button", name="Crear cuenta", exact=True).click()
     p.fill("#nombre", "Pablo")
     p.get_by_role("button", name="Crear con huella o cara").click()
+    leave_tour(p)
     expect(p.get_by_role("heading", name="Hola, Pablo")).to_be_visible()
     p.goto(c.server.base + "/#/cuenta")
     p.fill("#correo", email)
@@ -72,6 +73,7 @@ def email_born(c: Ctx, email: str) -> Page:
     p.get_by_role("button", name="Crear cuenta", exact=True).click()
     expect(p.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
     type_code(p, code_for(c, email))
+    leave_tour(p)
     expect(p.get_by_role("heading", name="Hola, Olga")).to_be_visible()
     p.goto(c.server.base + "/#/cuenta")
     expect(p.get_by_role("heading", name="Cuenta")).to_be_visible()

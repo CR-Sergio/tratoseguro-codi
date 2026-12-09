@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 import sys
 
-from harness import Ctx, create_deal, run, session, sign
+from harness import Ctx, create_deal, leave_tour, run, session, sign
 from playwright.sync_api import Page, expect
 
 
@@ -34,6 +34,7 @@ def seller_with_account(c: Ctx) -> Page:
     page.get_by_role("button", name="Crear cuenta", exact=True).click()
     page.fill("#nombre", "Vendedora")
     page.get_by_role("button", name="Crear con huella o cara").click()
+    leave_tour(page)
     expect(page.get_by_role("heading", name="Hola, Vendedora")).to_be_visible()
     return page
 

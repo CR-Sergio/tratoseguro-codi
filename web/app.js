@@ -1,8 +1,10 @@
 // TratoSeguro web app. One screen per (deal state, your role), picked from the SCREENS table, so a new
 // state is one new row, not another branch scattered across the file. No build step: plain ES modules.
+import { parts } from "./ilustrado.js";
 import { api, sessions, account, passkeys, passkeysSupported, claimLocalDeals, getConfig, ApiError, parseAmount, formatMxn, isDealId, isInvite, whenSessionEnds } from "./api.js";
 
 const app = document.getElementById("app");
+const B = parts(h);
 const POLL_MS = 3000;
 let installPrompt = null; // the browser's deferred "install app" offer, if any
 let maxAmount = null; // the API's own limit: config.json at first, corrected by an AMOUNT_OVER_LIMIT answer; never a literal here
@@ -145,7 +147,7 @@ const MESSAGES = {
   CODE_INVALID: "Ese código no es correcto o ya venció. Revisa tu correo e inténtalo otra vez.",
   CREDENTIAL_EXISTS: "Esta huella ya está registrada en una cuenta.",
   DEAL_NOT_FOUND: "No encontramos ese trato. Revisa el enlace.",
-  EMAIL_EXISTS: "Ya hay una cuenta con ese correo. Toca “Ya tengo cuenta”.",
+  EMAIL_EXISTS: "Ya hay una cuenta con ese correo. Toca “Iniciar sesión”.",
   EMAIL_INVALID: "Revisa tu correo: no parece válido.",
   LOGIN_FAILED: "Correo o contraseña incorrectos.",
   MONEY_HELD: "Este trato tiene dinero guardado, así que no se puede quitar.",
@@ -885,6 +887,7 @@ const PAGES = {
   nuevo: { render: create, tab: { label: "Crear trato", icon: ICON.mas, cls: "tab-crear" } },
   cuenta: { render: cuenta, tab: { label: "Cuenta", icon: ICON.persona } },
   bienvenida: { render: welcome },
+  recorrido: { render: recorrido },
   mediacion: { render: mediacion, under: "cuenta" },
 };
 const TABS = Object.entries(PAGES).filter(([, p]) => p.tab);
@@ -965,6 +968,7 @@ function pageError(id, e) {
 
 // ---- Bienvenida, Entrar, Crear cuenta, Revisa tu correo ----
 let returnTo = null; // the deal the person came from; set when they leave it to sign in
+let tourBack = null; // where the tour leaves to: the deal the person came from, or Cuenta when they asked to see it again
 let sessionEnded = false; // the server ended the session: Bienvenida says so until the person signs in again
 whenSessionEnds(() => {
   sessionEnded = true;
@@ -981,7 +985,7 @@ function passkeyMessage(e) {
       : "La huella no funciona desde esta dirección del sitio. Abre la app desde su dirección oficial.";
   if (e?.name === "NotAllowedError" || e?.code === "PASSKEY_CANCELLED")
     return "Se canceló o se acabó el tiempo. Inténtalo otra vez cuando quieras.";
-  if (e?.name === "InvalidStateError") return "Este teléfono ya tiene un acceso a tu cuenta. Toca “Ya tengo cuenta”.";
+  if (e?.name === "InvalidStateError") return "Este teléfono ya tiene un acceso a tu cuenta. Toca “Iniciar sesión”.";
   if (e instanceof ApiError && e.code === "PASSKEY_REJECTED")
     return "No hay una huella de TratoSeguro guardada en este teléfono para este sitio. Si es tu primera vez, crea tu cuenta.";
   if (e instanceof ApiError) return explain(e);
@@ -1035,6 +1039,11 @@ async function finishSignIn() {
   await claimLocalDeals();
   const back = returnTo;
   returnTo = null;
+  const me = await api.me().catch(() => null);
+  if (me && !me.account.tourDone) {
+    tourBack = back ?? "#/";
+    return go("#/recorrido");
+  }
   go(back ?? "#/");
 }
 const field = (id, label, props) => h("div", { class: "campo" }, h("label", { for: id }, label), h("input", { id, ...props }));
@@ -1042,20 +1051,98 @@ const backLink = (id, text = "Volver") => h("button", { class: "enlace", type: "
 
 function welcome(id) {
   drawTabs(null);
-  const guest = h("button", { class: "enlace" }, "Seguir sin cuenta");
+  const guest = h("button", { class: "enlace", type: "button" }, "Seguir sin cuenta");
   guest.addEventListener("click", () => { sessionEnded = false; account.continueAsGuest(); go("#/"); });
-  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+  const how = (n, face, title, text) =>
+    h("li", {}, h("span", { class: "num", "aria-hidden": "true" }, String(n)), B.candado(face, "mini"), h("b", {}, title), h("span", { class: "chico suave" }, text));
+  show(id, h("div", { class: "bienvenida" },
     sessionEnded ? h("p", { class: "aviso aviso-alerta", role: "alert", id: "sesion-termino" },
       h("b", {}, "Tu sesión terminó. "), "Por seguridad saliste de tu cuenta. Entra otra vez para seguir con tus tratos.") : null,
-    h("div", { class: "hero" },
-      h("h1", {}, "Tu dinero, bien cuidado"),
-      h("p", { class: "chico", style: "max-width:250px" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos.")),
+    h("div", { class: "escena" },
+      B.sobreimpresion(),
+      B.ventana("bici", "v-izq"), B.ventana("cel", "v-der"),
+      B.candado("logo", "mascota", "El candado amable, sonriendo"),
+      B.sticker("En custodia", "s-custodia"), B.sticker("QR en persona", "s-qr")),
+    h("h1", { class: "cartel" }, "Tu dinero, bien cuidado"),
+    h("p", { class: "linea-1" }, "Compra y vende entre particulares sin miedo: el dinero queda guardado hasta que el artículo cambia de manos."),
     demoNotice(),
     h("div", { class: "pila" },
       h("button", { class: "btn btn-principal btn-ancho", onClick: () => crearCuenta(id) }, "Crear cuenta"),
-      h("button", { class: "btn btn-ancho", onClick: () => entrar(id) }, "Ya tengo cuenta"),
+      h("button", { class: "btn btn-ancho", onClick: () => entrar(id) }, "Iniciar sesión"),
       h("p", { class: "ayuda" }, "Si te llegó una invitación, no necesitas cuenta.")),
+    h("section", { class: "como", "aria-labelledby": "como-t" },
+      h("h2", { id: "como-t", class: "etiqueta suave" }, "Cómo funciona"),
+      h("ol", { class: "tres" },
+        how(1, "esperando", "Firman", "Tú y la otra persona aceptan el trato."),
+        how(2, "custodia", "Pagas", "Con CoDi. Tu dinero queda guardado."),
+        how(3, "liberado", "Se libera", "Con el QR, al recibir el artículo."))),
     h("div", { class: "centro pila" }, guest)));
+}
+
+const TOUR = [
+  { face: "esperando", tag: "Paso 1 · Creas el trato", title: "Creas el trato y invitas",
+    text: "Pones qué vendes y cuánto cuesta. Te damos un enlace para que la otra persona entre y firme.",
+    stickers: [["En 2 minutos", "s-monto"], ["Un enlace", "s-codi"]] },
+  { face: "custodia", tag: "Paso 2 · Pagas", title: "Pagas con CoDi y el dinero queda guardado",
+    text: "Escaneas el QR con tu banco. Tu dinero queda en custodia: nadie lo toca hasta que revises el artículo.",
+    stickers: [["Dinero guardado", "s-monto"], ["CoDi", "s-codi"]] },
+  { face: "liberado", tag: "Paso 3 · Se ven", title: "Se ven y el QR libera el dinero",
+    text: "Quien compra revisa el artículo y muestra su QR. Quien vende lo escanea y recibe su dinero.",
+    stickers: [["QR en persona", "s-monto"], ["Se libera", "s-codi"]] },
+  { face: "reembolsado", tag: "Paso 4 · Si algo sale mal", title: "Si algo sale mal, tu dinero regresa",
+    text: "Si no se ven antes del plazo, el dinero regresa solo a quien compra. Y si quien vende reporta un problema, lo revisamos.",
+    stickers: [["Regresa solo", "s-monto"], ["Se revisa", "s-codi"]] },
+];
+
+// Recorrido: four steps for a signed-in person. "Saltar" and the end of the last step open the same pop-up.
+function recorrido(id, step = 0) {
+  if (!account.signedIn()) return welcome(id);
+  drawTabs(null);
+  document.body.classList.add("en-recorrido");
+  const leave = () => { const to = tourBack ?? "#/"; tourBack = null; go(to); };
+  const finish = () => {
+    const err = h("p", { class: "error", role: "alert" });
+    const forever = h("button", { class: "btn btn-principal btn-ancho", type: "button", id: "recorrido-nunca" }, "No volver a repetir");
+    const later = h("button", { class: "enlace centrado", type: "button", id: "recorrido-ahora-no" }, "Ahora no");
+    const sheet = B.abrirHoja({
+      titleId: "recorrido-fin", onClose: leave, focus: "#recorrido-nunca",
+      nodes: [
+        B.candado("logo", "pp-m"),
+        h("h2", { id: "recorrido-fin" }, "Listo, ya sabes cómo va"),
+        h("p", { class: "chico suave centro-texto" }, "¿Quieres que te lo enseñemos otra vez cuando entres? Si no, lo encuentras en Cuenta, en Ayuda."),
+        err, forever, later],
+    });
+    later.addEventListener("click", () => sheet.close());
+    forever.addEventListener("click", async () => {
+      forever.disabled = true;
+      err.textContent = "";
+      try {
+        await api.tourDone();
+        sheet.close();
+      } catch (e) {
+        err.textContent = e instanceof ApiError ? explain(e) : "No pudimos guardarlo. Inténtalo de nuevo.";
+        forever.disabled = false;
+      }
+    });
+  };
+  const t = TOUR[step];
+  const last = step === TOUR.length - 1;
+  const title = h("h1", { tabindex: "-1" }, t.title);
+  show(id, h("div", { class: "recorrido" },
+    h("div", { class: "barra-recorrido" },
+      h("button", { class: "enlace", type: "button", id: "recorrido-saltar", onClick: finish }, "Saltar"),
+      h("span", { class: "etiqueta suave" }, `${step + 1} de ${TOUR.length}`)),
+    h("div", { class: "escena escena-alta" },
+      B.sobreimpresion("o2"),
+      h("div", { class: "ventana-grande" }, B.candado(t.face, "mascota-g", `El candado: ${t.title.toLowerCase()}`)),
+      t.stickers.map(([text, cls]) => B.sticker(text, cls))),
+    h("div", { class: "pila" },
+      h("span", { class: "etiqueta rosa-t" }, t.tag),
+      title,
+      h("p", { class: "linea-1" }, t.text),
+      B.puntos(step, TOUR.length),
+      h("button", { class: "btn btn-principal btn-ancho", type: "button", id: "recorrido-siguiente",
+        onClick: () => (last ? finish() : (recorrido(id, step + 1), app.querySelector("h1")?.focus())) }, last ? "Listo" : "Siguiente"))));
 }
 
 function passkeyButton(label, run, err) {
@@ -1681,8 +1768,9 @@ async function cuenta(id) {
     h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Dinero simulado. "),
       "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie."),
     h("div", { class: "pila" }, h("h2", {}, "Ayuda"),
+      h("button", { class: "btn btn-ancho", type: "button", id: "ver-recorrido", onClick: () => { tourBack = "#/cuenta"; go("#/recorrido"); } }, "Ver el recorrido otra vez"),
       help("¿Quién puede ver mi trato?", "Solo quien vende, quien compra y las cuentas ligadas a ellos. Una invitación sirve una sola vez."),
-      help("¿Y si cambio de teléfono?", "Entra con “Ya tengo cuenta”, con tu correo y contraseña o con tu huella. Tus tratos te siguen a cualquier teléfono."),
+      help("¿Y si cambio de teléfono?", "Entra con “Iniciar sesión”, con tu correo y contraseña o con tu huella. Tus tratos te siguen a cualquier teléfono."),
       help("¿Cuándo regresa mi dinero?", "Si no se ven antes del plazo, el dinero regresa completo a quien compra.")),
     out));
 }
@@ -1962,6 +2050,8 @@ async function mediacionCaso(id, dealId) {
 // ---------- router ----------
 async function route() {
   stopLive();
+  B.cerrarHoja();
+  document.body.classList.remove("en-recorrido");
   document.getElementById("toast").hidden = true;
   stamp++;
   drawTabs(null); // the deal flow and the invite have no tab bar
