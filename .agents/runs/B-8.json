@@ -1,0 +1,43 @@
+{
+  "id": "B-8",
+  "sha": "f42c825ecffd907128d6fe5cc7fca28f1ec54f3f",
+  "branch": "agent/B-8-controls-leave-mutations",
+  "createdAt": "2026-12-08T22:44:18.717Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "459ce55761fc78e6d82fe1ee462b7845e6bd2c002259d5a3bd6b48e4074ae374",
+      "log": ".agents/runs/B-8/cmd-0.log"
+    },
+    {
+      "cmd": "pnpm check:full",
+      "exitCode": 0,
+      "outputSha256": "814c5d1d7263aae673d2d68c364962b1ffcdd42b3d0d747ea10ccc2f552cfc9a",
+      "log": ".agents/runs/B-8/cmd-1.log"
+    }
+  ],
+  "bug": {
+    "test": "tools/tests/test_negative_controls.py",
+    "base": "9eabd595ffdf6acac5ad94c3f90f193e1572fcf9",
+    "before": {
+      "cmd": ".venv/bin/pytest tools/tests/test_negative_controls.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-8-fail-1796769855345.xml\"",
+      "exitCode": 1,
+      "outputSha256": "0468d1b2813d1726f17e2678e67799453e9619ba228bb33dfe0d24bd4a123ae2",
+      "log": ".agents/runs/B-8/fail.log",
+      "failed": 5,
+      "passed": 1,
+      "suitesNotLoaded": 0
+    },
+    "after": {
+      "cmd": ".venv/bin/pytest tools/tests/test_negative_controls.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-8-pass-1796769857160.xml\"",
+      "exitCode": 0,
+      "outputSha256": "e7b257af7ab2cb33900054743aa9c4bad4e1b031542046f6834e5b2368f181b8",
+      "log": ".agents/runs/B-8/pass.log",
+      "failed": 0,
+      "passed": 6,
+      "suitesNotLoaded": 0
+    }
+  },
+  "ok": true
+}

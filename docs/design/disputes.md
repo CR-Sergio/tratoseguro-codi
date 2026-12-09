@@ -172,7 +172,7 @@ entry. The state keeps one `EvidenceRef` per entry, enough for the caps and the 
 - An account id and a fingerprint are not secrets. They open nothing without the private key. For a
   device-bound passkey that key never leaves her device. The server cannot tell a synced passkey (Apple or
   Google) from a device-bound one, and a synced passkey also trusts the mediator's Apple or Google account.
-  Use a device-bound key for mediators. The list comes in at deploy time and never enter the repo, so
+  Use a device-bound key for mediators. The list comes in at deploy time and never enters the repo, so
   `infra/tests/test_stack.py#test_no_secret_value_is_in_the_template` stays true.
 - `backend/trato/config.py` parses the list at the boundary, like `parse_max_amount`. Each account id must
   have the shape of `secrets.token_urlsafe(16)`, 22 URL-safe characters, and each fingerprint must decode
