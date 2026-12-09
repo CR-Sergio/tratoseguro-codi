@@ -50,6 +50,14 @@ class Bounds:
     meet_by: str  # the last day a meeting may be set
 
 
+# Unicode "default ignorable" characters, the Hangul fillers and the blank Braille cell: they print as nothing.
+INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+    "\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    "\U000e0000-\U000e0fff]"
+)
+
+
 def has_link(text: str) -> bool:
     low = text.lower()
     return "http" in low or "www." in low or "://" in low
@@ -59,7 +67,7 @@ def clean_text(raw: object, max_len: int) -> tuple[str | None, str | None]:
     """(text, error). Trimmed, inner whitespace collapsed; printable characters only; no link."""
     if not isinstance(raw, str):
         return None, "NOT_TEXT"
-    if any(not c.isprintable() and not c.isspace() for c in raw):
+    if any(not c.isprintable() and not c.isspace() for c in raw) or INVISIBLE.search(raw) or "<" in raw or ">" in raw:
         return None, "NOT_TEXT"
     text = " ".join(raw.split())
     if len(text) > max_len:

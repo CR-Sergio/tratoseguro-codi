@@ -166,3 +166,17 @@ def test_gap_an_accented_legacy_title_and_a_contract_deal_keep_their_hashes() ->
     assert isinstance(made, Drafted)
     sealed = replace(d, terms=replace(d.terms, contract=made.contract))
     assert terms_hash(sealed) == "076db4498247bd5a5df3110b04fab59ad513283232e050887863b7496b9bb639"
+
+
+# ---------------------------------------------------------------- item 4: invisible characters and HTML
+INVISIBLE = ("͏", "️", "᠋", "឴", "ㅤ", "ᅟ", "⠀", "ﾠ", "\U000e0100")
+
+
+@pytest.mark.parametrize("ch", INVISIBLE, ids=lambda c: f"U+{ord(c):04X}")
+def test_an_invisible_character_is_not_text(ch: str) -> None:
+    assert clean_text(f"Sil{ch}la", 80) == (None, "NOT_TEXT")
+
+
+@pytest.mark.parametrize("raw", ["<b>NUEVO</b>", "a < b", "5 > 3", '<a href="x">y</a>'])
+def test_angle_brackets_are_not_text(raw: str) -> None:
+    assert clean_text(raw, 80) == (None, "NOT_TEXT")
