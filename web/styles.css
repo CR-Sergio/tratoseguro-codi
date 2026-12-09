@@ -371,3 +371,5 @@ article.historia .aviso-custodia { background: var(--papel-elevado); }
 .fiesta .over-azul { right: -18px; top: -18px; color: var(--azul-luz); }
 .fiesta .salta { width: 120px; }
 .fiesta .nota { color: var(--tinta); }
+[data-tema="noche"] .fiesta .nota { padding-right: var(--esp-4); }
+[data-tema="noche"] .fiesta .nota::after { display: none; } /* the confetti tile paints its own paper, so it would sit on the night card as a block */
