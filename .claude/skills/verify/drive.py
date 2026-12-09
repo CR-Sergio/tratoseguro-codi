@@ -1096,9 +1096,8 @@ def welcome(run: Run) -> bool:
     base, failed, pages = run.server.base, None, []
     try:
         for scheme in ("light", "dark"):
-            page = run.phone(scheme, scheme=scheme)
+            page = run.phone(scheme, scheme=scheme, passkey=True)
             pages.append(page)
-            email_ = f"{scheme}@ejemplo.test"
             run.step(
                 f"{scheme}: a signed-out person sees Bienvenida",
                 lambda p=page: (
@@ -1110,18 +1109,11 @@ def welcome(run: Run) -> bool:
             )
             run.shot(page, f"bienvenida-{scheme}")
 
-            def tour(p: Page = page, e: str = email_) -> None:
+            def tour(p: Page = page) -> None:
                 p.goto(base)
                 btn(p, "Crear cuenta").click()
                 p.fill("#nombre", "Ana Recorrido")
-                p.fill("#correo", e)
-                p.fill("#clave", "una-clave-larga-42")
-                btn(p, "Crear cuenta").click()
-                expect(p.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
-                boxes = p.locator("input[inputmode=numeric]")
-                for i, digit in enumerate(run.server.mail_code(e)):
-                    boxes.nth(i).fill(digit)
-                btn(p, "Confirmar correo").click()
+                btn(p, "Crear con huella o cara").click()
                 expect(btn(p, "Saltar")).to_be_visible()
                 btn(p, "Siguiente").click()
                 expect(p.get_by_text("2 de 4", exact=True)).to_be_visible()
@@ -1141,9 +1133,7 @@ def welcome(run: Run) -> bool:
                 expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
                 sign_out(page),
                 btn(page, "Iniciar sesión").click(),
-                page.fill("#correo", "light@ejemplo.test"),
-                page.fill("#clave", "una-clave-larga-42"),
-                btn(page, "Entrar").click(),
+                btn(page, "Entrar con huella o cara").click(),
                 expect(btn(page, "Saltar")).to_be_visible(),
             ),
         )
@@ -1155,9 +1145,7 @@ def welcome(run: Run) -> bool:
                 expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
                 sign_out(page),
                 btn(page, "Iniciar sesión").click(),
-                page.fill("#correo", "light@ejemplo.test"),
-                page.fill("#clave", "una-clave-larga-42"),
-                btn(page, "Entrar").click(),
+                btn(page, "Entrar con huella o cara").click(),
                 expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
             ),
         )
