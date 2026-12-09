@@ -7,7 +7,7 @@ from builders import new_deal, step
 from hypothesis import given
 from hypothesis import strategies as st
 
-from trato.domain.contract_fields import Bounds
+from trato.domain.contract_fields import Bounds, has_link
 from trato.domain.model import AwaitingFunds, PartiallySigned, Propose, Proposed, Sign
 from trato.domain.money import Mxn
 from trato.domain.templates import CATEGORIES, TEMPLATES, Drafted, FieldErrors, draft
@@ -37,7 +37,7 @@ def test_a_drafted_contract_has_no_link_and_no_control_character(
     result = draft(category, raw, title, Mxn(100), B)
     if isinstance(result, Drafted):
         text = "\n".join((result.title, result.contract.summary, *result.contract.clauses))
-        assert "://" not in text and "www." not in text.lower() and "http" not in text.lower()
+        assert not any(has_link(part) for part in (result.title, result.contract.summary, *result.contract.clauses))
         assert all(c.isprintable() or c == "\n" for c in text)
 
 

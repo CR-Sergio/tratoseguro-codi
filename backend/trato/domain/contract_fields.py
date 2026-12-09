@@ -50,21 +50,44 @@ class Bounds:
     meet_by: str  # the last day a meeting may be set
 
 
+# Unicode "default ignorable" characters, the Hangul fillers and the blank Braille cell: they print as nothing.
+INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f"
+    "\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\U0001bca0-\U0001bca3\U0001d173-\U0001d17a"
+    "\U000e0000-\U000e0fff]"
+)
+
+
+_DOMAIN = re.compile(r"[^\W_]\.[^\W\d_]{2}")  # a letter or digit, a dot, two letters: pago.mx, bit.ly, wa.me
+_EMAIL = re.compile(r"[^\s@]@[^\s@]")
+
+
+# What a browser or a mail app reads as the ASCII it looks like: the full-width block and the other dots.
+_FOLD = {0xFF01 + i: 0x21 + i for i in range(94)} | dict.fromkeys((0x3002, 0xFF61, 0xFE52, 0x2024), ord("."))
+
+
 def has_link(text: str) -> bool:
-    low = text.lower()
-    return "http" in low or "www." in low or "://" in low
+    """A scheme, a `www.`, an email address or a domain-like word, however it is spelled: full-width characters,
+    ideographic dots, invisible joiners and spaces inside the scheme do not hide one."""
+    folded = INVISIBLE.sub("", text).translate(_FOLD).casefold()
+    squashed = "".join(folded.split())
+    return (
+        any(mark in squashed for mark in ("http", "://", "www.", "mailto:"))
+        or _EMAIL.search(folded) is not None
+        or _DOMAIN.search(folded) is not None
+    )
 
 
 def clean_text(raw: object, max_len: int) -> tuple[str | None, str | None]:
     """(text, error). Trimmed, inner whitespace collapsed; printable characters only; no link."""
     if not isinstance(raw, str):
         return None, "NOT_TEXT"
-    if any(not c.isprintable() and not c.isspace() for c in raw):
+    if any(not c.isprintable() and not c.isspace() for c in raw) or INVISIBLE.search(raw) or "<" in raw or ">" in raw:
         return None, "NOT_TEXT"
     text = " ".join(raw.split())
     if len(text) > max_len:
         return None, "TOO_LONG"
-    if has_link(text):
+    if has_link(text) or has_link(text + "."):  # the clause that holds the text ends it with a dot
         return None, "HAS_LINK"
     return text, None
 

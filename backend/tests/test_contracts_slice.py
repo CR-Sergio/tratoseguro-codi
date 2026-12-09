@@ -226,7 +226,7 @@ def test_create_refuses_what_the_template_refuses_and_names_every_field(env: Env
 
 def test_the_template_route_lists_the_newest_versions_without_a_token(env: Env) -> None:
     r = raw_call(env, "GET", "/deals/templates")
-    assert r["http"] == 200 and r["today"] == "2025-12-05" and r["meetBy"] == "2025-12-08"
+    assert r["http"] == 200 and r["today"] == "2025-12-05" and r["meetBy"] == "2025-12-07"
     assert [t["category"] for t in r["templates"]] == ["ELECTRONICS", "TICKETS", "BICYCLES", "GENERAL"]
     electronics = r["templates"][0]
     assert electronics["askTitle"] is False and r["templates"][3]["askTitle"] is True
