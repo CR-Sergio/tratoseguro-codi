@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Literal, assert_never
 
@@ -63,10 +62,14 @@ _DOMAIN = re.compile(r"[^\W_]\.[^\W\d_]{2}")  # a letter or digit, a dot, two le
 _EMAIL = re.compile(r"[^\s@]@[^\s@]")
 
 
+# What a browser or a mail app reads as the ASCII it looks like: the full-width block and the other dots.
+_FOLD = {0xFF01 + i: 0x21 + i for i in range(94)} | dict.fromkeys((0x3002, 0xFF61, 0xFE52, 0x2024), ord("."))
+
+
 def has_link(text: str) -> bool:
     """A scheme, a `www.`, an email address or a domain-like word, however it is spelled: full-width characters,
     ideographic dots, invisible joiners and spaces inside the scheme do not hide one."""
-    folded = INVISIBLE.sub("", unicodedata.normalize("NFKC", text)).casefold().replace("\u3002", ".")
+    folded = INVISIBLE.sub("", text).translate(_FOLD).casefold()
     squashed = "".join(folded.split())
     return (
         any(mark in squashed for mark in ("http", "://", "www.", "mailto:"))

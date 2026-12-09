@@ -103,7 +103,7 @@ class SignEvidence:  # the API handler builds it; domain/ only carries it
 
 | Kind | Accepts | Error codes |
 |---|---|---|
-| `TEXT` | a printable string, trimmed, inner spaces collapsed, 1 to `max_len` characters, with no `http`, `www.`, or `://` | `REQUIRED`, `NOT_TEXT`, `TOO_LONG`, `HAS_LINK` |
+| `TEXT` | a printable string, trimmed, inner spaces collapsed, 1 to `max_len` characters, with no invisible character, no `<` or `>`, and no link (a scheme, `www.`, an email address or a domain-like word, however spelled) | `REQUIRED`, `NOT_TEXT`, `TOO_LONG`, `HAS_LINK` |
 | `CHOICE` | one of `options` | `NOT_AN_OPTION` |
 | `INT` | a JSON integer, not a boolean, from `low` to `high`. A missing optional takes `default` | `NOT_A_NUMBER`, `OUT_OF_RANGE` |
 | `DATE` | `YYYY-MM-DD` that exists, from `today`. `meet_date` also ends at `meet_by` | `BAD_DATE`, `OUT_OF_RANGE` |
