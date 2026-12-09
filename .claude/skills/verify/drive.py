@@ -219,6 +219,15 @@ def text(page: Page, pattern: str):
     return page.get_by_text(re.compile(pattern))
 
 
+def open_section(page: Page, key: str) -> None:
+    """Cuenta is a list of closed sections (perfil, seguridad, tratos, avisos, mediacion, ayuda): open one to use it."""
+    section = page.locator(f'details[data-sec="{key}"]')
+    expect(section).to_be_visible()
+    if section.get_attribute("open") is None:
+        section.locator(":scope > summary").click()
+    expect(section).to_have_attribute("open", "")
+
+
 def leave_tour(page: Page) -> None:
     """A new account starts in the tour: skip it and ask never to see it again, so the journey reaches Inicio."""
     btn(page, "Saltar").click()
@@ -229,6 +238,7 @@ def sign_up_passkey(page: Page, base: str, name: str) -> None:
     page.goto(base)
     btn(page, "Crear cuenta").click()
     page.fill("#nombre", name)
+    page.check("#acepto-privacidad")
     btn(page, "Crear con huella o cara").click()
     leave_tour(page)
     expect(page.get_by_role("heading", name=f"Hola, {name}")).to_be_visible()
@@ -240,6 +250,7 @@ def sign_up_email(run: Run, page: Page, name: str, email: str, password: str = "
     page.fill("#nombre", name)
     page.fill("#correo", email)
     page.fill("#clave", password)
+    page.check("#acepto-privacidad")
     btn(page, "Crear cuenta").click()
     expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
     code = run.server.mail_code(email)
@@ -351,6 +362,7 @@ def email(run: Run) -> bool:
                 page.fill("#nombre", "Ana Correo"),
                 page.fill("#correo", "ana@ejemplo.test"),
                 page.fill("#clave", "una-clave-larga-42"),
+                page.check("#acepto-privacidad"),
                 btn(page, "Crear cuenta").click(),
                 expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible(),
             ),
@@ -504,7 +516,8 @@ def theme(run: Run) -> bool:
 
             def help_open(p: Page = page, s: str = scheme) -> None:
                 p.goto(run.server.base + "/#/cuenta")
-                expect(p.get_by_role("heading", name="Ayuda")).to_be_visible()
+                open_section(p, "ayuda")
+                expect(p.get_by_role("heading", name="Cómo funciona")).to_be_visible()
                 p.get_by_text("¿Y si cambio de teléfono?").click()
                 expect(p.get_by_text("Entra con “Iniciar sesión”")).to_be_visible()
                 backgrounds[s] = p.evaluate("getComputedStyle(document.body).backgroundColor")
@@ -599,6 +612,7 @@ def pay_release(run: Run) -> bool:
             card.get_by_text(re.compile(r"Movimientos \(\d+\)")).click()
             expect(card.get_by_text("Liberado a quien vende")).to_be_visible()
             seller.goto(base + "/#/cuenta")
+            open_section(seller, "tratos")
             expect(seller.locator("#reputacion")).to_have_text("1")
 
         run.step("Historial says 'Recibiste tu dinero.', lists the release, reputation is 1", second_view)
@@ -646,7 +660,7 @@ def recovery(run: Run) -> bool:
         def reset() -> None:
             page.fill("#clave", second)
             btn(page, "Cambiar contraseña").click()
-            expect(page.get_by_role("heading", name="Cuenta")).to_be_visible()
+            expect(page.locator("#reputacion-etiqueta")).to_be_visible()
             expect(btn(page, "Cerrar sesión")).to_be_visible()
 
         run.step("a new password lands signed in on Cuenta", reset)
@@ -698,6 +712,7 @@ def proof(run: Run) -> bool:
 
         def open_proof() -> None:
             page.goto(base + "/#/cuenta")
+            open_section(page, "seguridad")
             btn(page, "Agregar este teléfono").click()
             expect(page.get_by_text("confirma que eres tú")).to_be_visible()
             expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
@@ -708,7 +723,7 @@ def proof(run: Run) -> bool:
         def wrong() -> None:
             page.get_by_label("Tu contraseña de ahora").fill("mal-clave-12345")
             btn(page, "Agregar este teléfono").click()
-            expect(page.locator("p.error[role=alert]")).to_contain_text("No pudimos confirmar que eres tú")
+            expect(page.locator('details[data-sec="seguridad"] p.error[role=alert]')).to_contain_text("No pudimos confirmar que eres tú")
             expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
             expect(btn(page, "Agregar este teléfono")).to_be_enabled()
             _assert(page.get_by_text("Acceso 1").count() == 0, "a wrong proof added a passkey")
@@ -758,6 +773,7 @@ def email_change(run: Run) -> bool:
 
         def request_change() -> None:
             page.goto(base + "/#/cuenta")
+            open_section(page, "seguridad")
             expect(page.get_by_text(MASK[old], exact=True)).to_be_visible()  # Cuenta masks the address
             btn(page, "Cambiar correo").click()
             page.fill("#correo", new)
@@ -788,7 +804,7 @@ def email_change(run: Run) -> bool:
             for i, digit in enumerate(run.server.mail_code(new)):
                 boxes.nth(i).fill(digit)
             btn(page, "Confirmar correo").click()
-            expect(page.get_by_role("heading", name="Cuenta")).to_be_visible()
+            expect(page.locator("#reputacion-etiqueta")).to_be_visible()
 
         run.step("the code from the new address confirms and returns to Cuenta", confirm_code)
 
@@ -997,6 +1013,7 @@ def dispute(run: Run) -> bool:
             _assert(status == 200, f"POST /dev/mediator answered {status}")
             mediator.goto(base + "/#/cuenta")
             mediator.reload()
+            open_section(mediator, "mediacion")
             expect(mediator.locator("#ir-mediacion")).to_be_visible()
 
         run.step("a signed-in account is pinned as mediator: Cuenta offers Mediación", pin)
@@ -1082,6 +1099,7 @@ def dispute(run: Run) -> bool:
 
         def record_stays_zero() -> None:
             seller.goto(base + "/#/cuenta")
+            open_section(seller, "tratos")
             expect(seller.locator("#reputacion")).to_have_text("0")
 
         run.step("the seller's tratos cerrados sin disputa stays at 0", record_stays_zero)
@@ -1113,6 +1131,7 @@ def welcome(run: Run) -> bool:
                 p.goto(base)
                 btn(p, "Crear cuenta").click()
                 p.fill("#nombre", "Ana Recorrido")
+                p.check("#acepto-privacidad")
                 btn(p, "Crear con huella o cara").click()
                 expect(btn(p, "Saltar")).to_be_visible()
                 btn(p, "Siguiente").click()
@@ -1153,6 +1172,7 @@ def welcome(run: Run) -> bool:
             "Cuenta offers the tour again",
             lambda: (
                 page.goto(base + "/#/cuenta"),
+                open_section(page, "ayuda"),
                 btn(page, "Ver el recorrido otra vez").click(),
                 expect(btn(page, "Saltar")).to_be_visible(),
             ),
