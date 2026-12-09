@@ -26,5 +26,6 @@ Index of what a user can do and the `drive.py` journey that proves it. Read the 
 | Cancel a deal before any CoDi charge; seller and buyer | `cancel` | [cancel.md](./cancel.md) |
 | Closing receipt, who can open it, print layout | `receipt` | [receipt.md](./receipt.md) |
 | Dispute: seller reports, buyer answers, mediator rules with a passkey, receipt | `dispute` | [dispute.md](./dispute.md) |
+| Bienvenida, first-run tour, its pop-up and "No volver a repetir", Cuenta "Ver el recorrido otra vez" | `welcome` | [welcome.md](./welcome.md) |
 
 Not covered yet: refund and expiry (timers), removing the email (`Quitar correo`) and the `#/correo/<token>` removal page, proof with a passkey instead of the password, filters and search in Historial, the camera scan of the handover QR (`BarcodeDetector`), the offline service worker.

@@ -24,7 +24,7 @@ from aws_cdk import aws_scheduler as scheduler
 from aws_cdk import aws_secretsmanager as secretsmanager
 from constructs import Construct
 
-from trato.config import parse_max_amount, parse_mediators
+from trato.config import PRIVACY_VERSION, parse_contact_email, parse_max_amount, parse_mediators
 from trato.domain.money import to_decimal_string
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -70,6 +70,9 @@ class TratoSeguroStack(Stack):
             "mediators"
         )  # <accountId>:<fingerprint> from GET /me; never in the repo
         mediators = parse_mediators(None if raw_mediators is None else str(raw_mediators))  # a bad id fails synth
+
+        raw_contact = self.node.try_get_context("contactEmail")  # public: the privacy notice shows it
+        contact_email = parse_contact_email(None if raw_contact is None else str(raw_contact))
 
         table = dynamodb.Table(
             self,
@@ -181,7 +184,13 @@ class TratoSeguroStack(Stack):
             "Api",
             cors_preflight=apigw.CorsPreflightOptions(
                 allow_origins=["*"],
-                allow_methods=[apigw.CorsHttpMethod.GET, apigw.CorsHttpMethod.POST],
+                allow_methods=[
+                    apigw.CorsHttpMethod.GET,
+                    apigw.CorsHttpMethod.POST,
+                    apigw.CorsHttpMethod.PATCH,
+                    apigw.CorsHttpMethod.PUT,
+                    apigw.CorsHttpMethod.DELETE,
+                ],
                 allow_headers=["authorization", "content-type", "x-trato-session"],
             ),
         )
@@ -189,8 +198,14 @@ class TratoSeguroStack(Stack):
         api.add_routes(path="/photos", methods=[apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/deals", methods=[apigw.HttpMethod.POST], integration=deals)
         api.add_routes(path="/deals/{proxy+}", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
-        for route in ("/auth/{proxy+}", "/me/{proxy+}", "/mediation/{proxy+}"):
+        for route in ("/auth/{proxy+}", "/mediation/{proxy+}"):
             api.add_routes(path=route, methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
+        profile_methods = [apigw.HttpMethod.PATCH, apigw.HttpMethod.PUT, apigw.HttpMethod.DELETE]
+        api.add_routes(
+            path="/me/{proxy+}",
+            methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST, *profile_methods],
+            integration=deals,
+        )
         api.add_routes(path="/me", methods=[apigw.HttpMethod.GET, apigw.HttpMethod.POST], integration=deals)
         (webhook_route,) = api.add_routes(
             path="/webhooks/pey",
@@ -249,6 +264,8 @@ class TratoSeguroStack(Stack):
                         "demo": demo,
                         "maxAmount": to_decimal_string(cap),
                         "disputes": bool(mediators),
+                        "privacyVersion": PRIVACY_VERSION,
+                        **({"contactEmail": contact_email} if contact_email else {}),
                     },
                 ),
             ],

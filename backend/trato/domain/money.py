@@ -57,3 +57,9 @@ def to_decimal_string(amount: Mxn) -> str:
     sign = "-" if amount.centavos < 0 else ""
     pesos, cents = divmod(abs(amount.centavos), 100)
     return f"{sign}{pesos}.{cents:02d}"
+
+
+def format_mxn(amount: Mxn) -> str:
+    """The amount as people read it: $9,000.00."""
+    pesos, cents = divmod(amount.centavos, 100)
+    return f"${pesos:,}.{cents:02d}"

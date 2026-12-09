@@ -13,6 +13,8 @@ from typing import Any
 
 from boto3.dynamodb.types import TypeDeserializer
 
+from trato.adapters.accounts import AccountStore
+from trato.adapters.profile import SPEI_BANKS
 from trato.adapters.store import DealStore
 from trato.domain import ledger
 from trato.domain.ledger import LedgerTx
@@ -51,7 +53,47 @@ def deal_lines(store: DealStore, deal: Deal) -> list[str]:
     if not balances:
         lines.append("  ledger (empty)")
     lines.append(_late_funds_line(txs, ledger.late_funds(deal.id), getattr(deal.state, "refunding", ())))
+    lines += _contract_lines(store, deal)
     lines += _dispute_lines(store, deal)
+    lines += _payout_lines(store, deal)
+    return lines
+
+
+def _payout_lines(store: DealStore, deal: Deal) -> list[str]:
+    """The one place the seller's whole CLABE is shown: to the operator who sends the SPEI. A deal that pays the seller
+    is Closed seconds after the release (the payout is confirmed at once), so Settling and Closed both show it. It is
+    information: the report cannot know whether someone already sent the SPEI. Missing says so, so the team asks the
+    seller for it. A refund to the buyer shows nothing."""
+    s = deal.state
+    if not (isinstance(s, Settling | Closed) and s.settlement.to_seller.centavos > 0):
+        return []
+    seller = next((a for a, party in store.load_accounts(deal.id).items() if party == "SELLER"), None)
+    account = None if seller is None else AccountStore(store.table, store.db).get(seller)
+    if account is None or account.payout_clabe is None:
+        return [
+            "  liquidación a quien vende: no CLABE on file: ask the seller to add one in Cuenta before sending the SPEI"
+        ]
+    bank = SPEI_BANKS.get(account.payout_clabe[:3], "unknown bank")
+    return [
+        f"  liquidación a quien vende: CLABE {account.payout_clabe} ({bank}); "
+        "this report cannot tell if the SPEI already went out"
+    ]
+
+
+def _contract_lines(store: DealStore, deal: Deal) -> list[str]:
+    """The sealed text's identity and each signature's evidence: the only place the ip, agent and account show."""
+    c = deal.terms.contract
+    lines = [
+        "  contract: LEGACY (the text is not sealed in the hash)"
+        if c is None
+        else f"  contract: {c.category} v{c.version}"
+    ]
+    for party, item in sorted(store.signatures(deal.id).items()):
+        lines.append(
+            f"  signed {party} at {item['at']}: name={item['name']!r} agreed={item['agreed']} "
+            f"template={item['template']} v{item['version']} ip={item['ip']!r} "
+            f"agent={item['userAgent']!r} account={item['accountId']}"
+        )
     return lines
 
 

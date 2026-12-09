@@ -53,6 +53,7 @@ tools/, .agents/, .claude/ the harness (TypeScript) plus domain_purity.py and bo
 | `DEDUP#PEYTX#<transactionId>` | `DEDUP` | TTL 30 days | webhook transition |
 | `DEAL#<id>` | `CASE#<ver>#<n>` | one dispute entry: by, statement, photos, time | `OpenDispute`, `AddEvidence` (in the same transaction as the state) |
 | `DISPUTES` | `<openedAt>#<dealId>` | the index of every dispute, newest first on read | `OpenDispute` |
+| `DEAL#<id>` | `SIG#<party>` | who signed: typed name, checkbox, template and version, time, IP, user agent, account id (the receipt shows only the first four and the time) | `Sign` (in the same transaction as the state) |
 | `UNMATCHED#<transactionId>` | `UNMATCHED` | verified payment we did not apply, and why | webhook handler |
 
 Every item but `META` is put with `attribute_not_exists(pk)`: the event log and ledger are append-only.
@@ -184,6 +185,9 @@ differs is a bug.
 | `Sign { signature }`, `ChargeSettled { chargeId }` | `Sign { terms_hash }` (party from `ctx.actor`), `ChargeSettled { transaction_id, qr_id, amount }` | Party comes from the capability token; pey identifies payments by transaction and QR. |
 | `BurnPass` effect, `HandoverProof` | `IssueHandoverPass { token_hash }` input, `ConfirmHandover { token }` | The pass hash lives in `FundedInPerson`; no separate store. |
 | `DealPolicy` with rules version, inspection, ship-by, dispute windows | `Policy` with limit, proposal/funding/meetup TTLs, `qr_expiration_s` | Only what the slice uses; still frozen per deal. |
+| `CATEGORIES` has `MOBILITY` and `INSTRUMENTS` | `Category` has `ELECTRONICS`, `TICKETS`, `BICYCLES`, `GENERAL` (`docs/design/contracts.md`) | Vehicles are out of scope, and a bicycle needs a serial; instruments fit `GENERAL`. |
+| `Signature` carries the evidence of who agreed | `Signature` is unchanged; `RecordSignature` writes `SIG#<party>` beside it | The state drops its signatures at funding, and the receipt needs the evidence after `Closed`. |
+| `RequestSeal` seals the terms | Not built: `terms_hash` seals the contract text itself (`Terms.contract`) | The hash both parties sign already covers the exact text, so no separate seal step exists. |
 | `RequestSeal`, `IssueQrPass`, `StartTracking`, `OpenRatingSurvey`, `RaiseOpsAlert` | Not built; `IndexCharge` added (QR to deal index) | Out of demo scope; the webhook needs the index. |
 | Properties 1-8 with fast-check | Hypothesis: 1, 2, 3, 4, 5, 6 plus "only declared edges" and "funding capped at the deal amount" | 5 is `test_dispute_properties.py` (see the Property 5 row above), 7 needs a replayable event log (events store names only), 8 needs `rules/`. |
 | Parties identified by user accounts | Capability tokens; the buyer's is minted on invite redemption | No sign-up in a 2-minute deal. |
