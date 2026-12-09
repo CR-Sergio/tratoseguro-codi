@@ -79,6 +79,11 @@ def main() -> int:
                 return f"want 4 cards, got {p.locator('a.elige').count()}"
             if p.locator("a.elige svg.cand").count() != 4:
                 return "each card shows the padlock next to its object"
+            ink, paper = p.locator("#tabs a.tab-crear").evaluate(
+                "e => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]"
+            )
+            if ink == paper:
+                return f"the current Crear trato tab paints its label in its own background color, {ink}"
             shoot(c, p, "1-cards")
             for label, field in (
                 ("Electrónica", "#f-imei_or_serial"),
