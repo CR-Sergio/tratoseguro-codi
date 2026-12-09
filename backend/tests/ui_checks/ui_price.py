@@ -18,7 +18,7 @@ def main() -> int:
         p.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/deals") else None)
 
         def fill(amount: str) -> None:
-            p.goto(base + "/#/nuevo")
+            p.goto(base + "/#/nuevo/general")
             p.fill("#titulo", "Guitarra Yamaha")
             p.fill("#monto", amount)
 

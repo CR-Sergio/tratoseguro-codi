@@ -162,7 +162,7 @@ def main() -> int:
         def price_confirmation() -> str | None:
             _, g = c.phone()
             guest(c, g)
-            g.goto(base + "/#/nuevo")
+            g.goto(base + "/#/nuevo/general")
             g.fill("#titulo", "Guitarra Yamaha")
             g.fill("#monto", "0,50")
             g.get_by_role("button", name="Crear trato").click()

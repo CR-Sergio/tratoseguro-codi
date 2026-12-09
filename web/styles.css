@@ -324,3 +324,26 @@ body.en-recorrido > .barra { display: none; }
 .aviso-privacidad h2 { font-size: 20px; line-height: 26px; margin-top: var(--esp-2); }
 .aviso-privacidad p, .aviso-privacidad li { font-size: 16px; line-height: 24px; }
 .vinetas { margin: 0; padding-left: var(--esp-6); display: flex; flex-direction: column; gap: var(--esp-2); }
+
+/* ---- direction B on the contract screens: the four cards, the guided form, the numbered clauses ---- */
+.elige-lista { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--esp-3); }
+.elige { position: relative; display: flex; flex-direction: column; gap: 2px; padding: var(--esp-4); padding-top: var(--esp-3); min-height: 224px; text-decoration: none;
+  color: var(--tinta); background: var(--papel-elevado); border: 2px solid var(--linea-fuerte); border-radius: var(--radio-grande); overflow: hidden; }
+.elige:nth-child(odd) { background: var(--rosa-velo); }
+.elige:nth-child(even) { background: var(--azul-velo); box-shadow: var(--sombra-registro); }
+.elige b { font-size: 20px; line-height: 24px; font-weight: 800; letter-spacing: -.02em; }
+.elige-arte { position: relative; display: flex; align-items: flex-end; gap: var(--esp-2); height: 112px; margin-bottom: var(--esp-2); }
+.elige-arte .arco-foto { transform: rotate(-4deg); }
+.elige:nth-child(even) .arco-foto { transform: rotate(4deg); border-color: var(--azul); }
+.elige-k { width: 52px; margin-bottom: var(--esp-1); }
+.elige-cab { display: flex; align-items: flex-end; gap: var(--esp-4); }
+.elige-cab .arco-foto { margin-bottom: 0; }
+.campo select { font: 400 16px/24px var(--display); width: 100%; min-height: 48px; padding: 0 var(--esp-3); border-radius: var(--radio-chico);
+  border: 1px solid var(--linea); background: var(--papel-hundido); color: var(--tinta); }
+.campo input[type="date"], .campo input[type="time"] { min-width: 0; }
+.resumen { border: 2px solid var(--rosa); background: var(--rosa-velo); }
+ol.clausulas { counter-reset: cl; }
+ol.clausulas li { counter-increment: cl; }
+ol.clausulas li::before { content: counter(cl); width: 24px; height: 24px; margin-top: 0; display: grid; place-items: center; border-radius: var(--radio-pildora);
+  background: var(--azul-luz); color: var(--sobre-color); font: 500 12px/1 var(--mono); }
+.firma-nombre { font-weight: 700; }

@@ -146,7 +146,7 @@ def stored(page: Page) -> dict:
 
 
 def create_deal(c: Ctx, page: Page, title: str = "Bici rodada 29", amount: str = "1500") -> tuple[str, dict]:
-    page.goto(c.server.base + "/#/nuevo")
+    page.goto(c.server.base + "/#/nuevo/general")
     page.fill("#titulo", title)
     page.fill("#monto", amount)
     page.get_by_role("button", name="Crear trato").click()
@@ -156,8 +156,9 @@ def create_deal(c: Ctx, page: Page, title: str = "Bici rodada 29", amount: str =
     return deal_id, stored(page)[deal_id]
 
 
-def sign(page: Page) -> None:
+def sign(page: Page, name: str = "Ana Pérez") -> None:
     page.check("#acepto")
+    page.fill("#firma-nombre", name)
     page.get_by_role("button", name="Firmar trato").click()
 
 

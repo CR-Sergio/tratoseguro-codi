@@ -144,6 +144,10 @@ const MESSAGES = {
   INVITE_USED: "Esta invitación ya se usó. No pagues nada; pide un trato nuevo.",
   OWN_DEAL: "Este trato es tuyo: la invitación es para quien compra.",
   AMOUNT_OVER_LIMIT: "El precio pasa el límite por trato.",
+  CATEGORY_INVALID: "Ese tipo de venta no existe. Vuelve a elegir qué vendes.",
+  FIELDS_INVALID: "Revisa los datos del formulario e inténtalo otra vez.",
+  TITLE_INVALID: "Escribe qué vendes con letras y números, sin enlaces.",
+  NAME_INVALID: "Escribe tu nombre completo, solo con letras: de 2 a 80 caracteres.",
   AMOUNT_INVALID: "El precio tiene que ser mayor a cero, por ejemplo 4300 o 0.01.",
   NOT_ACCEPTED_IN_STATE: "Eso ya no se puede hacer en este paso del trato.",
   TERMS_CHANGED: "El trato cambió. Vuelve a leerlo antes de firmar.",
@@ -319,13 +323,10 @@ function photoPicker({ max = MAX_PHOTOS, help = "Toma fotos del artículo, su n�
 }
 
 // ---------- screens ----------
-const clause = (...text) => h("li", {}, h("span", {}, ...text));
-const clauses = () =>
-  h("ul", { class: "clausulas" },
-    clause("La entrega es ", h("b", {}, "en persona"), ". Quien compra revisa el artículo ahí mismo."),
-    clause("Quien compra paga con CoDi y el dinero queda ", h("b", {}, "guardado"), ". Nadie lo puede mover."),
-    clause("Si todo cuadra, quien vende escanea el QR de quien compra y recibe su dinero."),
-    clause("Si no se ven antes del plazo, el dinero ", h("b", {}, "regresa completo"), " a quien compra."));
+// The contract text comes from the API (view.contract): what the parties read is what the terms hash sealed.
+const clauseList = (c) => h("ol", { class: "clausulas" }, c.clauses.map((text) => h("li", {}, h("span", {}, text))));
+const contractTitle = (c) => (c.sealed ? `Contrato de ${c.label}, versión ${c.version}` : c.label);
+const AGREED = "Leí el trato y estoy de acuerdo";
 
 function copyButton(text, label) {
   return h("button", { type: "button", class: "btn btn-ancho sin-imprimir", onClick: async () => {
@@ -356,23 +357,32 @@ function counterpartBlock(view) {
 function contract({ view, role, dealId, token }) {
   const session = sessions.get(dealId);
   const mine = (view.signedBy ?? []).includes(role);
+  const c = view.contract;
   const sig = (party, label, cls) =>
     h("div", { class: `firma ${cls}` },
       h("div", { class: "chico" }, label),
       h("b", {}, (view.signedBy ?? []).includes(party) ? "Firmó ✓" : "Falta firmar"));
   const agree = h("input", { type: "checkbox", id: "acepto" });
+  const name = h("input", { id: "firma-nombre", autocomplete: "name", maxlength: "80", "aria-describedby": "firma-ayuda firma-error" });
+  const problem = h("p", { class: "error", id: "firma-error", role: "alert" });
   const signBtn = h("button", { class: "btn btn-principal btn-ancho" }, "Firmar trato");
   signBtn.addEventListener("click", () => {
-    if (!agree.checked) return toast("Marca que leíste el trato para poder firmarlo.");
-    act(signBtn, () => api.sign(dealId, token, view.termsHash));
+    const typed = name.value.trim().replace(/\s+/g, " ");
+    problem.textContent = "";
+    if (!agree.checked) return (problem.textContent = "Marca que leíste el trato para poder firmarlo."), agree.focus();
+    if (typed.length < 2) return (problem.textContent = "Escribe tu nombre completo para firmar."), name.focus();
+    act(signBtn, () => api.sign(dealId, token, view.termsHash, typed));
   });
   const shareCard = role === "SELLER" && session?.invite ? inviteCard(dealId, session.invite) : null;
   return h("section", { class: "pila", style: "gap:var(--esp-6)" },
     h("div", { class: "tarjeta pila" }, head(view, role), counterpartBlock(view)),
     shareCard,
+    c.summary ? h("div", { class: "tarjeta pila resumen" }, h("h2", {}, "En pocas palabras"), h("p", {}, c.summary)) : null,
     h("div", { class: "tarjeta pila" },
-      h("span", { class: "etiqueta suave" }, "Contrato de confianza"),
-      clauses(),
+      h("h2", {}, "El contrato completo"),
+      h("span", { class: "etiqueta suave" }, contractTitle(c)),
+      clauseList(c),
+      c.sealed ? null : h("p", { class: "aviso aviso-alerta" }, "Este texto no forma parte de la huella."),
       h("div", { class: "firmas" }, sig("SELLER", "Vende", "chip-vendedor"), sig("BUYER", "Compra", "chip-comprador")),
       view.deadline ? h("p", { class: "chico suave" }, "La propuesta vence en ", countdown(view.deadline)) : null,
       h("span", { class: "etiqueta suave" }, "Huella del contrato"),
@@ -382,7 +392,10 @@ function contract({ view, role, dealId, token }) {
       ? h("p", { class: "aviso aviso-custodia", role: "status" },
           `Ya firmaste. Falta que firme ${OTHER[role]}. Esta pantalla se actualiza sola.`)
       : h("div", { class: "pila" },
-          h("label", { class: "check", for: "acepto" }, agree, "Leí el trato y estoy de acuerdo"),
+          h("label", { class: "check", for: "acepto" }, agree, AGREED),
+          h("div", { class: "campo" }, h("label", { for: "firma-nombre" }, "Escribe tu nombre completo"), name,
+            h("p", { class: "ayuda", id: "firma-ayuda" }, "Tu nombre queda en el contrato. También guardamos la IP y el dispositivo desde donde firmas.")),
+          problem,
           signBtn),
     cancelControl({ view, role, dealId, token }));
 }
@@ -833,9 +846,13 @@ function disputeRows(dispute) {
 
 function receipt({ view }) {
   const r = view.receipt;
+  const c = view.contract;
   const signed = ["SELLER", "BUYER"].map((party) => {
     const sig = r.signatures.find((x) => x.party === party);
-    return row(`Firma · ${WHO[party].toLowerCase()}`, sig ? when(sig.at) : "No firmó");
+    if (!sig) return row(`Firma · ${WHO[party].toLowerCase()}`, "No firmó");
+    return row(`Firma · ${WHO[party].toLowerCase()}`, h("div", {}, when(sig.at)),
+      sig.name ? h("div", { class: "firma-nombre" }, `como «${sig.name}»`) : null,
+      sig.agreed ? h("div", { class: "chico suave" }, `marcó «${AGREED}»`) : null);
   });
   return h("article", { class: "pila comprobante", style: "gap:var(--esp-6)", "aria-label": "Comprobante del trato" },
     h("div", { class: "pila" },
@@ -844,13 +861,17 @@ function receipt({ view }) {
       h("div", { class: "monto" }, formatMxn(view.amount)),
       h("div", { class: "fila" }, badge(view.status), h("span", { class: "mono suave" }, `Nº ${view.dealId.toUpperCase()}`)),
       gallery(view.photos)),
-    h("div", { class: "tarjeta pila" },
-      h("span", { class: "etiqueta suave" }, "Contrato de confianza"),
-      clauses()),
+    h("div", { class: "tarjeta pila", id: "contrato" },
+      h("span", { class: "etiqueta suave" }, contractTitle(c)),
+      c.summary ? h("p", {}, c.summary) : null,
+      clauseList(c),
+      c.sealed ? null : h("p", { class: "aviso aviso-alerta" }, c.note)),
     h("div", { class: "tarjeta pila" },
       h("span", { class: "etiqueta suave" }, "Huella del contrato"),
       h("p", { class: "mono huella", id: "huella" }, r.termsHash),
-      h("p", { class: "chico" }, "Esta huella se calcula con el contrato exacto que firmaron. Si cambiara una sola palabra, el monto o una foto, la huella sería otra."),
+      h("p", { class: "chico" }, c.sealed
+        ? "Esta huella se calcula con el contrato exacto que firmaron. Si cambiara una sola palabra, el monto o una foto, la huella sería otra."
+        : "Esta huella sella el título, el monto, la entrega y las fotos."),
       copyButton(r.termsHash, "Copiar huella")),
     h("div", { class: "tarjeta pila" },
       h("span", { class: "etiqueta suave" }, "Firmas y pago"),
@@ -2019,19 +2040,129 @@ function saveOffer(dealId) {
   return card;
 }
 
-function create() {
-  const title = h("input", { id: "titulo", maxlength: "80", placeholder: "Bici de montaña rodada 29", autocomplete: "off", required: true });
+// ---- Crear trato: first pick what is sold (the cards come from the API), then the guided form of that template ----
+const ART = { ELECTRONICS: "cel", TICKETS: "boleto", BICYCLES: "bici", GENERAL: "caja" };
+const ABOUT = {
+  ELECTRONICS: "Celular, consola, laptop",
+  TICKETS: "Conciertos, partidos, eventos",
+  BICYCLES: "De ruta, de montaña, urbana",
+  GENERAL: "Instrumentos, muebles, lo que sea",
+};
+const slugOf = (category) => category.toLowerCase();
+const longDay = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+// One Spanish line per refusal code: what happened and what to do.
+function fieldMessage(code, spec, bounds) {
+  const limit = spec?.maxLength ?? 0;
+  const lines = {
+    REQUIRED: "Falta este dato. Escríbelo para seguir.",
+    NOT_TEXT: "Usa solo letras, números y signos comunes.",
+    TOO_LONG: `Es muy largo. Usa máximo ${limit} caracteres.`,
+    HAS_LINK: "Quita el enlace. Escribe solo el dato, sin direcciones web.",
+    NOT_AN_OPTION: "Elige una de las opciones de la lista.",
+    NOT_A_NUMBER: "Escribe solo números, sin letras ni signos.",
+    BAD_DATE: "Esa fecha no existe. Elígela del calendario.",
+    BAD_TIME: "Escribe la hora así: 18:00.",
+    IMEI_CHECK: "Ese IMEI no es válido. Revísalo dígito por dígito; marca *#06# para verlo otra vez.",
+    BAD_SERIAL: "El número de serie lleva de 4 a 30 letras y números. Revísalo.",
+    UNKNOWN_FIELD: "Este dato no va en este contrato. Quítalo.",
+    TITLE_INVALID: "Escribe qué vendes con letras y números, sin enlaces ni direcciones web. Máximo 80 caracteres.",
+  };
+  if (code === "OUT_OF_RANGE") {
+    if (spec?.kind === "INT") return `Escribe un número de ${spec.min} a ${spec.max}.`;
+    const last = spec?.key === "meet_date" ? bounds.meetBy : null;
+    return last ? `Elige una fecha entre ${longDay(bounds.today)} y ${longDay(last)}.` : `Elige una fecha de ${longDay(bounds.today)} en adelante.`;
+  }
+  return lines[code] ?? "Revisa este dato.";
+}
+
+function pickCategory(id) {
+  loading("Abriendo las opciones");
+  api.templates().then((data) => {
+    const card = (t) =>
+      h("a", { class: `elige elige-${slugOf(t.category)}`, href: `#/nuevo/${slugOf(t.category)}` },
+        h("div", { class: "elige-arte", "aria-hidden": "true" },
+          h("div", { class: "arco-foto grande" }, B.objeto(ART[t.category] ?? "caja")),
+          B.candado("custodia", "elige-k")),
+        h("b", {}, t.label), h("span", { class: "chico suave" }, ABOUT[t.category] ?? ""));
+    show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
+      h("div", { class: "pila" }, h("h1", {}, "¿Qué vendes?"),
+        h("p", { class: "suave" }, "Elige y te hacemos las preguntas justas. Con tus respuestas armamos el contrato.")),
+      h("div", { class: "elige-lista" }, data.templates.map(card))));
+  }).catch((e) => pageError(id, e));
+}
+
+function create(id, slug) {
+  if (!slug) return pickCategory(id);
+  loading("Abriendo el formulario");
+  api.templates().then((data) => {
+    const t = data.templates.find((x) => slugOf(x.category) === slug);
+    if (!t) return go("#/nuevo");
+    show(id, createForm(t, data));
+  }).catch((e) => pageError(id, e));
+}
+
+const MEET = new Set(["meet_place", "meet_date", "meet_time", "inspect_minutes"]);
+function fieldInput(spec, bounds) {
+  const common = { id: `f-${spec.key}`, name: spec.key, "aria-describedby": `ayuda-${spec.key} e-${spec.key}` };
+  switch (spec.kind) {
+    case "CHOICE": {
+      const pick = h("select", common, h("option", { value: "" }, spec.required ? "Elige una opción" : "Sin indicar"),
+        spec.options.map((o) => h("option", { value: o.value }, o.label)));
+      return pick;
+    }
+    case "INT": return h("input", { ...common, inputmode: "numeric", autocomplete: "off", placeholder: `${spec.min} a ${spec.max}` });
+    case "DATE": return h("input", { ...common, type: "date", min: bounds.today, max: spec.key === "meet_date" ? bounds.meetBy : null });
+    case "TIME": return h("input", { ...common, type: "time" });
+    case "IMEI_OR_SERIAL":
+    case "SERIAL": return h("input", { ...common, maxlength: "40", autocomplete: "off", autocapitalize: "characters", spellcheck: "false" });
+    default: return h("input", { ...common, maxlength: spec.maxLength ? String(spec.maxLength) : null, autocomplete: "off" });
+  }
+}
+const fieldBlock = (spec, input) =>
+  h("div", { class: "campo" },
+    h("label", { for: `f-${spec.key}` }, spec.label, spec.required ? null : h("span", { class: "suave" }, " (opcional)")),
+    input,
+    spec.help ? h("p", { class: "ayuda", id: `ayuda-${spec.key}` }, spec.help) : null,
+    h("p", { class: "error", id: `e-${spec.key}`, role: "alert" }));
+
+function createForm(t, bounds) {
+  const specs = t.fields;
+  const inputs = new Map(specs.map((s) => [s.key, fieldInput(s, bounds)]));
+  const blocks = (list) => list.map((s) => fieldBlock(s, inputs.get(s.key)));
+  const required = specs.filter((s) => s.required);
+  const extra = specs.filter((s) => !s.required && !MEET.has(s.key));
+  const meet = specs.filter((s) => MEET.has(s.key) && !s.required);
+  const title = t.askTitle ? h("input", { id: "titulo", maxlength: "80", placeholder: t.category === "BICYCLES" ? "Bici de montaña rodada 29" : "Guitarra Yamaha", autocomplete: "off", required: true, "aria-describedby": "e-titulo" }) : null;
   const amount = h("input", { id: "monto", class: "precio", inputmode: "decimal", placeholder: "$0.00", autocomplete: "off", required: true });
-  const err = h("p", { class: "error", role: "alert" });
+  const err = h("p", { class: "error", role: "alert", id: "error-form" });
   const photos = photoPicker();
   const go = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Crear trato");
+  const showErrors = (codes, titleCode) => {
+    let first = null;
+    const set = (key, text, input) => {
+      const slot = document.getElementById(`e-${key}`);
+      if (slot) slot.textContent = text;
+      if (text && !first) first = input;
+    };
+    set("titulo", titleCode ? fieldMessage(titleCode, null, bounds) : "", title);
+    for (const s of specs) set(s.key, codes[s.key] ? fieldMessage(codes[s.key], s, bounds) : "", inputs.get(s.key));
+    return first;
+  };
   const form = h("form", { class: "pila", style: "gap:var(--esp-6)", novalidate: true },
-    h("div", { class: "pila" }, h("h1", {}, "Nuevo trato"),
+    h("div", { class: "pila" },
+      h("a", { class: "enlace", href: "#/nuevo" }, "Cambiar lo que vendes"),
+      h("div", { class: "elige-cab" }, h("div", { class: "arco-foto azul-b", "aria-hidden": "true" }, B.objeto(ART[t.category] ?? "caja")),
+        h("h1", {}, t.label)),
       h("p", { class: "suave" }, "En menos de dos minutos quien compra recibe tu invitación.")),
-    h("div", { class: "campo" }, h("label", { for: "titulo" }, "¿Qué vendes?"), title),
+    title ? h("div", { class: "campo" }, h("label", { for: "titulo" }, "¿Qué vendes?"), title, h("p", { class: "error", id: "e-titulo", role: "alert" })) : null,
+    ...blocks(required),
     h("div", { class: "campo" }, h("label", { for: "monto" }, "Precio"), amount,
       h("p", { class: "ayuda", id: "monto-lee", "aria-live": "polite" }, "El precio en pesos que pagará quien compra.")),
     photos.el,
+    extra.length ? h("div", { class: "pila" }, h("h2", {}, "Más detalles (opcional)"), ...blocks(extra)) : null,
+    meet.length ? h("div", { class: "pila" }, h("h2", {}, "El encuentro (opcional)"),
+      h("p", { class: "ayuda" }, "Si ya lo acordaron, queda escrito en el contrato. Si no, lo acuerdan entre ustedes."), ...blocks(meet)) : null,
     h("div", { class: "pila" }, h("span", { class: "lbl" }, "Entrega"),
       h("div", { class: "aviso aviso-vendedor" }, h("b", {}, "En persona con QR. "),
         "Quien compra revisa el artículo y te muestra un QR; al escanearlo recibes tu dinero.")),
@@ -2053,14 +2184,23 @@ function create() {
     const p = amount.value.trim() ? parseAmount(amount.value) : null;
     reads.textContent = !p ? readsDefault : p.amount ? `Se cobrarán ${formatMxn(p.amount)} pesos.` : p.hint;
   });
+  // Only what was filled goes out: an untouched optional input is not an error. Whole numbers go as numbers.
+  const typed = () => {
+    const out = {};
+    for (const s of specs) {
+      const v = inputs.get(s.key).value.trim();
+      if (v) out[s.key] = s.kind === "INT" && /^\d{1,9}$/.test(v) ? Number(v) : v;
+    }
+    return out;
+  };
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     if (go.disabled) return;
-    const t = title.value.trim();
     const p = parseAmount(amount.value);
     const a = p.amount;
     err.textContent = "";
-    if (t.length < 3) return (err.textContent = "Escribe qué vendes, por ejemplo “iPhone 13 de 128 GB”."), title.focus();
+    showErrors({}, null);
+    if (title && title.value.trim().length < 3) return (err.textContent = "Escribe qué vendes, por ejemplo “iPhone 13 de 128 GB”."), title.focus();
     if (!a) return (err.textContent = p.hint), amount.focus();
     if (Number(a) <= 0) return (err.textContent = "El precio tiene que ser mayor a cero, por ejemplo 4300 o 0.01."), amount.focus();
     if (maxAmount && Number(a) > Number(maxAmount)) return (err.textContent = `El precio pasa el límite de ${formatMxn(maxAmount)} por trato.`), amount.focus();
@@ -2080,7 +2220,7 @@ function create() {
     }
     go.disabled = true;
     try {
-      const r = await api.create(t, a, photos.shas());
+      const r = await api.create({ category: t.category, ...(title ? { title: title.value.trim() } : {}), amount: a, photos: photos.shas(), fields: typed() });
       sessions.save(r.dealId, { role: "SELLER", token: r.sellerToken, invite: r.invite, title: r.title, amount: r.amount, claimed: r.linked });
       location.hash = `#/trato/${r.dealId}`;
     } catch (ex) {
@@ -2088,12 +2228,15 @@ function create() {
         maxAmount = ex.maxAmount;
         showCap();
       }
-      err.textContent = ex instanceof ApiError ? explain(ex) : "No pudimos crear el trato. Inténtalo de nuevo.";
+      if (ex instanceof ApiError && ["FIELDS_INVALID", "TITLE_INVALID"].includes(ex.code)) {
+        const worst = showErrors(ex.fields, ex.code === "TITLE_INVALID" ? ex.code : ex.title);
+        err.textContent = worst ? "Revisa los datos marcados. Lo que escribiste sigue ahí." : explain(ex);
+        worst?.focus();
+      } else err.textContent = ex instanceof ApiError ? explain(ex) : "No pudimos crear el trato. Inténtalo de nuevo.";
       go.disabled = false;
     }
   });
-  app.replaceChildren(form);
-  title.focus();
+  return form;
 }
 
 const ownInvite = (dealId) => {
@@ -2298,6 +2441,11 @@ async function route() {
   }
   const m = hash.match(/^\/trato\/([0-9a-f]{32})(\/comprobante)?$/);
   if (m) return openDeal(m[1], Boolean(m[2]));
+  const nuevo = hash.match(/^\/nuevo\/([a-z]+)$/);
+  if (nuevo) {
+    drawTabs("nuevo");
+    return create(stamp, nuevo[1]);
+  }
   const caso = hash.match(/^\/mediacion\/([0-9a-f]{32})$/);
   if (caso) {
     drawTabs("mediacion");
