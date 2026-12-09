@@ -280,3 +280,22 @@ def test_the_receipt_mail_holds_the_signed_text_both_names_and_one_link(env: Env
         for secret in (made["sellerToken"], joined["buyerToken"], made["invite"], pass_token, "203.0.113", UA):
             assert secret not in m.body
         assert ("beto@correo.com" if m.to == "ana@correo.com" else "ana@correo.com") not in m.body
+
+
+def test_ops_shows_the_contract_and_each_signatures_evidence(env: Env) -> None:
+    from trato import ops
+
+    deal_id, _, _ = close(env, create_as(env, BODIES["GENERAL"]))
+    lines: list[str] = []
+    assert ops.main([deal_id], env.store, lines.append) == 0
+    text = "\n".join(lines)
+    assert "contract: GENERAL v1" in text
+    assert "signed SELLER" in text and "name='Ana Pérez' agreed=True template=GENERAL v1 ip='203.0.113.7'" in text
+    assert "signed BUYER" in text and "agent='Otro/2'" in text
+    legacy = env.call("POST", "/deals", {"title": "Vieja", "amount": "1.00"})["dealId"]
+    loaded = env.store.load(legacy)
+    assert loaded is not None
+    from dataclasses import replace
+
+    old = replace(loaded[0], terms=replace(loaded[0].terms, contract=None))
+    assert "contract: LEGACY" in "\n".join(ops.deal_lines(env.store, old))

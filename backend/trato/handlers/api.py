@@ -157,8 +157,13 @@ def view(deal: Deal, viewer: Party | None) -> dict[str, Any]:
     if isinstance(s, Settling):
         out["release"] = "SIMULATED (modelo C)"
     if viewer is not None and isinstance(s, Closed | Expired):
-        out["receipt"] = receipt.receipt(deal, s)
+        out["receipt"] = _receipt(deal, s)
     return out
+
+
+def _receipt(deal: Deal, s: Closed | Expired) -> dict[str, Any]:
+    """The closing record lives in handlers/receipt.py, which the outbox reads too; the briefs point here."""
+    return receipt.receipt(deal, s)
 
 
 def _create(body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
