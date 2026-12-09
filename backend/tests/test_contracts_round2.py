@@ -1,0 +1,168 @@
+"""F-38 round 2: guards the first suite let break (M numbers are the review's mutations), and the review's findings."""
+
+import json
+from dataclasses import replace
+from typing import Any
+
+import pytest
+from conftest import T0, Env
+from test_contracts_slice import BODIES, create_as, raw_call
+from test_email_accounts import verified_account
+from test_receipt import fund
+
+from trato.adapters.fakes import FakeMailer
+from trato.adapters.store import VersionConflict
+from trato.domain.contract_fields import clean_text
+from trato.domain.model import Changed, RecordSignature, SignEvidence
+from trato.domain.templates import LEGACY_CLAUSES, LEGACY_NOTE, TEMPLATES
+from trato.handlers import accounts_routes, wiring
+
+IP_S, IP_B, UA_S, UA_B = "203.0.113.7", "198.51.100.2", "SellerPhone/9.9 (Pruebas)", "BuyerPhone/8.8 (Pruebas)"
+RECEIPT_SUBJECT = "Tu comprobante del trato"
+
+
+def receipts() -> list[Any]:
+    mailer = wiring.get().mailer
+    assert isinstance(mailer, FakeMailer)
+    return [m for m in mailer.sent if m.subject.startswith(RECEIPT_SUBJECT)]
+
+
+def parties(env: Env, body: dict[str, Any]) -> dict[str, Any]:
+    """A deal whose seller and buyer both have a linked, verified account (so the RECEIPT mail goes out)."""
+    ana = verified_account(env, "vendedora@ejemplo.test", "una contraseña larga")
+    beto = verified_account(env, "comprador@ejemplo.test", "una contraseña larga")
+    made = create_as(env, body, session=ana)
+    joined = raw_call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=beto)
+    assert joined["http"] == 201, joined
+    return {
+        "id": made["dealId"],
+        "seller": made["sellerToken"],
+        "buyer": joined["buyerToken"],
+        "ana": ana,
+        "beto": beto,
+    }
+
+
+def test_gap_a_stranger_never_reads_the_contract(env: Env) -> None:  # M26
+    made = create_as(env, {"category": "GENERAL", "title": "Silla", "fields": {"meet_place": "Plaza de prueba"}})
+    assert "contract" not in env.call("GET", f"/deals/{made['dealId']}")
+
+
+def test_gap_nothing_claims_a_box_or_a_name_the_signer_did_not_give(env: Env) -> None:  # M18 M20 M24
+    d = parties(env, BODIES["GENERAL"])
+    h = env.call("GET", f"/deals/{d['id']}")["termsHash"]
+    assert raw_call(env, "POST", f"/deals/{d['id']}/sign", {"termsHash": h}, d["seller"])["http"] == 200
+    body = {"termsHash": h, "agreed": True, "name": "Beto Prueba"}
+    assert raw_call(env, "POST", f"/deals/{d['id']}/sign", body, d["buyer"])["http"] == 200
+    env.drain(d["id"])
+    fund(env, d["id"], d["buyer"])
+    pass_token = env.call("POST", f"/deals/{d['id']}/handover-pass", {}, d["buyer"])["pass"]
+    env.call("POST", f"/deals/{d['id']}/handover", {"pass": pass_token}, d["seller"])
+    env.drain(d["id"])
+    seller = env.call("GET", f"/deals/{d['id']}", token=d["buyer"])["receipt"]["signatures"][0]
+    assert (seller["party"], seller["agreed"], seller["name"]) == ("SELLER", False, None)
+    for m in receipts():
+        line = next(x for x in m.body.splitlines() if x.startswith("Quien vende:"))
+        assert line.startswith("Quien vende: sin nombre,") and "marcó" not in line, line
+
+
+def test_gap_the_mail_and_the_receipt_hide_a_real_ip_and_account(env: Env) -> None:  # M19 M22
+    d = parties(env, BODIES["GENERAL"])
+    account = accounts_routes.session_account({"x-trato-session": d["beto"]})
+    h = env.call("GET", f"/deals/{d['id']}")["termsHash"]
+    raw_call(env, "POST", f"/deals/{d['id']}/sign", {"termsHash": h}, d["seller"], ip=IP_S, ua=UA_S)
+    raw_call(env, "POST", f"/deals/{d['id']}/sign", {"termsHash": h}, "", ip=IP_B, ua=UA_B, session=d["beto"])
+    env.drain(d["id"])
+    fund(env, d["id"], d["buyer"])
+    pass_token = env.call("POST", f"/deals/{d['id']}/handover-pass", {}, d["buyer"])["pass"]
+    env.call("POST", f"/deals/{d['id']}/handover", {"pass": pass_token}, d["seller"])
+    env.drain(d["id"])
+    seen = [m.body for m in receipts()] + [json.dumps(env.call("GET", f"/deals/{d['id']}", token=d["seller"]))]
+    for text in seen:
+        assert IP_S not in text and IP_B not in text and str(account) not in text
+
+
+def test_gap_a_second_record_for_one_party_cannot_overwrite_its_sig_item(env: Env) -> None:  # M11
+    made = create_as(env, BODIES["GENERAL"])
+    h = env.call("GET", f"/deals/{made['dealId']}")["termsHash"]
+    raw_call(env, "POST", f"/deals/{made['dealId']}/sign", {"termsHash": h, "name": "Ana Prueba"}, made["sellerToken"])
+    loaded = env.store.load(made["dealId"])
+    assert loaded is not None
+    deal = loaded[0]
+    forged = RecordSignature("SELLER", h, "GENERAL", 1, SignEvidence(True, "Otra Persona", "192.0.2.1", "x", None), T0)
+    with pytest.raises(VersionConflict):
+        env.store.commit(deal, Changed(deal.state, "Signed", (forged,)), "Sign", "SELLER", T0, ())
+    assert env.store.signatures(made["dealId"])["SELLER"]["name"] == "Ana Prueba"
+
+
+def test_gap_the_user_agent_is_cut_at_300(env: Env) -> None:  # M29
+    made = create_as(env, BODIES["GENERAL"])
+    h = env.call("GET", f"/deals/{made['dealId']}")["termsHash"]
+    raw_call(env, "POST", f"/deals/{made['dealId']}/sign", {"termsHash": h}, made["sellerToken"], ua="U" * 1000)
+    assert len(env.store.signatures(made["dealId"])["SELLER"]["userAgent"]) == 300
+
+
+def test_gap_a_token_signer_with_a_session_records_no_account(env: Env) -> None:  # M30
+    d = parties(env, BODIES["GENERAL"])
+    h = env.call("GET", f"/deals/{d['id']}")["termsHash"]
+    raw_call(env, "POST", f"/deals/{d['id']}/sign", {"termsHash": h}, d["seller"], session=d["ana"])
+    assert env.store.signatures(d["id"])["SELLER"]["accountId"] is None
+
+
+def test_gap_http_alone_is_a_link() -> None:  # M35
+    assert clean_text("paga en http//pago-trato.mx", 80) == (None, "HAS_LINK")
+
+
+def test_gap_released_labels_and_the_legacy_text_are_pinned() -> None:  # M50 M51 M52
+    labels = {k: t.label for k, t in TEMPLATES.items()}
+    assert labels == {
+        ("ELECTRONICS", 1): "Electrónica",
+        ("TICKETS", 1): "Boletos",
+        ("BICYCLES", 1): "Bicicleta",
+        ("GENERAL", 1): "Otra cosa",
+    }
+    assert LEGACY_CLAUSES == (
+        "La entrega es en persona. Quien compra revisa el artículo ahí mismo.",
+        "Quien compra paga con CoDi y el dinero queda guardado. Nadie lo puede mover.",
+        "Si todo cuadra, quien vende escanea el QR de quien compra y recibe su dinero.",
+        "Si no se ven antes del plazo, el dinero regresa completo a quien compra.",
+    )
+    assert LEGACY_NOTE == (
+        "Estas son las condiciones que la app mostraba al firmar. No forman parte de la huella: "
+        "la huella sella el título, el monto, la entrega y las fotos."
+    )
+
+
+def test_gap_a_legacy_mail_head_never_shows_a_version(env: Env) -> None:  # M25
+    from trato.handlers import receipt
+
+    d = parties(env, BODIES["GENERAL"])
+    for who in ("seller", "buyer"):
+        h = env.call("GET", f"/deals/{d['id']}")["termsHash"]
+        raw_call(env, "POST", f"/deals/{d['id']}/sign", {"termsHash": h}, d[who])
+    env.drain(d["id"])
+    fund(env, d["id"], d["buyer"])
+    pass_token = env.call("POST", f"/deals/{d['id']}/handover-pass", {}, d["buyer"])["pass"]
+    env.call("POST", f"/deals/{d['id']}/handover", {"pass": pass_token}, d["seller"])
+    env.drain(d["id"])
+    loaded = env.store.load(d["id"])
+    assert loaded is not None
+    legacy = replace(loaded[0], terms=replace(loaded[0].terms, contract=None))
+    assert "versión" not in receipt.mail_text(legacy).splitlines()[0]
+
+
+def test_gap_an_accented_legacy_title_and_a_contract_deal_keep_their_hashes() -> None:  # M56 M57
+    from builders import new_deal
+
+    from trato.domain.contract_fields import Bounds
+    from trato.domain.money import Mxn
+    from trato.domain.templates import Drafted, draft
+    from trato.domain.transition import terms_hash
+
+    d = new_deal()
+    accented = replace(d, terms=replace(d.terms, title="Bicicleta montaña ñ"))
+    assert terms_hash(accented) == "1629ce7366e1d968000fa9f26877dbfa56bd0564de5f6bb42d598354277ed667"  # main f7ed55e
+    made = draft("GENERAL", {"condition": "GOOD"}, "Bici rodada 29", Mxn(150000), Bounds("2026-12-08", "2026-12-11"))
+    assert isinstance(made, Drafted)
+    sealed = replace(d, terms=replace(d.terms, contract=made.contract))
+    assert terms_hash(sealed) == "076db4498247bd5a5df3110b04fab59ad513283232e050887863b7496b9bb639"
