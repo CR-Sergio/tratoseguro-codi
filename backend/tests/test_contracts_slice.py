@@ -8,10 +8,11 @@ from conftest import T0, Env
 from test_email_accounts import verified_account
 from test_receipt import SECRETS, fund
 
+from trato.adapters.fakes import FakeMailer
 from trato.adapters.store import VersionConflict
 from trato.domain.model import Changed, Ctx, Sign, SignEvidence
 from trato.domain.transition import transition
-from trato.handlers import api
+from trato.handlers import api, wiring
 from trato.service import Applied, apply
 
 
@@ -247,3 +248,35 @@ def test_a_deal_proposed_before_contracts_shows_the_legacy_text_unsealed(env: En
     view = api.view(legacy, "SELLER")["contract"]
     assert view["sealed"] is False and view["category"] is None and view["summary"] is None
     assert len(view["clauses"]) == 4 and "No forman parte de la huella" in view["note"]
+
+
+def test_the_receipt_mail_holds_the_signed_text_both_names_and_one_link(env: Env) -> None:
+    ana = verified_account(env, "ana@correo.com", "una contraseña larga")
+    beto = verified_account(env, "beto@correo.com", "una contraseña larga")
+    made = create_as(env, BODIES["ELECTRONICS"], session=ana)
+    env.drain(made["dealId"])
+    joined = raw_call(env, "POST", f"/deals/{made['dealId']}/join", {"invite": made["invite"]}, session=beto)
+    assert joined["http"] == 201
+    mailer = wiring.get().mailer
+    assert isinstance(mailer, FakeMailer)
+    mailer.sent.clear()
+    deal_id = made["dealId"]
+    h = env.call("GET", f"/deals/{deal_id}")["termsHash"]
+    for who, token in (("Ana Pérez", made["sellerToken"]), ("Beto Ruiz", joined["buyerToken"])):
+        body = {"termsHash": h, "agreed": True, "name": who}
+        assert raw_call(env, "POST", f"/deals/{deal_id}/sign", body, token)["http"] == 200
+    env.drain(deal_id)
+    fund(env, deal_id, joined["buyerToken"])
+    pass_token = env.call("POST", f"/deals/{deal_id}/handover-pass", {}, joined["buyerToken"])["pass"]
+    env.call("POST", f"/deals/{deal_id}/handover", {"pass": pass_token}, made["sellerToken"])
+    env.drain(deal_id)
+    receipts = [m for m in mailer.sent if m.subject.startswith("Tu comprobante del trato")]
+    assert sorted(m.to for m in receipts) == ["ana@correo.com", "beto@correo.com"]
+    clauses = env.call("GET", f"/deals/{deal_id}", token=made["sellerToken"])["contract"]["clauses"]
+    for m in receipts:
+        assert all(c in m.body for c in clauses) and h in m.body
+        assert "Ana Pérez" in m.body and "Beto Ruiz" in m.body and "marcó «Leí el trato y estoy de acuerdo»" in m.body
+        assert m.body.count("http") == 1 and f"/#/trato/{deal_id}" in m.body and m.code == ""
+        for secret in (made["sellerToken"], joined["buyerToken"], made["invite"], pass_token, "203.0.113", UA):
+            assert secret not in m.body
+        assert ("beto@correo.com" if m.to == "ana@correo.com" else "ana@correo.com") not in m.body

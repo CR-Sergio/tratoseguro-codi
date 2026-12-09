@@ -16,6 +16,7 @@ from trato.domain.model import (
     Contract,
     Deal,
     NoOp,
+    Notify,
     PartiallySigned,
     Propose,
     Proposed,
@@ -379,3 +380,17 @@ def test_a_sign_without_evidence_and_a_repeated_sign_record_nothing() -> None:
     assert again == NoOp("DUPLICATE_FACT")
     _, wrong = step(deal, Sign("0" * 64, evidence()), "SELLER")
     assert isinstance(wrong, Rejected) and wrong.code == "TERMS_CHANGED"
+
+
+def test_closing_notifies_the_receipt_to_both_parties() -> None:
+    from trato.domain.model import PayoutConfirmed, PayoutLeg, Settlement, Settling
+    from trato.domain.money import ZERO
+
+    leg = PayoutLeg("p1", "SELLER", Mxn(150000))
+    settling = Settling(Settlement(Mxn(150000), ZERO, ZERO, "HANDOVER_CONFIRMED"), (leg,), ())
+    deal = replace(new_deal(), state=settling)
+    closed, result = step(deal, PayoutConfirmed("p1"), "SYSTEM")
+    assert isinstance(result, Changed) and result.event == "Closed"
+    notices = [e for e in result.effects if isinstance(e, Notify)]
+    assert notices == [Notify("BUYER", "RECEIPT"), Notify("SELLER", "RECEIPT")]
+    assert closed.state.__class__.__name__ == "Closed"

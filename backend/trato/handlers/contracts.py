@@ -33,6 +33,11 @@ def _day(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, UTC).astimezone(MEXICO_CITY).date().isoformat()
 
 
+def stamp(ms: int) -> str:
+    """A moment as the parties read it: Mexico City time."""
+    return datetime.fromtimestamp(ms / 1000, UTC).astimezone(MEXICO_CITY).strftime("%Y-%m-%d %H:%M")
+
+
 def bounds() -> Bounds:
     deps = wiring.get()
     now = deps.now_ms()

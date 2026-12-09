@@ -313,7 +313,8 @@ def _settling(deal: Deal, s: Settling, inp: DealInput, ctx: Ctx) -> Transition:
             pending = tuple(p for p in s.pending if p.payout_id != inp.payout_id)
             if pending:
                 return Changed(replace(s, pending=pending), "PayoutConfirmed", (post,))
-            return Changed(Closed(s.settlement, ctx.now, s.credited, s.refunding), "Closed", (post,))
+            receipts = (Notify("BUYER", "RECEIPT"), Notify("SELLER", "RECEIPT"))
+            return Changed(Closed(s.settlement, ctx.now, s.credited, s.refunding), "Closed", (post, *receipts))
         case ChargeSettled():
             return late_funds(deal, s, inp)
         case TimerFired():

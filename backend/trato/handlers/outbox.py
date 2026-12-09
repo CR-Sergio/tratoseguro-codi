@@ -23,7 +23,7 @@ from trato.domain.model import (
     ScheduleTimer,
     TimerFired,
 )
-from trato.handlers import wiring
+from trato.handlers import receipt, wiring
 from trato.notices import compose
 from trato.ports import PEY_MIN_QR_S, Mail
 from trato.service import apply
@@ -46,7 +46,8 @@ def _notify(deps: wiring.Deps, deal_id: str, effect: Notify) -> None:
             if account is None or not account.email:
                 continue
             link = f"{deps.web_origin}/#/trato/{deal_id}"
-            subject, body = compose(effect.template, deal.terms.title, deal.terms.amount, link)
+            details = receipt.mail_text(deal) if effect.template == "RECEIPT" else ""
+            subject, body = compose(effect.template, deal.terms.title, deal.terms.amount, link, details)
             deps.mailer.send(Mail(account.email, subject, body))
     except Exception as e:
         sys.stderr.write(f"notice not sent: {deal_id} {effect.template} {type(e).__name__}\n")

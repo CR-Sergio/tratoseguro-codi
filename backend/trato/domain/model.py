@@ -39,6 +39,7 @@ NotifyTemplate = Literal[
     "RULED_RELEASE",
     "RULED_REFUND",
     "DISPUTE_LAPSED",
+    "RECEIPT",
 ]
 
 
