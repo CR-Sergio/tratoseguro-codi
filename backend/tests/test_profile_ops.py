@@ -27,7 +27,7 @@ def test_a_waiting_release_shows_the_sellers_clabe(env: Env) -> None:
     loaded = env.store.load(deal_id)
     assert loaded is not None and isinstance(loaded[0].state, Settling)
     text = "\n".join(run(env, deal_id))
-    assert f"seller payout: send SPEI to CLABE {CLABE} (BBVA México)" in text
+    assert f"liquidación a quien vende: CLABE {CLABE} (BBVA México)" in text
 
 
 def test_a_waiting_release_without_a_clabe_says_it_is_missing(env: Env) -> None:

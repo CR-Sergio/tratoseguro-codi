@@ -59,17 +59,24 @@ def deal_lines(store: DealStore, deal: Deal) -> list[str]:
 
 
 def _payout_lines(store: DealStore, deal: Deal) -> list[str]:
-    """The one place the seller's whole CLABE is shown: to the operator who sends the SPEI. Missing says so, so the
-    team asks the seller for it."""
+    """The one place the seller's whole CLABE is shown: to the operator who sends the SPEI. A deal that pays the seller
+    is Closed seconds after the release (the payout is confirmed at once), so Settling and Closed both show it. It is
+    information: the report cannot know whether someone already sent the SPEI. Missing says so, so the team asks the
+    seller for it. A refund to the buyer shows nothing."""
     s = deal.state
-    if not (isinstance(s, Settling) and any(leg.to == "SELLER" for leg in s.pending)):
+    if not (isinstance(s, Settling | Closed) and s.settlement.to_seller.centavos > 0):
         return []
     seller = next((a for a, party in store.load_accounts(deal.id).items() if party == "SELLER"), None)
     account = None if seller is None else AccountStore(store.table, store.db).get(seller)
     if account is None or account.payout_clabe is None:
-        return ["  seller payout: no CLABE on file: ask the seller to add one in Cuenta before sending the SPEI"]
+        return [
+            "  liquidación a quien vende: no CLABE on file: ask the seller to add one in Cuenta before sending the SPEI"
+        ]
     bank = SPEI_BANKS.get(account.payout_clabe[:3], "unknown bank")
-    return [f"  seller payout: send SPEI to CLABE {account.payout_clabe} ({bank})"]
+    return [
+        f"  liquidación a quien vende: CLABE {account.payout_clabe} ({bank}); "
+        "this report cannot tell if the SPEI already went out"
+    ]
 
 
 def _dispute_lines(store: DealStore, deal: Deal) -> list[str]:
