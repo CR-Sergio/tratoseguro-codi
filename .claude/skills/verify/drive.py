@@ -219,11 +219,18 @@ def text(page: Page, pattern: str):
     return page.get_by_text(re.compile(pattern))
 
 
+def leave_tour(page: Page) -> None:
+    """A new account starts in the tour: skip it and ask never to see it again, so the journey reaches Inicio."""
+    btn(page, "Saltar").click()
+    btn(page, "No volver a repetir").click()
+
+
 def sign_up_passkey(page: Page, base: str, name: str) -> None:
     page.goto(base)
     btn(page, "Crear cuenta").click()
     page.fill("#nombre", name)
     btn(page, "Crear con huella o cara").click()
+    leave_tour(page)
     expect(page.get_by_role("heading", name=f"Hola, {name}")).to_be_visible()
 
 
@@ -240,6 +247,7 @@ def sign_up_email(run: Run, page: Page, name: str, email: str, password: str = "
     for i, digit in enumerate(code):
         boxes.nth(i).fill(digit)
     btn(page, "Confirmar correo").click()
+    leave_tour(page)
     expect(page.get_by_role("heading", name=f"Hola, {name}")).to_be_visible()
 
 
@@ -270,7 +278,7 @@ def new_deal(page: Page, title: str, amount: str) -> str:
 def sign_out(page: Page) -> None:
     page.goto(page.url.split("#")[0] + "#/cuenta")
     btn(page, "Cerrar sesión").click()
-    expect(page.get_by_role("button", name="Ya tengo cuenta")).to_be_visible()
+    expect(page.get_by_role("button", name="Iniciar sesión")).to_be_visible()
 
 
 # ---------------------------------------------------------------- journeys
@@ -300,7 +308,7 @@ def passkey(run: Run) -> bool:
         def new_phone() -> None:  # no local tokens at all; only the passkey remembers the account
             page.evaluate("localStorage.clear()")
             page.goto(base)
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             btn(page, "Entrar con huella o cara").click()
             expect(page.get_by_role("heading", name="Hola, Ana Passkey")).to_be_visible()
 
@@ -354,6 +362,7 @@ def email(run: Run) -> bool:
             for i, digit in enumerate(run.server.mail_code("ana@ejemplo.test")):
                 boxes.nth(i).fill(digit)
             btn(page, "Confirmar correo").click()
+            leave_tour(page)
             expect(page.get_by_role("heading", name="Hola, Ana Correo")).to_be_visible()
 
         run.step("the mailed code confirms the email and enters", confirm)
@@ -363,7 +372,7 @@ def email(run: Run) -> bool:
         def wrong_password() -> None:
             page.evaluate("localStorage.clear()")
             page.goto(base)
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             page.fill("#correo", "ana@ejemplo.test")
             page.fill("#clave", "mal-clave-12345")
             btn(page, "Entrar").click()
@@ -497,7 +506,7 @@ def theme(run: Run) -> bool:
                 p.goto(run.server.base + "/#/cuenta")
                 expect(p.get_by_role("heading", name="Ayuda")).to_be_visible()
                 p.get_by_text("¿Y si cambio de teléfono?").click()
-                expect(p.get_by_text("Entra con “Ya tengo cuenta”")).to_be_visible()
+                expect(p.get_by_text("Entra con “Iniciar sesión”")).to_be_visible()
                 backgrounds[s] = p.evaluate("getComputedStyle(document.body).backgroundColor")
 
             run.step(f"{scheme}: Ayuda answers open", help_open)
@@ -612,7 +621,7 @@ def recovery(run: Run) -> bool:
         def ask_link() -> None:
             page.evaluate("localStorage.clear()")
             page.goto(base)
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             page.fill("#correo", mail)
             page.get_by_role("button", name="¿Olvidaste tu contraseña?").click()
             expect(page.get_by_role("heading", name="Nueva contraseña")).to_be_visible()
@@ -666,7 +675,7 @@ def recovery(run: Run) -> bool:
             page.evaluate("localStorage.clear()")
             page.goto(sign_out_url + "#/bienvenida")
             page.reload()
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             page.fill("#correo", mail)
             page.fill("#clave", second)
             btn(page, "Entrar").click()
@@ -1082,6 +1091,89 @@ def dispute(run: Run) -> bool:
     return run.finish(failed, pages)
 
 
+def welcome(run: Run) -> bool:
+    """Bienvenida, the first-run tour and its pop-up in light and dark; "No volver a repetir" is kept by the account."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        for scheme in ("light", "dark"):
+            page = run.phone(scheme, scheme=scheme)
+            pages.append(page)
+            email_ = f"{scheme}@ejemplo.test"
+            run.step(
+                f"{scheme}: a signed-out person sees Bienvenida",
+                lambda p=page: (
+                    p.goto(base),
+                    expect(p.get_by_role("heading", name="Tu dinero, bien cuidado")).to_be_visible(),
+                    expect(btn(p, "Crear cuenta")).to_be_visible(),
+                    expect(btn(p, "Iniciar sesión")).to_be_visible(),
+                ),
+            )
+            run.shot(page, f"bienvenida-{scheme}")
+
+            def tour(p: Page = page, e: str = email_) -> None:
+                p.goto(base)
+                btn(p, "Crear cuenta").click()
+                p.fill("#nombre", "Ana Recorrido")
+                p.fill("#correo", e)
+                p.fill("#clave", "una-clave-larga-42")
+                btn(p, "Crear cuenta").click()
+                expect(p.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
+                boxes = p.locator("input[inputmode=numeric]")
+                for i, digit in enumerate(run.server.mail_code(e)):
+                    boxes.nth(i).fill(digit)
+                btn(p, "Confirmar correo").click()
+                expect(btn(p, "Saltar")).to_be_visible()
+                btn(p, "Siguiente").click()
+                expect(p.get_by_text("2 de 4", exact=True)).to_be_visible()
+
+            run.step(f"{scheme}: a new account lands on the tour", tour)
+            run.shot(page, f"recorrido-{scheme}")
+            run.step(
+                f"{scheme}: Saltar opens the pop-up",
+                lambda p=page: (btn(p, "Saltar").click(), expect(p.get_by_role("dialog")).to_be_visible()),
+            )
+            run.shot(page, f"popup-{scheme}")
+        page = pages[0]
+        run.step(
+            "Ahora no leaves, and the tour is back at the next sign-in",
+            lambda: (
+                btn(page, "Ahora no").click(),
+                expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
+                sign_out(page),
+                btn(page, "Iniciar sesión").click(),
+                page.fill("#correo", "light@ejemplo.test"),
+                page.fill("#clave", "una-clave-larga-42"),
+                btn(page, "Entrar").click(),
+                expect(btn(page, "Saltar")).to_be_visible(),
+            ),
+        )
+        run.step(
+            "No volver a repetir is kept: the next sign-in goes straight to Inicio",
+            lambda: (
+                btn(page, "Saltar").click(),
+                btn(page, "No volver a repetir").click(),
+                expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
+                sign_out(page),
+                btn(page, "Iniciar sesión").click(),
+                page.fill("#correo", "light@ejemplo.test"),
+                page.fill("#clave", "una-clave-larga-42"),
+                btn(page, "Entrar").click(),
+                expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
+            ),
+        )
+        run.step(
+            "Cuenta offers the tour again",
+            lambda: (
+                page.goto(base + "/#/cuenta"),
+                btn(page, "Ver el recorrido otra vez").click(),
+                expect(btn(page, "Saltar")).to_be_visible(),
+            ),
+        )
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
 def _assert(cond: bool, why: str) -> None:
     if not cond:
         raise AssertionError(why)
@@ -1100,6 +1192,7 @@ JOURNEYS: dict[str, Callable[[Run], bool]] = {
     "cancel": cancel,
     "receipt": receipt,
     "dispute": dispute,
+    "welcome": welcome,
 }
 
 
