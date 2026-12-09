@@ -53,6 +53,7 @@ def deal_lines(store: DealStore, deal: Deal) -> list[str]:
     if not balances:
         lines.append("  ledger (empty)")
     lines.append(_late_funds_line(txs, ledger.late_funds(deal.id), getattr(deal.state, "refunding", ())))
+    lines += _contract_lines(store, deal)
     lines += _dispute_lines(store, deal)
     lines += _payout_lines(store, deal)
     return lines
@@ -77,6 +78,23 @@ def _payout_lines(store: DealStore, deal: Deal) -> list[str]:
         f"  liquidación a quien vende: CLABE {account.payout_clabe} ({bank}); "
         "this report cannot tell if the SPEI already went out"
     ]
+
+
+def _contract_lines(store: DealStore, deal: Deal) -> list[str]:
+    """The sealed text's identity and each signature's evidence: the only place the ip, agent and account show."""
+    c = deal.terms.contract
+    lines = [
+        "  contract: LEGACY (the text is not sealed in the hash)"
+        if c is None
+        else f"  contract: {c.category} v{c.version}"
+    ]
+    for party, item in sorted(store.signatures(deal.id).items()):
+        lines.append(
+            f"  signed {party} at {item['at']}: name={item['name']!r} agreed={item['agreed']} "
+            f"template={item['template']} v{item['version']} ip={item['ip']!r} "
+            f"agent={item['userAgent']!r} account={item['accountId']}"
+        )
+    return lines
 
 
 def _dispute_lines(store: DealStore, deal: Deal) -> list[str]:

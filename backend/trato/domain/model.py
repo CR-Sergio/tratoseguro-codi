@@ -10,6 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from trato.domain.contract_model import Category as Category
+from trato.domain.contract_model import Contract as Contract
+from trato.domain.contract_model import RecordSignature as RecordSignature
+from trato.domain.contract_model import SignEvidence as SignEvidence
 from trato.domain.dispute_model import Disputed, DisputeRules, Outcome, Ruling
 from trato.domain.dispute_model import EvidenceRef as EvidenceRef
 from trato.domain.ledger import LedgerTx
@@ -35,6 +39,7 @@ NotifyTemplate = Literal[
     "RULED_RELEASE",
     "RULED_REFUND",
     "DISPUTE_LAPSED",
+    "RECEIPT",
 ]
 
 
@@ -56,6 +61,7 @@ class Terms:
     amount: Mxn
     delivery: Literal["IN_PERSON_QR"]
     photos: tuple[str, ...] = ()  # SHA-256 hex of each photo of the item, in the order the seller chose
+    contract: Contract | None = None  # None: proposed before contracts, so its hash seals no text
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +206,7 @@ class Propose:
 @dataclass(frozen=True, slots=True)
 class Sign:
     terms_hash: str
+    evidence: SignEvidence | None = None  # the API handler builds it; domain/ only carries it
 
 
 @dataclass(frozen=True, slots=True)
@@ -327,7 +334,7 @@ class Notify:
 
 
 InTxEffect = (
-    LedgerPost | IndexCharge | FileEvidence | IndexDispute
+    LedgerPost | IndexCharge | FileEvidence | IndexDispute | RecordSignature
 )  # written in the same DynamoDB transaction as the state
 OutboxEffect = RequestCodiCharge | ScheduleTimer | RequestPayout | Notify  # written as OUTBOX# items
 Effect = InTxEffect | OutboxEffect

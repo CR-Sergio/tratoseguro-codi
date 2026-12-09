@@ -1,4 +1,4 @@
-"""The words of a deal notice email. Pure: (template, title, amount, link) in, subject and body out.
+"""The words of a deal notice email. Pure: (template, title, amount, link, details) in, subject and body out.
 Nothing here can name a token, an invite, a pass, a code or the other party: those never reach this module.
 PROPOSED fires when the seller creates the deal, before any buyer account is linked, so no email carries it
 today; its copy keeps the match exhaustive for a channel that knows the buyer earlier."""
@@ -8,14 +8,12 @@ from __future__ import annotations
 from typing import assert_never
 
 from trato.domain.model import NotifyTemplate
-from trato.domain.money import Mxn
+from trato.domain.money import Mxn, format_mxn
 
 FOOTER = "Te escribimos porque tu cuenta es parte de este trato."
 
 
-def money(amount: Mxn) -> str:
-    pesos, cents = divmod(amount.centavos, 100)
-    return f"${pesos:,}.{cents:02d}"
+money = format_mxn
 
 
 def _copy(template: NotifyTemplate) -> tuple[str, str, str]:
@@ -99,14 +97,22 @@ def _copy(template: NotifyTemplate) -> tuple[str, str, str]:
                 "Nadie decidió a tiempo, así que el dinero regresa a quien compra, como dicen las reglas.",
                 "No tienes que hacer nada más. Verás el movimiento en tu banco.",
             )
+        case "RECEIPT":
+            return (
+                "Tu comprobante del trato",
+                "El trato terminó. Este es el contrato que los dos firmaron, con su huella.",
+                "Guárdalo: es lo que acordaron.",
+            )
         case _:
             assert_never(template)
 
 
-def compose(template: NotifyTemplate, title: str, amount: Mxn, link: str) -> tuple[str, str]:
+def compose(template: NotifyTemplate, title: str, amount: Mxn, link: str, details: str = "") -> tuple[str, str]:
     lead, happened, next_step = _copy(template)
     one_line = " ".join(title.split())
+    shown = f"{details.strip()}\n\n" if details.strip() else ""
     body = (
-        f"{happened}\n\nTrato: {one_line}\nMonto: {money(amount)}\n\n{next_step}\n\nÁbrelo aquí: {link}\n\n{FOOTER}\n"
+        f"{happened}\n\nTrato: {one_line}\nMonto: {money(amount)}\n\n{shown}"
+        f"{next_step}\n\nÁbrelo aquí: {link}\n\n{FOOTER}\n"
     )
     return f"{lead}: {one_line}", body
