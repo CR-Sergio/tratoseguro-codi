@@ -132,6 +132,15 @@ def leave_tour(page: Page) -> None:
     page.get_by_role("button", name="No volver a repetir").click()
 
 
+def open_section(page: Page, key: str) -> None:
+    """Cuenta is a list of closed sections (perfil, seguridad, tratos, avisos, mediacion, ayuda): open one to use it."""
+    section = page.locator(f'details[data-sec="{key}"]')
+    expect(section).to_be_visible()
+    if section.get_attribute("open") is None:
+        section.locator(":scope > summary").click()
+    expect(section).to_have_attribute("open", "")
+
+
 def stored(page: Page) -> dict:
     return json.loads(page.evaluate("localStorage.getItem('tratoseguro:v1') || '{}'")).get("deals", {})
 

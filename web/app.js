@@ -129,6 +129,13 @@ const MESSAGES = {
   TOO_MANY_PASSKEYS: null,
   EMAIL_NOT_FOUND: null,
   PASSKEY_NOT_FOUND: null,
+  LEGAL_NAME_INVALID: null,
+  PHONE_INVALID: null,
+  CONSENT: null,
+  NAME: null,
+  CLABE_INVALID: null,
+  PAYOUT_NOT_FOUND: null,
+  PRIVACY_VERSION_STALE: null,
   BAD_LINK: "Ese enlace no es válido. Pide que te lo manden otra vez.",
   BAD_HANDOVER_PASS: "Ese QR no es el de este trato. Pide que lo muestren de nuevo.",
   NO_HANDOVER_PASS: "Todavía no hay pase. Quien compra lo genera al revisar el artículo.",
@@ -889,6 +896,7 @@ const PAGES = {
   bienvenida: { render: welcome },
   recorrido: { render: recorrido },
   mediacion: { render: mediacion, under: "cuenta" },
+  privacidad: { render: privacidad, under: "cuenta" },
 };
 const TABS = Object.entries(PAGES).filter(([, p]) => p.tab);
 const SVG = "http://www.w3.org/2000/svg";
@@ -1034,8 +1042,14 @@ const mailboxNote = (email, what, then = "") =>
     `Te mandamos un enlace a ${email} para ${what}. Ábrelo desde ese correo; vale 1 hora.${then}`);
 
 // What every way of signing in does next: tie this phone's deals to the account, then go where the person was.
+let consentToRecord = false; // set at sign-up with the box ticked; spent right after the account exists
 async function finishSignIn() {
   sessionEnded = false;
+  if (consentToRecord) {
+    consentToRecord = false;
+    const { privacyVersion } = await getConfig();
+    if (privacyVersion) await api.acceptPrivacy(privacyVersion).catch(() => {}); // Cuenta offers the card if this fails
+  }
   await claimLocalDeals();
   const back = returnTo;
   returnTo = null;
@@ -1164,6 +1178,7 @@ function passkeyButton(label, run, err) {
 
 function entrar(id, email = "") {
   drawTabs(null);
+  consentToRecord = false;
   const mail = field("correo", "Correo", { type: "email", autocomplete: "email", inputmode: "email", value: email });
   const pass = field("clave", "Contraseña", { type: "password", autocomplete: "current-password" });
   const err = h("p", { class: "error", role: "alert" });
@@ -1202,13 +1217,19 @@ function crearCuenta(id) {
   const err = h("p", { class: "error", role: "alert" });
   const submit = h("button", { class: "btn btn-principal btn-ancho", type: "submit" }, "Crear cuenta");
   const val = (f) => f.querySelector("input").value.trim();
+  const accept = h("input", { type: "checkbox", id: "acepto-privacidad" });
+  const consent = h("label", { class: "check", for: "acepto-privacidad" }, accept,
+    h("span", {}, "Leí y acepto el ", h("a", { href: "#/privacidad", target: "_blank", rel: "noopener" }, "aviso de privacidad")));
+  const needConsent = () => new ApiError(0, "CONSENT", "Para crear tu cuenta, marca que leíste el aviso de privacidad.");
   const form = h("form", { class: "pila", novalidate: true }, name, mail, pass,
-    h("p", { class: "ayuda" }, "Mínimo 10 caracteres. Te mandamos un código al correo para confirmarlo."), err, submit);
+    h("p", { class: "ayuda" }, "Mínimo 10 caracteres. Te mandamos un código al correo para confirmarlo."), consent, err, submit);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     err.textContent = "";
     if (!val(name)) return (err.textContent = "Escribe cómo te llamas, por ejemplo “Ana”.");
+    if (!accept.checked) return (err.textContent = needConsent().message);
     submit.disabled = true;
+    consentToRecord = true;
     try {
       const { pendingId } = await api.emailRegister(val(mail), pass.querySelector("input").value, val(name));
       revisaCorreo(id, { email: val(mail), pendingId });
@@ -1219,6 +1240,8 @@ function crearCuenta(id) {
   });
   const key = passkeyButton("Crear con huella o cara", () => {
     if (!val(name)) throw new ApiError(0, "NAME", "Escribe cómo te llamas, por ejemplo “Ana”.");
+    if (!accept.checked) throw needConsent();
+    consentToRecord = true;
     return passkeys.register(val(name));
   }, err);
   show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
@@ -1423,24 +1446,51 @@ async function inicio(id) {
   const active = deals.filter((d) => !isClosed(d));
   const mine = active.filter(toca), rest = active.filter((d) => !toca(d));
   const kept = me.stats.protectedAmount;
-  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
-    h("h1", {}, `Hola, ${me.account.displayName}`),
+  const shareLabel = navigator.share ? "Compartir link" : "Copiar link";
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-4)" },
+    h("h1", { class: "saludo" }, `Hola, ${me.account.displayName}`),
     demoNotice(),
-    h("div", { class: "tarjeta-tinta pila", style: "gap:var(--esp-2)" },
-      h("span", { class: "etiqueta" }, "Protegido ahora"),
-      h("div", { class: "monto" }, formatMxn(kept)),
-      h("p", { class: "chico" }, kept === "0.00" ? "No hay dinero guardado. Cuando alguien pague, aquí lo ves." : "Tu dinero está guardado hasta que el trato se cierre.")),
+    h("div", { class: "bolsa" },
+      B.casilleros("bolsa-pat"),
+      h("div", { class: "bolsa-txt" },
+        h("span", { class: "etiqueta" }, "Protegido ahora"),
+        h("div", { class: "monto" }, formatMxn(kept)),
+        h("p", { class: "chico" }, kept === "0.00" ? "No hay dinero guardado. Cuando alguien pague, aquí lo ves." : "Tu dinero está guardado hasta que el trato se cierre.")),
+      B.candado("custodia", "bolsa-k"),
+      kept === "0.00" ? null : B.sticker("En custodia", "s-custodia2")),
+    h("div", { class: "losas" },
+      h("a", { class: "losa losa-crear", href: "#/nuevo" },
+        B.sobreimpresion("o3"), B.objeto("guitarra", "obj"),
+        h("b", {}, "Crear trato"), h("span", { class: "chico" }, "Vende en menos de dos minutos")),
+      h("a", { class: "losa losa-hist", href: "#/historial" },
+        B.candado("esperando", "obj"),
+        h("b", {}, "Historial"), h("span", { class: "chico" }, "Tus tratos cerrados"))),
     h("div", { class: "pila" },
       h("h2", {}, "Te toca a ti"),
       mine.length
         ? listOf(mine.map((d) => toca(d) === SHARE
-            ? withHide(d, h("div", { class: "pila" }, dealRow(d, SHARE), shareButton(inviteLink(d.dealId, sessions.get(d.dealId).invite), navigator.share ? "Compartir link" : "Copiar link")))
-            : withHide(d, dealRow(d, toca(d)))))
+            ? withHide(d, h("div", { class: "pila" }, tile(d, SHARE, true), shareButton(inviteLink(d.dealId, sessions.get(d.dealId).invite), shareLabel)))
+            : withHide(d, tile(d, toca(d), true))))
         : h("p", { class: "aviso aviso-custodia" }, "Nada pendiente. Cuando te toque algo, aparece aquí.")),
-    rest.length ? h("div", { class: "pila" }, h("h2", {}, "En marcha"), listOf(rest.map((d) => withHide(d, dealRow(d, WAITING[d.state]))))) : null,
+    rest.length ? h("div", { class: "pila" }, h("h2", {}, "En marcha"), listOf(rest.map((d) => withHide(d, tile(d, WAITING[d.state]))))) : null,
     deals.length ? null : steps(),
     deals.length ? null : h("a", { class: "btn btn-principal btn-ancho", href: "#/nuevo" }, "Crear trato")));
 }
+
+// An Inicio row: the deal in an arch window, pink when you buy and blue when you sell. `urgent` bolds the note.
+const FACE_OF = { disputa: "esperando" };
+const tile = (d, note, urgent = false) => {
+  const [, , faceName] = look(d.status);
+  const buying = d.role === "BUYER";
+  return h("a", { class: `trato trato-fila ${buying ? "t-compra" : "t-vende"}`, href: `#/trato/${d.dealId}` },
+    h("div", { class: `arco-foto ${buying ? "" : "azul-b"}`.trim(), "aria-hidden": "true" }, B.candado(FACE_OF[faceName] ?? faceName)),
+    h("div", { class: "crece" },
+      h("div", { class: "titulo" }, d.title),
+      h("div", { class: "mono suave" }, buying ? "TÚ COMPRAS" : "TÚ VENDES"),
+      note ? h(urgent ? "b" : "div", { class: urgent ? "toca" : "chico" }, note) : null,
+      h("div", { class: "estado" }, badge(d.status))),
+    h("div", { class: "der" }, h("div", { class: "precio" }, formatMxn(d.amount))));
+};
 
 // No account: the deals this browser holds tokens for, as before, plus a way in.
 // Hidden deals live in this browser only: `hiddenAt` and `hiddenAtVersion` per deal, and a deal that moved on comes back.
@@ -1636,7 +1686,7 @@ function addEmailCard(me, change = false) {
       confirm.disabled = false;
     }
   });
-  return h("div", { class: change ? "pila" : "tarjeta pila" }, change ? null : h("h2", {}, "Correo y contraseña"), form, step, err, sent, change ? cancel : null);
+  return h("div", { class: "pila" }, change ? null : h("h3", {}, "Correo y contraseña"), form, step, err, sent, change ? cancel : null);
 }
 
 // The link mailed to the current address: removes the email, or sends the code to the new one.
@@ -1674,7 +1724,8 @@ async function cuenta(id) {
   } catch (e) {
     return pageError(id, e);
   }
-  const name = h("input", { id: "nombre", maxlength: "40", value: me.account.displayName, autocomplete: "name" });
+  const config = await getConfig();
+  const name = h("input", { id: "nombre", maxlength: "40", value: me.account.displayName, autocomplete: "nickname" });
   const save = h("button", { class: "btn btn-ancho", type: "submit" }, "Guardar nombre");
   const form = h("form", { class: "pila", novalidate: true },
     h("div", { class: "campo" }, h("label", { for: "nombre" }, "Tu nombre"), name), save);
@@ -1722,7 +1773,7 @@ async function cuenta(id) {
   const confirmed = me.account.emailAt ? `Confirmado el ${new Date(me.account.emailAt).toLocaleDateString("es-MX")}` : "Confirmado";
   const mailStep = h("div", { class: "pila" });
   const mailCard = me.account.email
-    ? h("div", { class: "tarjeta pila" }, h("h2", {}, "Correo y contraseña"),
+    ? h("div", { class: "pila" }, h("h3", {}, "Correo y contraseña"),
         h("ul", { class: "movimientos" }, h("li", {}, h("span", {}, me.account.email), h("span", { class: "suave" }, confirmed))),
         h("div", { style: "display:flex;gap:var(--esp-6)" }, changeMail,
           !me.account.canRemoveEmail ? null : removeButton("Quitar correo", (proof) => api.removeEmail(proof), "Listo. Quitamos tu correo, su contraseña y los accesos agregados después de él, y cerramos tu sesión en los demás teléfonos.", mailStep)),
@@ -1741,38 +1792,221 @@ async function cuenta(id) {
   });
   const done = deals.filter((d) => d.status === "RELEASED" && !d.disputed).length;
   const help = (q, a) => h("details", { class: "pregunta" }, h("summary", {}, q), h("p", { class: "chico" }, a));
-  show(id, h("section", { class: "pila", style: "gap:var(--esp-6)" },
-    h("h1", {}, "Cuenta"),
-    h("div", { class: "tarjeta pila" }, form),
-    h("div", { class: "tarjeta pila", style: "gap:var(--esp-2)" },
-      h("span", { class: "etiqueta suave" }, "Tu reputación"),
-      h("div", { class: "monto", id: "reputacion" }, String(done)),
-      h("p", { class: "chico" }, done === 1 ? "trato cerrado sin disputa" : "tratos cerrados sin disputa")),
-    me.account.mediator
-      ? h("div", { class: "tarjeta pila" },
-          h("h2", {}, "Mediación"),
-          h("p", { class: "chico" }, "Eres parte del equipo que decide las disputas."),
-          h("a", { class: "btn btn-ancho", id: "ir-mediacion", href: "#/mediacion" }, "Abrir Mediación"))
-      : null,
-    mailCard,
-    h("div", { class: "tarjeta pila" },
-      h("h2", {}, "Accesos con huella"),
-      h("p", { class: "chico" }, "Si ves un acceso que no reconoces, quítalo. Cambiar tu contraseña por correo quita los que se agregaron después de ese correo."),
-      h("ul", { class: "movimientos" }, devices.map((c, i) => {
-        const step = h("div", { class: "pila" });
-        return h("li", { class: "pila" }, h("div", { style: "display:flex;justify-content:space-between;gap:var(--esp-4)" },
-          h("span", {}, `Acceso ${i + 1}`), h("span", { class: "suave" }, since(c)),
-          removeButton("Quitar", (proof) => api.removeDevice(c.id, proof), "Listo. Quitamos ese acceso y cerramos tu sesión en los demás teléfonos.", step)), step);
-      })),
-      passkeysSupported() ? addPhone : h("p", { class: "chico suave" }, "Este navegador no puede agregar accesos.")),
-    h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Dinero simulado. "),
-      "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie."),
-    h("div", { class: "pila" }, h("h2", {}, "Ayuda"),
-      h("button", { class: "btn btn-ancho", type: "button", id: "ver-recorrido", onClick: () => { tourBack = "#/cuenta"; go("#/recorrido"); } }, "Ver el recorrido otra vez"),
-      help("¿Quién puede ver mi trato?", "Solo quien vende, quien compra y las cuentas ligadas a ellos. Una invitación sirve una sola vez."),
-      help("¿Y si cambio de teléfono?", "Entra con “Iniciar sesión”, con tu correo y contraseña o con tu huella. Tus tratos te siguen a cualquier teléfono."),
-      help("¿Cuándo regresa mi dinero?", "Si no se ven antes del plazo, el dinero regresa completo a quien compra.")),
+  const stale = Boolean(config.privacyVersion) && me.profile.privacy?.version !== config.privacyVersion;
+  show(id, h("section", { class: "pila", style: "gap:var(--esp-4)" },
+    h("div", { class: "perfil-cab" },
+      h("div", { class: "arco-foto grande", "aria-hidden": "true" }, B.candado("logo")),
+      h("div", { class: "crece" },
+        h("h1", {}, me.account.displayName),
+        h("span", { class: "sticker rep etiqueta", id: "reputacion-etiqueta" }, `${done} ${done === 1 ? "trato sin disputa" : "tratos sin disputa"}`))),
+    stale ? privacyCard(me, config.privacyVersion) : null,
+    h("div", { class: "acordeon" },
+      section("perfil", ICONS.persona, "i-rosa", "Perfil", "Tu nombre, tu celular y tu CLABE",
+        h("div", { class: "pila" }, form), profileBlock(me, config.privacyVersion)),
+      section("seguridad", ICONS.candado, "i-azul", "Seguridad y acceso", "Correo, contraseña y huella",
+        mailCard,
+        h("h3", {}, "Accesos con huella"),
+        h("p", { class: "chico suave" }, "Si ves un acceso que no reconoces, quítalo. Cambiar tu contraseña por correo quita los que se agregaron después de ese correo."),
+        h("ul", { class: "movimientos" }, devices.map((c, i) => {
+          const step = h("div", { class: "pila" });
+          return h("li", { class: "pila" }, h("div", { style: "display:flex;justify-content:space-between;gap:var(--esp-4)" },
+            h("span", {}, `Acceso ${i + 1}`), h("span", { class: "suave" }, since(c)),
+            removeButton("Quitar", (proof) => api.removeDevice(c.id, proof), "Listo. Quitamos ese acceso y cerramos tu sesión en los demás teléfonos.", step)), step);
+        })),
+        passkeysSupported() ? addPhone : h("p", { class: "chico suave" }, "Este navegador no puede agregar accesos.")),
+      section("tratos", ICONS.hoja, "i-trato", "Tratos", "Tu reputación y tu historial",
+        h("span", { class: "etiqueta suave" }, "Tu reputación"),
+        h("div", { class: "monto", id: "reputacion" }, String(done)),
+        h("p", { class: "chico" }, done === 1 ? "trato cerrado sin disputa" : "tratos cerrados sin disputa"),
+        h("a", { class: "btn btn-ancho", href: "#/historial" }, "Ver historial"),
+        hiddenDeals()),
+      section("avisos", ICONS.campana, "i-nar", "Avisos", "Lo que te llega y a dónde",
+        me.account.email
+          ? h("p", { class: "chico", id: "avisos-correo" }, `Te escribimos a ${me.account.email} cuando te toca actuar en un trato, cuando entra un pago y cuando cambia tu acceso o tu CLABE. Por ahora no hay avisos que apagar.`)
+          : h("p", { class: "chico", id: "avisos-correo" }, "Tu cuenta no tiene correo, así que no te mandamos avisos. Agrega uno en Seguridad y acceso para recibirlos."),
+        h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Dinero simulado. "),
+          "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie.")),
+      me.account.mediator
+        ? section("mediacion", ICONS.balanza, "i-trato", "Mediación", "Solo para mediadores",
+            h("p", { class: "chico" }, "Eres parte del equipo que decide las disputas."),
+            h("a", { class: "btn btn-ancho", id: "ir-mediacion", href: "#/mediacion" }, "Abrir Mediación"))
+        : null,
+      section("ayuda", ICONS.ayuda, "i-amar", "Ayuda y legal", "Dudas, recorrido y privacidad",
+        h("button", { class: "btn btn-ancho", type: "button", id: "ver-recorrido", onClick: () => { tourBack = "#/cuenta"; go("#/recorrido"); } }, "Ver el recorrido otra vez"),
+        h("a", { class: "btn btn-ancho", id: "ir-privacidad", href: "#/privacidad" }, "Aviso de privacidad"),
+        h("div", { class: "pila" }, h("h3", {}, "Cómo funciona"),
+          help("¿Quién puede ver mi trato?", "Solo quien vende, quien compra y las cuentas ligadas a ellos. Una invitación sirve una sola vez."),
+          help("¿Y si cambio de teléfono?", "Entra con “Iniciar sesión”, con tu correo y contraseña o con tu huella. Tus tratos te siguen a cualquier teléfono."),
+          help("¿Cuándo regresa mi dinero?", "Si no se ven antes del plazo, el dinero regresa completo a quien compra.")))),
     out));
+}
+
+const ICONS = {
+  persona: "M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7M12 4a4 4 0 100 8 4 4 0 000-8z",
+  candado: "M7 11V8a5 5 0 0110 0v3M5 11h14v9H5z",
+  hoja: "M6 3h9l4 4v14H6zM9 12h7M9 16h7",
+  campana: "M6 17v-6a6 6 0 0112 0v6l2 2H4zM10 21h4",
+  balanza: "M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z",
+  ayuda: "M12 3a9 9 0 100 18 9 9 0 000-18zM9.5 9.5a2.5 2.5 0 112.5 2.5V14M12 17v.5",
+};
+
+// Cuenta opens and closes by sections, like a settings list. What is open survives a repaint of the page, not a visit elsewhere.
+const openSections = new Set();
+function section(key, icon, color, title, subtitle, ...body) {
+  const box = h("details", { class: "sec", "data-sec": key },
+    h("summary", {}, h("span", { class: `ico ${color}` }, B.icono(icon)), h("span", { class: "t" }, h("b", {}, title), h("small", {}, subtitle))),
+    h("div", { class: "dentro pila" }, ...body));
+  box.open = openSections.has(key);
+  box.addEventListener("toggle", () => (box.open ? openSections.add(key) : openSections.delete(key)));
+  return box;
+}
+
+const whenOf = (ms) => new Date(ms).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" });
+const failure = (e) => (e instanceof ApiError ? explain(e) : passkeyMessage(e));
+
+// A passkey account that has not accepted the current notice, or an older account that never did.
+function privacyCard(me, version) {
+  const err = h("p", { class: "error", role: "alert" });
+  const accept = h("button", { class: "btn btn-principal btn-ancho", type: "button", id: "aceptar-privacidad" }, "Aceptar el aviso");
+  accept.addEventListener("click", async () => {
+    err.textContent = "";
+    accept.disabled = true;
+    try {
+      await api.acceptPrivacy(version);
+      toast("Listo, quedó registrado que aceptaste el aviso.");
+      route();
+    } catch (e) {
+      err.textContent = failure(e);
+      accept.disabled = false;
+    }
+  });
+  return h("div", { class: "tarjeta pila", id: "tarjeta-privacidad" },
+    h("h2", {}, me.profile.privacy ? "Cambió el aviso de privacidad" : "Falta tu aviso de privacidad"),
+    h("p", { class: "chico" }, "Es corto y dice qué datos guardamos y para qué. Léelo y, si estás de acuerdo, acéptalo. Puedes seguir usando la app mientras tanto."),
+    h("a", { class: "btn btn-ancho", href: "#/privacidad" }, "Leer el aviso"), err, accept);
+}
+
+// Perfil: legal name, phone (never verified), payout CLABE as its bank and last 4 digits, and the notice's status.
+function profileBlock(me, version) {
+  const { profile } = me;
+  const legal = field("nombre-legal", "Nombre completo (como en tu identificación)", { maxlength: "120", value: profile.legalName ?? "", autocomplete: "name" });
+  const phone = field("telefono", "Celular (10 números)", { type: "tel", inputmode: "tel", value: profile.phone?.number ?? "", autocomplete: "tel-national" });
+  const err = h("p", { class: "error", role: "alert" });
+  const save = h("button", { class: "btn btn-ancho", type: "submit" }, "Guardar mis datos");
+  const val = (f) => f.querySelector("input").value.trim();
+  const form = h("form", { class: "pila", novalidate: true }, legal, phone,
+    h("p", { class: "chico suave", id: "telefono-estado" }, profile.phone ? "Celular sin verificar. Lo guardamos tal cual lo escribiste." : "Es opcional. No lo verificamos todavía."),
+    err, save);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    err.textContent = "";
+    if (!val(legal)) return (err.textContent = "Escribe tu nombre completo, como aparece en tu identificación.");
+    save.disabled = true;
+    try {
+      await api.setProfile(val(legal), val(phone));
+      toast("Listo, guardamos tus datos.");
+      route();
+    } catch (ex) {
+      err.textContent = failure(ex);
+      save.disabled = false;
+    }
+  });
+
+  const clabeBox = h("div", { class: "pila" });
+  const done = (text) => { toast(text); route(); };
+  const idle = () => {
+    const change = h("button", { class: "btn btn-ancho", type: "button", id: "clabe-editar" }, profile.clabe ? "Cambiar CLABE" : "Agregar CLABE");
+    change.addEventListener("click", ask);
+    const drop = profile.clabe ? h("button", { class: "enlace", type: "button", id: "clabe-quitar" }, "Quitar CLABE") : null;
+    drop?.addEventListener("click", () => {
+      drop.disabled = true;
+      clabeBox.append(proofPanel(me, "Quitar CLABE", async (proof) => {
+        await api.removePayout(proof);
+        done("Listo, quitamos tu CLABE.");
+      }));
+    });
+    clabeBox.replaceChildren(...[
+      profile.clabe
+        ? h("p", { id: "clabe-actual" }, h("b", {}, profile.clabe.bank), ` · termina en ${profile.clabe.last4}`)
+        : h("p", { class: "chico suave", id: "clabe-actual" }, "Todavía no guardas una CLABE para cobrar."),
+      change, drop].filter(Boolean));
+  };
+  const ask = () => {
+    const clabe = field("clabe", "CLABE de 18 números", { inputmode: "numeric", maxlength: "22", autocomplete: "off" });
+    const step = h("div", { class: "pila" });
+    const next = h("button", { class: "btn btn-ancho", type: "submit" }, "Continuar");
+    const cancel = h("button", { class: "enlace", type: "button" }, "Cancelar");
+    cancel.addEventListener("click", idle);
+    const form2 = h("form", { class: "pila", novalidate: true }, clabe,
+      h("p", { class: "chico suave" }, "Aquí te depositamos cuando vendes. Solo guardamos el banco y los últimos 4 números a la vista, y te pedimos tu contraseña o tu huella para cambiarla."), next, cancel);
+    form2.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const digits = val(clabe).replace(/[\s-]/g, "");
+      if (!digits) return step.replaceChildren(h("p", { class: "error", role: "alert" }, "Escribe tu CLABE: son 18 números."));
+      next.hidden = true;
+      step.replaceChildren(proofPanel(me, "Guardar CLABE", async (proof) => {
+        await api.setPayout(val(clabe).replace(/[\s-]/g, ""), proof);
+        done(profile.clabe ? "Listo, cambiamos tu CLABE." : "Listo, guardamos tu CLABE.");
+      }));
+    });
+    clabeBox.replaceChildren(form2, step);
+    clabe.querySelector("input").focus();
+  };
+  idle();
+
+  const notice = noticeStatus(profile, version);
+  return h("div", { class: "pila" },
+    h("h3", {}, "Datos para cobrar y para tu contrato"), form,
+    h("h3", {}, "CLABE para cobrar"), clabeBox,
+    h("h3", {}, "Aviso de privacidad"),
+    h("p", { class: "chico", id: "privacidad-estado" }, notice),
+    h("a", { class: "enlace", href: "#/privacidad" }, "Leer el aviso"));
+}
+const noticeStatus = (profile, version) =>
+  profile.privacy
+    ? `Aceptado el ${whenOf(profile.privacy.at)} (versión ${profile.privacy.version})${version && profile.privacy.version !== version ? ". Cambió: acepta la versión nueva." : "."}`
+    : "Todavía no lo aceptas.";
+
+// ---- Aviso de privacidad ----
+// A simplified notice under the 2025 Ley Federal de Protección de Datos Personales en Posesión de los Particulares
+// (arts. 14 a 16). The version and the contact come from config.json, so a deploy can change them without this file.
+async function privacidad(id) {
+  const { privacyVersion, contactEmail } = await getConfig();
+  const item = (...text) => h("li", {}, ...text);
+  show(id, h("article", { class: "pila aviso-privacidad", style: "gap:var(--esp-4)" },
+    h("a", { class: "enlace", style: "align-self:flex-start", href: account.signedIn() ? "#/cuenta" : "#/bienvenida" }, "Volver"),
+    h("h1", {}, "Aviso de privacidad"),
+    privacyVersion ? h("p", { class: "etiqueta suave", id: "privacidad-version" }, `Versión ${privacyVersion}`) : null,
+    h("p", { class: "linea-1" }, "Versión corta, en palabras simples, conforme a los artículos 14 a 16 de la Ley Federal de Protección de Datos Personales en Posesión de los Particulares (2025)."),
+    h("h2", {}, "Quién es responsable"),
+    h("p", {}, "Equipo TratoSeguro CoDi, proyecto académico."),
+    contactEmail ? h("p", { id: "privacidad-contacto" }, "Escríbenos a ", h("a", { href: `mailto:${contactEmail}` }, contactEmail), "."): null,
+    h("h2", {}, "Qué datos guardamos"),
+    h("ul", { class: "vinetas" },
+      item("Tu nombre para mostrar y tu correo."),
+      item("Tu celular y tu nombre completo, si los escribes en Cuenta."),
+      item("Tu CLABE para cobrar, si la agregas. En pantalla solo ves el banco y los últimos 4 números."),
+      item("Las llaves públicas de tus accesos con huella o cara. Nunca tu huella ni tu cara."),
+      item("Los datos de tus tratos: título, precio, quién participa, firmas, pagos y movimientos."),
+      item("Las fotos del artículo que subes."),
+      item("Al firmar un contrato: el nombre que escribes, tu dirección IP y el dispositivo desde el que firmas.")),
+    h("h2", {}, "Para qué los usamos"),
+    h("ul", { class: "vinetas" },
+      item("Para crear y operar tus tratos y cuidar el dinero en custodia."),
+      item("Para que tengas cuenta, entres con seguridad y recuperes tu acceso."),
+      item("Para avisarte por correo de lo que pasa en tus tratos."),
+      item("Para depositarte cuando vendes, si guardaste una CLABE."),
+      item("Para revisar una disputa con las fotos, las firmas y los movimientos del trato.")),
+    h("p", { class: "chico suave" }, "No usamos tus datos para publicidad ni los vendemos."),
+    h("h2", {}, "Con quién los compartimos"),
+    h("p", {}, "Hoy con nadie: no transferimos tus datos a terceros. Si una operación real requiere un socio regulado, lo nombraremos aquí antes de compartir cualquier dato, y te pediremos aceptar de nuevo."),
+    h("h2", {}, "Cómo ejercer tus derechos ARCO"),
+    h("p", {}, "Tienes derecho a acceder a tus datos, rectificarlos, cancelarlos u oponerte a su uso. Puedes corregir tu nombre, celular y CLABE tú mismo en Cuenta, en Perfil."),
+    contactEmail
+      ? h("p", {}, "Para lo demás, escribe a ", h("a", { href: `mailto:${contactEmail}` }, contactEmail), " desde el correo de tu cuenta, di qué derecho quieres ejercer y qué dato es. Respondemos en un plazo máximo de 20 días hábiles.")
+      : h("p", {}, "Para lo demás, pídelo al equipo del proyecto desde el correo de tu cuenta, diciendo qué derecho quieres ejercer y qué dato es."),
+    h("h2", {}, "Cómo te avisamos de cambios"),
+    h("p", {}, "Si cambia este aviso, sube su versión y la app te muestra un aviso en Cuenta para que lo leas y lo aceptes otra vez. Mientras tanto puedes seguir usando la app.")));
 }
 
 // Offered to a buyer who joined from an invite without an account.
@@ -2082,7 +2316,8 @@ async function route() {
   }
   const key = hash.replace(/^\//, "");
   const page = Object.hasOwn(PAGES, key) ? key : "";
-  drawTabs(page);
+  if (page !== "cuenta") openSections.clear();
+  drawTabs(page === "privacidad" && !account.signedIn() ? null : page);
   return PAGES[page].render(stamp);
 }
 window.addEventListener("hashchange", () => { route(); app.focus(); });

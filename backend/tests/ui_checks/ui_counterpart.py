@@ -33,6 +33,7 @@ def seller_with_account(c: Ctx) -> Page:
     page.goto(c.server.base)
     page.get_by_role("button", name="Crear cuenta", exact=True).click()
     page.fill("#nombre", "Vendedora")
+    page.check("#acepto-privacidad")
     page.get_by_role("button", name="Crear con huella o cara").click()
     leave_tour(page)
     expect(page.get_by_role("heading", name="Hola, Vendedora")).to_be_visible()

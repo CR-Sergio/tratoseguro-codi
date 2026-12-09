@@ -267,3 +267,60 @@ body.en-recorrido > .barra { display: none; }
   border: 0; background: var(--papel-hundido); color: var(--tinta); display: grid; place-items: center; cursor: pointer; }
 .cerrar svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
 @media (max-width: 380px) { .bienvenida .cartel { font-size: 40px; } .tres li { padding: var(--esp-2); } }
+
+/* ---- direction B on Inicio and Cuenta: the bolsa, the tiles, the deal arches, the settings list ---- */
+.saludo { font-size: 36px; line-height: 38px; letter-spacing: -.03em; font-weight: 800; }
+.bolsa { position: relative; background: var(--tinta); color: var(--sobre-tinta); border-radius: var(--radio-grande); overflow: hidden; min-height: 168px; display: flex; }
+.bolsa-txt { position: relative; z-index: 1; padding: var(--esp-6); display: flex; flex-direction: column; gap: var(--esp-2); width: 236px; max-width: 70%; }
+.bolsa-pat { position: absolute; right: 0; top: 0; width: 120px; height: 100%; }
+.bolsa-k { position: absolute; right: 22px; bottom: 14px; width: 76px; z-index: 1; }
+.bolsa .monto { font-size: 46px; }
+.bolsa .sticker { right: 14px; top: 14px; background: var(--amarillo); transform: rotate(4deg); }
+.losas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--esp-3); }
+.losa { position: relative; overflow: hidden; border-radius: var(--radio-grande); padding: var(--esp-4); min-height: 188px; display: flex; flex-direction: column;
+  justify-content: flex-end; gap: 2px; text-decoration: none; color: var(--sobre-color); border: 2px solid var(--sobre-color); }
+.losa b { font-size: 22px; line-height: 24px; font-weight: 800; letter-spacing: -.02em; position: relative; }
+.losa .chico { line-height: 18px; position: relative; }
+.losa .obj { position: absolute; width: 70px; height: 70px; right: 20px; top: 34px; transform: rotate(8deg); z-index: 1; }
+.losa .over { width: 104px; height: 104px; left: auto; right: -2px; top: 0; mix-blend-mode: normal; }
+.losa .over-azul { right: 14px; top: 4px; color: var(--amarillo); }
+.losa-crear { background: var(--azul-luz); box-shadow: var(--sombra-registro); }
+.losa-hist { background: var(--papel-elevado); color: var(--tinta); border: 1px solid var(--linea); }
+.losa-hist .obj { width: 84px; height: 84px; right: var(--esp-3); top: var(--esp-3); transform: rotate(-6deg); }
+.trato { align-items: center; padding: var(--esp-3); border-radius: var(--radio-grande); position: relative; overflow: hidden; padding-top: var(--esp-4); }
+.t-compra { background: var(--rosa-velo); border-color: var(--rosa); }
+.t-vende { background: var(--azul-velo); border-color: var(--azul); }
+.trato .titulo { font-weight: 700; font-size: 16px; line-height: 20px; white-space: normal; }
+.trato .toca { display: block; margin-top: var(--esp-1); font-size: 15px; }
+.trato .estado { margin-top: var(--esp-1); }
+.trato .der { display: flex; flex-direction: column; align-items: flex-end; gap: var(--esp-1); }
+.trato .precio { font-size: 22px; line-height: 24px; font-weight: 800; letter-spacing: -.03em; }
+.arco-foto { flex: none; width: 64px; height: 76px; background: var(--papel-elevado); border: 3px solid var(--rosa); border-bottom: 0;
+  border-radius: 32px 32px 0 0; display: grid; place-items: end center; align-self: flex-end; margin-bottom: calc(-1 * var(--esp-3)); padding-bottom: 6px; transform: rotate(-4deg); }
+.arco-foto svg { width: 40px; }
+.arco-foto.azul-b { border-color: var(--azul); transform: rotate(4deg); }
+.arco-foto.grande { width: 92px; height: 104px; border-radius: 46px 46px 0 0; margin-bottom: 0; background: var(--azul-velo); place-items: center; padding: 0; }
+.arco-foto.grande svg { width: 56px; }
+.perfil-cab { display: flex; gap: var(--esp-4); align-items: flex-end; padding-top: var(--esp-2); }
+.perfil-cab .crece { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--esp-2); }
+.perfil-cab h1 { font-size: 30px; line-height: 32px; font-weight: 800; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.sticker.rep { position: static; background: var(--amarillo); transform: rotate(-3deg); }
+.acordeon { display: flex; flex-direction: column; gap: var(--esp-2); }
+.sec { background: var(--papel-elevado); border: 1px solid var(--linea); border-radius: var(--radio-grande); }
+.sec[open] { border: 2px solid var(--linea-fuerte); box-shadow: var(--sombra-registro); }
+.sec > summary { list-style: none; display: flex; align-items: center; gap: var(--esp-3); min-height: 64px; padding: var(--esp-2) var(--esp-4) var(--esp-2) var(--esp-3); cursor: pointer; }
+.sec > summary::-webkit-details-marker { display: none; }
+.sec > summary::after { content: ""; flex: none; width: 9px; height: 9px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); margin-left: auto; }
+.sec[open] > summary::after { transform: rotate(-135deg); }
+.sec .t { display: flex; flex-direction: column; min-width: 0; }
+.sec .t b { font-size: 17px; line-height: 22px; font-weight: 700; }
+.sec .t small { font-size: 13px; line-height: 16px; color: var(--tinta-suave); }
+.ico { flex: none; width: 44px; height: 44px; border-radius: var(--radio-medio); display: grid; place-items: center; color: var(--sobre-color); }
+.ico svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.i-rosa { background: var(--rosa); } .i-azul { background: var(--azul-luz); } .i-amar { background: var(--amarillo); }
+.i-trato { background: var(--trato-velo); color: var(--trato); } .i-nar { background: var(--naranja-velo); color: var(--naranja-texto); }
+.dentro { padding: 0 var(--esp-4) var(--esp-4); }
+.dentro h3 { font-size: 16px; line-height: 22px; font-weight: 700; margin-top: var(--esp-2); }
+.aviso-privacidad h2 { font-size: 20px; line-height: 26px; margin-top: var(--esp-2); }
+.aviso-privacidad p, .aviso-privacidad li { font-size: 16px; line-height: 24px; }
+.vinetas { margin: 0; padding-left: var(--esp-6); display: flex; flex-direction: column; gap: var(--esp-2); }

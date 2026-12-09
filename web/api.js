@@ -5,7 +5,7 @@ const KEY = "tratoseguro:v1";
 const config = fetch("config.json", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
   .catch(() => ({}))
-  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true, disputes: c.disputes === true, maxAmount: typeof c.maxAmount === "string" ? c.maxAmount : null }));
+  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true, disputes: c.disputes === true, maxAmount: typeof c.maxAmount === "string" ? c.maxAmount : null, privacyVersion: typeof c.privacyVersion === "string" ? c.privacyVersion : null, contactEmail: typeof c.contactEmail === "string" ? c.contactEmail : null }));
 
 export const getConfig = () => config;
 
@@ -160,6 +160,10 @@ export const api = {
   mediationList: () => call("GET", "/mediation/disputes"),
   mediationCase: (dealId) => call("GET", `/mediation/disputes/${checked(dealId)}`),
   rule: (dealId, outcome, note, proof) => call("POST", `/mediation/disputes/${checked(dealId)}/rule`, { body: { outcome, note, proof } }),
+  setProfile: (legalName, phone) => call("PATCH", "/me/profile", { body: { legalName, phone } }),
+  setPayout: (clabe, proof) => call("PUT", "/me/payout", { body: { clabe, proof } }),
+  removePayout: (proof) => call("DELETE", "/me/payout", { body: { proof } }),
+  acceptPrivacy: (version) => call("POST", "/me/privacy", { body: { version } }),
   tourDone: () => call("POST", "/me/tour", { body: { done: true } }),
   rename: (displayName) => call("POST", "/me", { body: { displayName } }),
   myDeals: (hidden = false) => call("GET", hidden ? "/me/deals?hidden=1" : "/me/deals"),

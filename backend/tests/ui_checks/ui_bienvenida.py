@@ -9,7 +9,7 @@ from pathlib import Path
 
 os.environ.setdefault("OUT", str(Path(__file__).resolve().parents[3] / ".agents/runs/F-34-ui"))
 
-from harness import Ctx, create_deal, guest, run, session
+from harness import Ctx, create_deal, guest, open_section, run, session
 from playwright.sync_api import BrowserContext, Page, expect
 
 PASSWORD = "una-clave-larga-42"
@@ -35,6 +35,7 @@ def sign_up(c: Ctx, page: Page, name: str, email: str) -> None:
     page.fill("#nombre", name)
     page.fill("#correo", email)
     page.fill("#clave", PASSWORD)
+    page.check("#acepto-privacidad")
     button(page, "Crear cuenta").click()
     expect(heading(page, "Revisa tu correo")).to_be_visible()
     boxes = page.locator("input[inputmode=numeric]")
@@ -205,11 +206,12 @@ def checks(c: Ctx) -> dict:
     def ver_el_recorrido_otra_vez() -> str | None:
         p = state["other"]
         p.goto(c.server.base + "/#/cuenta")
+        open_section(p, "ayuda")
         button(p, "Ver el recorrido otra vez").click()
         tour_is_showing(p)
         button(p, "Saltar").click()
         button(p, "Ahora no").click()
-        expect(heading(p, "Cuenta")).to_be_visible()
+        expect(p.locator("#reputacion-etiqueta")).to_be_visible()
         return None
 
     return {
