@@ -126,12 +126,27 @@ def guest(c: Ctx, page: Page) -> None:
     expect(page.locator("#tabs")).to_be_visible()
 
 
+def leave_tour(page: Page) -> None:
+    """A new account starts in the tour: skip it and ask never to see it again, so the check can go on to Inicio."""
+    page.get_by_role("button", name="Saltar").click()
+    page.get_by_role("button", name="No volver a repetir").click()
+
+
+def open_section(page: Page, key: str) -> None:
+    """Cuenta is a list of closed sections (perfil, seguridad, tratos, avisos, mediacion, ayuda): open one to use it."""
+    section = page.locator(f'details[data-sec="{key}"]')
+    expect(section).to_be_visible()
+    if section.get_attribute("open") is None:
+        section.locator(":scope > summary").click()
+    expect(section).to_have_attribute("open", "")
+
+
 def stored(page: Page) -> dict:
     return json.loads(page.evaluate("localStorage.getItem('tratoseguro:v1') || '{}'")).get("deals", {})
 
 
 def create_deal(c: Ctx, page: Page, title: str = "Bici rodada 29", amount: str = "1500") -> tuple[str, dict]:
-    page.goto(c.server.base + "/#/nuevo")
+    page.goto(c.server.base + "/#/nuevo/general")
     page.fill("#titulo", title)
     page.fill("#monto", amount)
     page.get_by_role("button", name="Crear trato").click()
@@ -141,8 +156,9 @@ def create_deal(c: Ctx, page: Page, title: str = "Bici rodada 29", amount: str =
     return deal_id, stored(page)[deal_id]
 
 
-def sign(page: Page) -> None:
+def sign(page: Page, name: str = "Ana Pérez") -> None:
     page.check("#acepto")
+    page.fill("#firma-nombre", name)
     page.get_by_role("button", name="Firmar trato").click()
 
 

@@ -5,16 +5,18 @@ const KEY = "tratoseguro:v1";
 const config = fetch("config.json", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : {}))
   .catch(() => ({}))
-  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true, disputes: c.disputes === true, maxAmount: typeof c.maxAmount === "string" ? c.maxAmount : null }));
+  .then((c) => ({ apiUrl: c.apiUrl ?? "", dev: c.dev === true, demo: c.demo === true, disputes: c.disputes === true, maxAmount: typeof c.maxAmount === "string" ? c.maxAmount : null, privacyVersion: typeof c.privacyVersion === "string" ? c.privacyVersion : null, contactEmail: typeof c.contactEmail === "string" ? c.contactEmail : null }));
 
 export const getConfig = () => config;
 
 export class ApiError extends Error {
-  constructor(status, code, detail, maxAmount) {
+  constructor(status, code, detail, maxAmount, fields = {}, title = null) {
     super(detail || code);
     this.status = status;
     this.code = code;
     this.maxAmount = maxAmount;
+    this.fields = fields; // FIELDS_INVALID: { key: code } for every bad field
+    this.title = title; // FIELDS_INVALID: the title's own code, when the template asks for one
   }
 }
 
@@ -57,7 +59,7 @@ async function call(method, path, { body, token } = {}) {
       account.clear(); // expired or revoked
       onSessionEnded();
     }
-    throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail, data.maxAmount);
+    throw new ApiError(r.status, data.error ?? "HTTP_" + r.status, data.detail, data.maxAmount, data.fields ?? {}, data.title ?? null);
   }
   if (data.noop) return null; // a repeated action changed nothing; the caller re-reads the deal
   if (typeof data.device === "string") device.save(data.device);
@@ -145,11 +147,12 @@ const device = {
 
 // ---- API ----
 export const api = {
-  create: (title, amount, photos = []) => call("POST", "/deals", { body: { title, amount, photos } }),
+  templates: () => call("GET", "/deals/templates"),
+  create: (body) => call("POST", "/deals", { body }),
   uploadPhoto: (data) => call("POST", "/photos", { body: { data } }), // base64 JPEG -> { sha256 }
   join: (dealId, invite, token) => call("POST", dealPath(dealId, "/join"), { token, body: { invite } }),
   get: (dealId, token) => call("GET", dealPath(dealId), { token }),
-  sign: (dealId, token, termsHash) => call("POST", dealPath(dealId, "/sign"), { token, body: { termsHash } }),
+  sign: (dealId, token, termsHash, name) => call("POST", dealPath(dealId, "/sign"), { token, body: { termsHash, agreed: true, name } }),
   cancel: (dealId, token) => call("POST", dealPath(dealId, "/cancel"), { token, body: {} }),
   dispute: (dealId, token, statement, photos) => call("POST", dealPath(dealId, "/dispute"), { token, body: { statement, photos } }),
   evidence: (dealId, token, statement, photos) => call("POST", dealPath(dealId, "/evidence"), { token, body: { statement, photos } }),
@@ -160,6 +163,11 @@ export const api = {
   mediationList: () => call("GET", "/mediation/disputes"),
   mediationCase: (dealId) => call("GET", `/mediation/disputes/${checked(dealId)}`),
   rule: (dealId, outcome, note, proof) => call("POST", `/mediation/disputes/${checked(dealId)}/rule`, { body: { outcome, note, proof } }),
+  setProfile: (legalName, phone) => call("PATCH", "/me/profile", { body: { legalName, phone } }),
+  setPayout: (clabe, proof) => call("PUT", "/me/payout", { body: { clabe, proof } }),
+  removePayout: (proof) => call("DELETE", "/me/payout", { body: { proof } }),
+  acceptPrivacy: (version) => call("POST", "/me/privacy", { body: { version } }),
+  tourDone: () => call("POST", "/me/tour", { body: { done: true } }),
   rename: (displayName) => call("POST", "/me", { body: { displayName } }),
   myDeals: (hidden = false) => call("GET", hidden ? "/me/deals?hidden=1" : "/me/deals"),
   hideDeal: (dealId) => call("POST", `/me/deals/${checked(dealId)}/hide`, { body: {} }),

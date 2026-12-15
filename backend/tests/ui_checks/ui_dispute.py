@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("OUT", str(Path(__file__).resolve().parents[3] / ".agents/runs/F-32-ui"))
-from harness import Ctx, Server, run, session
+from harness import Ctx, Server, open_section, run, session
 from playwright.sync_api import Page, expect
 from ui_counterpart import seller_with_account
 from ui_dispute_party import REPLY, SERVER, STATEMENT, answer, funded, report
@@ -80,12 +80,13 @@ def main() -> int:
             mediator = seller_with_account(c)
             pin_mediator(c, mediator)
             seller.goto(c.server.base + "/#/cuenta")
-            expect(seller.get_by_role("heading", name="Cuenta")).to_be_visible()
+            expect(seller.locator("#reputacion-etiqueta")).to_be_visible()
             if seller.locator("#ir-mediacion").count():
                 return "Cuenta offers Mediación to an account that is not a mediator"
 
             mediator.goto(c.server.base + "/#/cuenta")
             mediator.reload()
+            open_section(mediator, "mediacion")
             expect(mediator.locator("#ir-mediacion")).to_be_visible()
             c.shot(mediator, "01-cuenta-with-mediacion")
             mediator.locator("#ir-mediacion").click()
@@ -144,6 +145,7 @@ def main() -> int:
             c.shot(buyer, "08-buyer-receipt")
 
             seller.goto(c.server.base + "/#/cuenta")
+            open_section(seller, "tratos")
             expect(seller.locator("#reputacion")).to_have_text("0")
             expect(seller.get_by_text("tratos cerrados sin disputa")).to_be_visible()
             c.shot(seller, "09-seller-cuenta-zero")

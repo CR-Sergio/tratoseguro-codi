@@ -219,11 +219,28 @@ def text(page: Page, pattern: str):
     return page.get_by_text(re.compile(pattern))
 
 
+def open_section(page: Page, key: str) -> None:
+    """Cuenta is a list of closed sections (perfil, seguridad, tratos, avisos, mediacion, ayuda): open one to use it."""
+    section = page.locator(f'details[data-sec="{key}"]')
+    expect(section).to_be_visible()
+    if section.get_attribute("open") is None:
+        section.locator(":scope > summary").click()
+    expect(section).to_have_attribute("open", "")
+
+
+def leave_tour(page: Page) -> None:
+    """A new account starts in the tour: skip it and ask never to see it again, so the journey reaches Inicio."""
+    btn(page, "Saltar").click()
+    btn(page, "No volver a repetir").click()
+
+
 def sign_up_passkey(page: Page, base: str, name: str) -> None:
     page.goto(base)
     btn(page, "Crear cuenta").click()
     page.fill("#nombre", name)
+    page.check("#acepto-privacidad")
     btn(page, "Crear con huella o cara").click()
+    leave_tour(page)
     expect(page.get_by_role("heading", name=f"Hola, {name}")).to_be_visible()
 
 
@@ -233,6 +250,7 @@ def sign_up_email(run: Run, page: Page, name: str, email: str, password: str = "
     page.fill("#nombre", name)
     page.fill("#correo", email)
     page.fill("#clave", password)
+    page.check("#acepto-privacidad")
     btn(page, "Crear cuenta").click()
     expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
     code = run.server.mail_code(email)
@@ -240,6 +258,7 @@ def sign_up_email(run: Run, page: Page, name: str, email: str, password: str = "
     for i, digit in enumerate(code):
         boxes.nth(i).fill(digit)
     btn(page, "Confirmar correo").click()
+    leave_tour(page)
     expect(page.get_by_role("heading", name=f"Hola, {name}")).to_be_visible()
 
 
@@ -251,9 +270,10 @@ def submit_deal(page: Page) -> str:
     return invite
 
 
-def sign_contract(page: Page, *, last: bool = False) -> None:
-    """Tick the read box and sign. The first signer waits for the other; the last signer moves on to paying."""
+def sign_contract(page: Page, *, last: bool = False, name: str = "Ana Pérez") -> None:
+    """Tick the read box, type the name and sign. The first signer waits for the other; the last moves on to paying."""
     page.check("#acepto")
+    page.fill("#firma-nombre", name)
     btn(page, "Firmar trato").click()
     if not last:
         expect(page.get_by_text("Ya firmaste")).to_be_visible()
@@ -261,7 +281,7 @@ def sign_contract(page: Page, *, last: bool = False) -> None:
 
 def new_deal(page: Page, title: str, amount: str) -> str:
     """Nuevo trato form, filled and sent. Returns the invite link the seller sees."""
-    page.goto(page.url.split("#")[0] + "#/nuevo")
+    page.goto(page.url.split("#")[0] + "#/nuevo/general")
     page.fill("#titulo", title)
     page.fill("#monto", amount)
     return submit_deal(page)
@@ -270,7 +290,7 @@ def new_deal(page: Page, title: str, amount: str) -> str:
 def sign_out(page: Page) -> None:
     page.goto(page.url.split("#")[0] + "#/cuenta")
     btn(page, "Cerrar sesión").click()
-    expect(page.get_by_role("button", name="Ya tengo cuenta")).to_be_visible()
+    expect(page.get_by_role("button", name="Iniciar sesión")).to_be_visible()
 
 
 # ---------------------------------------------------------------- journeys
@@ -300,7 +320,7 @@ def passkey(run: Run) -> bool:
         def new_phone() -> None:  # no local tokens at all; only the passkey remembers the account
             page.evaluate("localStorage.clear()")
             page.goto(base)
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             btn(page, "Entrar con huella o cara").click()
             expect(page.get_by_role("heading", name="Hola, Ana Passkey")).to_be_visible()
 
@@ -319,7 +339,7 @@ def passkey(run: Run) -> bool:
         def buyer_opens() -> None:
             buyer.goto(invite[0])
             expect(buyer.get_by_role("heading", name="Bici de montaña")).to_be_visible()
-            expect(buyer.get_by_text("Contrato de confianza")).to_be_visible()
+            expect(buyer.get_by_role("heading", name="El contrato completo")).to_be_visible()
             expect(btn(buyer, "Firmar trato")).to_be_visible()
 
         run.step("buyer opens the invite without an account and sees the contract", buyer_opens)
@@ -343,6 +363,7 @@ def email(run: Run) -> bool:
                 page.fill("#nombre", "Ana Correo"),
                 page.fill("#correo", "ana@ejemplo.test"),
                 page.fill("#clave", "una-clave-larga-42"),
+                page.check("#acepto-privacidad"),
                 btn(page, "Crear cuenta").click(),
                 expect(page.get_by_role("heading", name="Revisa tu correo")).to_be_visible(),
             ),
@@ -354,6 +375,7 @@ def email(run: Run) -> bool:
             for i, digit in enumerate(run.server.mail_code("ana@ejemplo.test")):
                 boxes.nth(i).fill(digit)
             btn(page, "Confirmar correo").click()
+            leave_tour(page)
             expect(page.get_by_role("heading", name="Hola, Ana Correo")).to_be_visible()
 
         run.step("the mailed code confirms the email and enters", confirm)
@@ -363,7 +385,7 @@ def email(run: Run) -> bool:
         def wrong_password() -> None:
             page.evaluate("localStorage.clear()")
             page.goto(base)
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             page.fill("#correo", "ana@ejemplo.test")
             page.fill("#clave", "mal-clave-12345")
             btn(page, "Entrar").click()
@@ -440,7 +462,10 @@ def photos(run: Run) -> bool:
         page.goto(base)
         run.step(
             "continue without an account",
-            lambda: (page.get_by_role("button", name="Seguir sin cuenta").click(), page.goto(base + "/#/nuevo")),
+            lambda: (
+                page.get_by_role("button", name="Seguir sin cuenta").click(),
+                page.goto(base + "/#/nuevo/general"),
+            ),
         )
         import base64
 
@@ -481,6 +506,93 @@ def photos(run: Run) -> bool:
     return run.finish(failed, pages)
 
 
+def contract(run: Run) -> bool:
+    """An electronics deal made from the guided form: both parties sign with their names and the receipt shows
+    the contract's version, its hash and both names."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        seller = run.phone("seller")
+        pages.append(seller)
+        run.step(
+            "the four cards open the guided form",
+            lambda: (
+                seller.goto(base),
+                btn(seller, "Seguir sin cuenta").click(),
+                seller.goto(base + "/#/nuevo"),
+                expect(seller.locator("a.elige")).to_have_count(4),
+                seller.locator("a.elige", has_text="Electrónica").click(),
+                expect(seller.locator("#f-imei_or_serial")).to_be_visible(),
+            ),
+        )
+        run.shot(seller, "formulario-electronica")
+
+        def fill_and_create() -> None:
+            seller.fill("#f-brand", "Apple")
+            seller.fill("#f-model", "iPhone 13")
+            seller.fill("#f-imei_or_serial", "490154203237517")
+            seller.select_option("#f-condition", "GOOD")
+            seller.fill("#monto", "7000")
+            btn(seller, "Crear trato").click()
+            expect(seller.locator("#e-imei_or_serial")).to_contain_text("IMEI no es válido")
+            seller.fill("#f-imei_or_serial", "490154203237518")
+
+        run.step("a bad IMEI is refused with its own line and keeps the form", fill_and_create)
+        invite: list[str] = []
+        run.step("fixed, the deal is created", lambda: invite.append(submit_deal(seller)))
+        run.step(
+            "the sign screen leads with the summary, then the full contract",
+            lambda: (
+                expect(seller.get_by_role("heading", name="En pocas palabras")).to_be_visible(),
+                expect(seller.get_by_role("heading", name="El contrato completo")).to_be_visible(),
+            ),
+        )
+        run.shot(seller, "firma-contrato")
+        run.step("seller signs with a name", lambda: sign_contract(seller, name="Vera Vende"))
+        buyer = run.phone("buyer")
+        pages.append(buyer)
+        run.step(
+            "buyer opens the invite and signs with a name",
+            lambda: (
+                buyer.goto(invite[0]),
+                expect(btn(buyer, "Firmar trato")).to_be_visible(),
+                sign_contract(buyer, last=True, name="Luis Compra"),
+            ),
+        )
+        run.step(
+            "buyer pays, checks the item and shows the pass",
+            lambda: (
+                buyer.get_by_role("button", name=re.compile("Simular pago")).click(),
+                expect(buyer.get_by_role("heading", name="Tu dinero está guardado")).to_be_visible(),
+                [buyer.check(f"#c{i}") for i in range(3)],
+                btn(buyer, "Ya lo tengo, mostrar QR").click(),
+                expect(buyer.get_by_role("heading", name="Que quien vende lo escanee")).to_be_visible(),
+                seller.fill("#pase", (buyer.locator("details p.mono").text_content() or "").strip()),
+                btn(seller, "Confirmar con el código").click(),
+                expect(seller.get_by_role("heading", name=re.compile("Recibes"))).to_be_visible(),
+            ),
+        )
+
+        def receipt_shows_contract(who: str, page: Page) -> None:
+            page.reload()
+            page.get_by_role("link", name="Ver comprobante").click()
+            expect(page.get_by_text("Contrato de Electrónica, versión 1", exact=True)).to_be_visible()
+            expect(page.locator("#huella")).to_have_text(re.compile(r"^[0-9a-f]{64}$"))
+            expect(page.get_by_text("como «Vera Vende»")).to_be_visible()
+            expect(page.get_by_text("como «Luis Compra»")).to_be_visible()
+            run.shot(page, f"comprobante-contrato-{who}")
+
+        run.step(
+            "the seller's receipt shows version, hash and both names",
+            lambda: receipt_shows_contract("vendedor", seller),
+        )
+        run.step(
+            "the buyer's receipt shows version, hash and both names", lambda: receipt_shows_contract("comprador", buyer)
+        )
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
 def theme(run: Run) -> bool:
     """Cuenta > Ayuda opens in dark and in light; the two schemes paint different backgrounds."""
     failed, pages, backgrounds = None, [], {}
@@ -495,9 +607,10 @@ def theme(run: Run) -> bool:
 
             def help_open(p: Page = page, s: str = scheme) -> None:
                 p.goto(run.server.base + "/#/cuenta")
-                expect(p.get_by_role("heading", name="Ayuda")).to_be_visible()
+                open_section(p, "ayuda")
+                expect(p.get_by_role("heading", name="Cómo funciona")).to_be_visible()
                 p.get_by_text("¿Y si cambio de teléfono?").click()
-                expect(p.get_by_text("Entra con “Ya tengo cuenta”")).to_be_visible()
+                expect(p.get_by_text("Entra con “Iniciar sesión”")).to_be_visible()
                 backgrounds[s] = p.evaluate("getComputedStyle(document.body).backgroundColor")
 
             run.step(f"{scheme}: Ayuda answers open", help_open)
@@ -583,13 +696,12 @@ def pay_release(run: Run) -> bool:
 
         def second_view() -> None:  # the stored result, read through a different screen
             seller.goto(base + "/#/historial")
-            run_filter = seller.get_by_role("button", name="Cerrados")
-            run_filter.click()
             card = seller.get_by_role("article").filter(has_text="Bici de montaña")
             expect(card.get_by_text("Recibiste tu dinero.")).to_be_visible()
             card.get_by_text(re.compile(r"Movimientos \(\d+\)")).click()
             expect(card.get_by_text("Liberado a quien vende")).to_be_visible()
             seller.goto(base + "/#/cuenta")
+            open_section(seller, "tratos")
             expect(seller.locator("#reputacion")).to_have_text("1")
 
         run.step("Historial says 'Recibiste tu dinero.', lists the release, reputation is 1", second_view)
@@ -612,7 +724,7 @@ def recovery(run: Run) -> bool:
         def ask_link() -> None:
             page.evaluate("localStorage.clear()")
             page.goto(base)
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             page.fill("#correo", mail)
             page.get_by_role("button", name="¿Olvidaste tu contraseña?").click()
             expect(page.get_by_role("heading", name="Nueva contraseña")).to_be_visible()
@@ -637,7 +749,7 @@ def recovery(run: Run) -> bool:
         def reset() -> None:
             page.fill("#clave", second)
             btn(page, "Cambiar contraseña").click()
-            expect(page.get_by_role("heading", name="Cuenta")).to_be_visible()
+            expect(page.locator("#reputacion-etiqueta")).to_be_visible()
             expect(btn(page, "Cerrar sesión")).to_be_visible()
 
         run.step("a new password lands signed in on Cuenta", reset)
@@ -666,7 +778,7 @@ def recovery(run: Run) -> bool:
             page.evaluate("localStorage.clear()")
             page.goto(sign_out_url + "#/bienvenida")
             page.reload()
-            btn(page, "Ya tengo cuenta").click()
+            btn(page, "Iniciar sesión").click()
             page.fill("#correo", mail)
             page.fill("#clave", second)
             btn(page, "Entrar").click()
@@ -689,6 +801,7 @@ def proof(run: Run) -> bool:
 
         def open_proof() -> None:
             page.goto(base + "/#/cuenta")
+            open_section(page, "seguridad")
             btn(page, "Agregar este teléfono").click()
             expect(page.get_by_text("confirma que eres tú")).to_be_visible()
             expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
@@ -699,7 +812,9 @@ def proof(run: Run) -> bool:
         def wrong() -> None:
             page.get_by_label("Tu contraseña de ahora").fill("mal-clave-12345")
             btn(page, "Agregar este teléfono").click()
-            expect(page.locator("p.error[role=alert]")).to_contain_text("No pudimos confirmar que eres tú")
+            expect(page.locator('details[data-sec="seguridad"] p.error[role=alert]')).to_contain_text(
+                "No pudimos confirmar que eres tú"
+            )
             expect(page.get_by_label("Tu contraseña de ahora")).to_be_visible()
             expect(btn(page, "Agregar este teléfono")).to_be_enabled()
             _assert(page.get_by_text("Acceso 1").count() == 0, "a wrong proof added a passkey")
@@ -749,6 +864,7 @@ def email_change(run: Run) -> bool:
 
         def request_change() -> None:
             page.goto(base + "/#/cuenta")
+            open_section(page, "seguridad")
             expect(page.get_by_text(MASK[old], exact=True)).to_be_visible()  # Cuenta masks the address
             btn(page, "Cambiar correo").click()
             page.fill("#correo", new)
@@ -779,7 +895,7 @@ def email_change(run: Run) -> bool:
             for i, digit in enumerate(run.server.mail_code(new)):
                 boxes.nth(i).fill(digit)
             btn(page, "Confirmar correo").click()
-            expect(page.get_by_role("heading", name="Cuenta")).to_be_visible()
+            expect(page.locator("#reputacion-etiqueta")).to_be_visible()
 
         run.step("the code from the new address confirms and returns to Cuenta", confirm_code)
 
@@ -988,6 +1104,7 @@ def dispute(run: Run) -> bool:
             _assert(status == 200, f"POST /dev/mediator answered {status}")
             mediator.goto(base + "/#/cuenta")
             mediator.reload()
+            open_section(mediator, "mediacion")
             expect(mediator.locator("#ir-mediacion")).to_be_visible()
 
         run.step("a signed-in account is pinned as mediator: Cuenta offers Mediación", pin)
@@ -1073,10 +1190,84 @@ def dispute(run: Run) -> bool:
 
         def record_stays_zero() -> None:
             seller.goto(base + "/#/cuenta")
+            open_section(seller, "tratos")
             expect(seller.locator("#reputacion")).to_have_text("0")
 
         run.step("the seller's tratos cerrados sin disputa stays at 0", record_stays_zero)
         run.shot(seller, "cuenta-cero")
+    except Failed as f:
+        failed = f
+    return run.finish(failed, pages)
+
+
+def welcome(run: Run) -> bool:
+    """Bienvenida, the first-run tour and its pop-up in light and dark; "No volver a repetir" is kept by the account."""
+    base, failed, pages = run.server.base, None, []
+    try:
+        for scheme in ("light", "dark"):
+            page = run.phone(scheme, scheme=scheme, passkey=True)
+            pages.append(page)
+            run.step(
+                f"{scheme}: a signed-out person sees Bienvenida",
+                lambda p=page: (
+                    p.goto(base),
+                    expect(p.get_by_role("heading", name="Tu dinero, bien cuidado")).to_be_visible(),
+                    expect(btn(p, "Crear cuenta")).to_be_visible(),
+                    expect(btn(p, "Iniciar sesión")).to_be_visible(),
+                ),
+            )
+            run.shot(page, f"bienvenida-{scheme}")
+
+            def tour(p: Page = page) -> None:
+                p.goto(base)
+                btn(p, "Crear cuenta").click()
+                p.fill("#nombre", "Ana Recorrido")
+                p.check("#acepto-privacidad")
+                btn(p, "Crear con huella o cara").click()
+                expect(btn(p, "Saltar")).to_be_visible()
+                btn(p, "Siguiente").click()
+                expect(p.get_by_text("2 de 4", exact=True)).to_be_visible()
+
+            run.step(f"{scheme}: a new account lands on the tour", tour)
+            run.shot(page, f"recorrido-{scheme}")
+            run.step(
+                f"{scheme}: Saltar opens the pop-up",
+                lambda p=page: (btn(p, "Saltar").click(), expect(p.get_by_role("dialog")).to_be_visible()),
+            )
+            run.shot(page, f"popup-{scheme}")
+        page = pages[0]
+        run.step(
+            "Ahora no leaves, and the tour is back at the next sign-in",
+            lambda: (
+                btn(page, "Ahora no").click(),
+                expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
+                sign_out(page),
+                btn(page, "Iniciar sesión").click(),
+                btn(page, "Entrar con huella o cara").click(),
+                expect(btn(page, "Saltar")).to_be_visible(),
+            ),
+        )
+        run.step(
+            "No volver a repetir is kept: the next sign-in goes straight to Inicio",
+            lambda: (
+                btn(page, "Saltar").click(),
+                btn(page, "No volver a repetir").click(),
+                expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
+                sign_out(page),
+                btn(page, "Iniciar sesión").click(),
+                btn(page, "Entrar con huella o cara").click(),
+                expect(page.get_by_role("heading", name="Hola, Ana Recorrido")).to_be_visible(),
+            ),
+        )
+        run.step(
+            "Cuenta offers the tour again",
+            lambda: (
+                page.goto(base + "/#/cuenta"),
+                open_section(page, "ayuda"),
+                btn(page, "Ver el recorrido otra vez").click(),
+                expect(btn(page, "Saltar")).to_be_visible(),
+            ),
+        )
     except Failed as f:
         failed = f
     return run.finish(failed, pages)
@@ -1095,11 +1286,13 @@ JOURNEYS: dict[str, Callable[[Run], bool]] = {
     "email-change": email_change,
     "hide": hide,
     "photos": photos,
+    "contract": contract,
     "theme": theme,
     "pay-release": pay_release,
     "cancel": cancel,
     "receipt": receipt,
     "dispute": dispute,
+    "welcome": welcome,
 }
 
 

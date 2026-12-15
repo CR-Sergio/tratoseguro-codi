@@ -1,0 +1,15 @@
+{
+  "id": "F-37",
+  "sha": "89e2fe45f916090d1a7084e1f5c8b5508ba36940",
+  "branch": "agent/F-37-contracts-design",
+  "createdAt": "2026-12-09T03:08:22.574Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "1e307f3a3b4748b36bc3f0696190ecafb74214f918f2da0c4123410526234568",
+      "log": ".agents/runs/F-37/cmd-0.log"
+    }
+  ],
+  "ok": true
+}

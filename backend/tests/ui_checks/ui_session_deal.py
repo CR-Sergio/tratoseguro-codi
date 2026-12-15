@@ -19,7 +19,7 @@ def main() -> int:
             _, p = c.phone()
             guest(c, p)
             p.evaluate("localStorage.setItem('tratoseguro:account', JSON.stringify({session:'caducada', name:'Ana'}))")
-            p.goto(base + "/#/nuevo")
+            p.goto(base + "/#/nuevo/general")
             p.fill("#titulo", "Guitarra Yamaha")
             p.fill("#monto", "1500")
             p.get_by_role("button", name="Crear trato").click()

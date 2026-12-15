@@ -79,3 +79,18 @@ def parse_mediators(raw: str | None) -> dict[str, frozenset[str]]:
             )
         pinned.setdefault(account_id, set()).add(fingerprint)
     return {account_id: frozenset(ids) for account_id, ids in pinned.items()}
+
+
+PRIVACY_VERSION = "2026-12"  # the notice the web shows; bump it with the text, and everyone accepts again
+_CONTACT_EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]+(?:\.[^@\s.]+)+")
+
+
+def parse_contact_email(raw: str | None) -> str | None:
+    """The CDK context `contactEmail`: where the privacy notice tells people to send data requests. Optional and
+    public (it ships in config.json), so never a secret; a malformed one stops the synth."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    if len(text) > 254 or not _CONTACT_EMAIL.fullmatch(text):
+        raise ValueError(f"contactEmail={text!r} is not an email address; e.g. -c contactEmail=datos@example.com")
+    return text

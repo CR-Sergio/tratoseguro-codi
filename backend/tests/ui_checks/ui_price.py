@@ -18,7 +18,7 @@ def main() -> int:
         p.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/deals") else None)
 
         def fill(amount: str) -> None:
-            p.goto(base + "/#/nuevo")
+            p.goto(base + "/#/nuevo/general")
             p.fill("#titulo", "Guitarra Yamaha")
             p.fill("#monto", amount)
 
@@ -44,8 +44,8 @@ def main() -> int:
             for typed in ("1.234,5", "1,2,3", "0,500", "1.500", "12,"):
                 fill(typed)
                 p.get_by_role("button", name="Crear trato").click()
-                expect(p.locator("p.error")).not_to_be_empty(timeout=5000)
-                if "números" not in (p.locator("p.error").inner_text()):
+                expect(p.locator("#error-form")).not_to_be_empty(timeout=5000)
+                if "números" not in (p.locator("#error-form").inner_text()):
                     return f"{typed!r}: no Spanish hint"
             return None if len(posts) == before else "an ambiguous price created a deal"
 

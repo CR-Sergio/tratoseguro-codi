@@ -3,7 +3,8 @@ FakePey, the outbox drained after every request, and `POST /dev/pay/<dealId>` to
 way a bank app would. Run `pnpm dev`, then open http://localhost:8787 (passkeys refuse IP addresses, so not 127.0.0.1).
 A phone on the same Wi-Fi (HOST=0.0.0.0) is plain http: invite links work,
 passkeys do not. One minute stands in for one hour of the deal's windows (DEMO_HOUR_MS).
-MAX_AMOUNT_MXN=100 lowers the per-deal cap and DEMO=1 shows the demo notice, as on the deployed app."""
+MAX_AMOUNT_MXN=100 lowers the per-deal cap, DEMO=1 shows the demo notice and CONTACT_EMAIL=<address> names the
+privacy contact, as on the deployed app."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from moto import mock_aws
 from trato.adapters.aws import SimulatedPayout
 from trato.adapters.fakes import FakeMailer, FakePey, FakePhotoStore, FakeScheduler
 from trato.adapters.store import DealStore
-from trato.config import key_fingerprint, parse_max_amount
+from trato.config import PRIVACY_VERSION, key_fingerprint, parse_contact_email, parse_max_amount
 from trato.domain.model import AwaitingFunds
 from trato.domain.money import parse_mxn, to_decimal_string
 from trato.handlers import api, outbox, pey_webhook, wiring
@@ -179,7 +180,19 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/config.json":
             cap = to_decimal_string(self.dev.max_amount)
             disputes = bool(wiring.get().mediators)
-            return self._json(200, {"apiUrl": "", "dev": True, "demo": DEMO, "disputes": disputes, "maxAmount": cap})
+            contact = parse_contact_email(os.environ.get("CONTACT_EMAIL"))
+            return self._json(
+                200,
+                {
+                    "apiUrl": "",
+                    "dev": True,
+                    "demo": DEMO,
+                    "disputes": disputes,
+                    "maxAmount": cap,
+                    "privacyVersion": PRIVACY_VERSION,
+                    **({"contactEmail": contact} if contact else {}),
+                },
+            )
         rel = self.path.split("?")[0].split("#")[0].lstrip("/") or "index.html"
         target = (WEB / rel).resolve()
         if WEB not in target.parents or not target.is_file():
@@ -200,6 +213,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(status, body)
         if self.path.startswith(("/deals", "/auth/", "/me", "/photos", "/mediation/")):
             return self._api("POST")
+        return self._json(404, {"error": "no such route"})
+
+    def do_PATCH(self) -> None:
+        self._write("PATCH")
+
+    def do_PUT(self) -> None:
+        self._write("PUT")
+
+    def do_DELETE(self) -> None:
+        self._write("DELETE")
+
+    def _write(self, method: str) -> None:
+        if self.path.startswith(("/deals", "/auth/", "/me", "/photos", "/mediation/")):
+            return self._api(method)
         return self._json(404, {"error": "no such route"})
 
     def log_message(self, format: str, *args: Any) -> None:

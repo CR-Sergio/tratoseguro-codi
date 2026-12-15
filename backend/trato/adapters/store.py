@@ -12,6 +12,7 @@ DEDUP#<key>         DEDUP                      webhook-id / pey transactionId al
 UNMATCHED#<id>      UNMATCHED                  verified payment we could not apply (ops review)
 DEAL#<id>           CASE#<ver>#<n>             one dispute entry, put only if absent (statement, photos, by, at)
 DISPUTES            <openedAt:013d>#<dealId>   index of disputes, put only if absent
+DEAL#<id>           SIG#<party>                who signed: name, checkbox, template, version, ip, user agent
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from trato.domain.model import (
     Notify,
     OutboxEffect,
     Party,
+    RecordSignature,
     RequestCodiCharge,
     RequestPayout,
     ScheduleTimer,
@@ -63,6 +65,24 @@ def _plain(item: dict[str, Any]) -> dict[str, Any]:
 
 def _deal_json(deal: Deal) -> str:
     return json.dumps(encode(replace(deal, version=0)))
+
+
+def _signature_row(pk: str, effect: RecordSignature) -> dict[str, Any]:
+    e = effect.evidence
+    return {
+        "pk": pk,
+        "sk": f"SIG#{effect.party}",
+        "party": effect.party,
+        "termsHash": effect.terms_hash,
+        "template": effect.template,
+        "version": effect.version,
+        "agreed": e.agreed,
+        "name": e.name,
+        "ip": e.ip,
+        "userAgent": e.user_agent,
+        "accountId": e.account_id,
+        "at": effect.at,
+    }
 
 
 class DealStore:
@@ -120,6 +140,10 @@ class DealStore:
             {"by": str(i["by"]), "statement": str(i["statement"]), "photos": tuple(i["photos"]), "at": int(i["at"])}
             for i in self._query(deal_id, "CASE#")
         ]
+
+    def signatures(self, deal_id: str) -> dict[Party, dict[str, Any]]:
+        """Each party's signing evidence, by party. The ip, user agent and account id are for trato.ops only."""
+        return {cast(Party, str(i["party"])): i for i in self._query(deal_id, "SIG#")}
 
     def disputes(self) -> list[str]:
         """Deal ids of every dispute ever opened, newest first."""
@@ -220,6 +244,8 @@ class DealStore:
                     ops.append(
                         self._put({"pk": "DISPUTES", "sk": f"{effect.opened_at:013d}#{before.id}", "dealId": before.id})
                     )
+                case RecordSignature():
+                    ops.append(self._put(_signature_row(pk, effect)))
                 case RequestCodiCharge() | ScheduleTimer() | RequestPayout() | Notify():
                     ops.append(self._outbox(pk, f"OUTBOX#{ver}#{n:03d}", before.id, effect))
         first_dedupe = len(ops)

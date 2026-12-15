@@ -68,6 +68,14 @@ CONTROLS = (
         "FAILED",
     ),
     Control(
+        "the terms hash leaves out the clause text",
+        TRANSITION,
+        'terms["contract"] = canonical(t.contract)',
+        'terms["contract"] = canonical(replace(t.contract, clauses=()))',
+        f"{PY} tools/check_py.py pytest",
+        "FAILED",
+    ),
+    Control(
         "post() builds an unbalanced ledger transaction",
         Path("backend/trato/domain/ledger.py"),
         "(Entry(debit, Mxn(total)), *legs)",

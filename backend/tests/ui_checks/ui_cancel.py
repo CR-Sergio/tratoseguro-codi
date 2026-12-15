@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import sys
 
-from harness import create_deal, guest, run, session
+from harness import create_deal, guest, run, session, sign
 from playwright.sync_api import Page, expect
 
 
@@ -34,13 +34,11 @@ def main() -> int:
             _, seller = c.phone()
             guest(c, seller)
             deal_id, d = create_deal(c, seller)
-            seller.check("#acepto")
-            seller.get_by_role("button", name="Firmar trato").click()
+            sign(seller, "Ana Pérez")
             _, buyer = c.phone()
             buyer.goto(f"{base}/#deal={deal_id}&invite={d['invite']}")
             expect(buyer.get_by_role("button", name="Firmar trato")).to_be_visible()
-            buyer.check("#acepto")
-            buyer.get_by_role("button", name="Firmar trato").click()
+            sign(buyer, "Luis Gómez")
             expect(seller.get_by_role("heading", name="Los dos firmaron")).to_be_visible(timeout=20000)
             c.shot(seller, "cancel-awaiting-funds")
             expect(buyer.get_by_role("button", name="Cancelar trato")).to_be_visible()
@@ -56,12 +54,10 @@ def main() -> int:
             _, seller = c.phone()
             guest(c, seller)
             deal_id, d = create_deal(c, seller)
-            seller.check("#acepto")
-            seller.get_by_role("button", name="Firmar trato").click()
+            sign(seller, "Ana Pérez")
             _, buyer = c.phone()
             buyer.goto(f"{base}/#deal={deal_id}&invite={d['invite']}")
-            buyer.check("#acepto")
-            buyer.get_by_role("button", name="Firmar trato").click()
+            sign(buyer, "Luis Gómez")
             expect(seller.get_by_role("heading", name="Los dos firmaron")).to_be_visible(timeout=20000)
             return deal_id, seller, buyer
 

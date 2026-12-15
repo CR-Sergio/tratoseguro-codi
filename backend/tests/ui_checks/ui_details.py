@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import sys
 
-from harness import Ctx, guest, run, session
+from harness import Ctx, guest, leave_tour, open_section, run, session
 from playwright.sync_api import BrowserContext, Page, expect
 
 PASSWORD = "una-clave-larga-42"
@@ -49,16 +49,19 @@ def passkey_then_email(c: Ctx, email: str) -> Page:
     p.goto(c.server.base)
     p.get_by_role("button", name="Crear cuenta", exact=True).click()
     p.fill("#nombre", "Pablo")
+    p.check("#acepto-privacidad")
     p.get_by_role("button", name="Crear con huella o cara").click()
+    leave_tour(p)
     expect(p.get_by_role("heading", name="Hola, Pablo")).to_be_visible()
     p.goto(c.server.base + "/#/cuenta")
+    open_section(p, "seguridad")
     p.fill("#correo", email)
     p.fill("#clave", PASSWORD)
     p.get_by_role("button", name="Agregar correo", exact=True).click()
     p.get_by_role("button", name="Confirmar con mi huella").click()
     expect(p.get_by_text("Te mandamos un código")).to_be_visible()
     type_code(p, code_for(c, email))
-    expect(p.get_by_role("heading", name="Cuenta")).to_be_visible()
+    expect(p.locator("#reputacion-etiqueta")).to_be_visible()
     return p
 
 
@@ -69,12 +72,14 @@ def email_born(c: Ctx, email: str) -> Page:
     p.fill("#nombre", "Olga")
     p.fill("#correo", email)
     p.fill("#clave", PASSWORD)
+    p.check("#acepto-privacidad")
     p.get_by_role("button", name="Crear cuenta", exact=True).click()
     expect(p.get_by_role("heading", name="Revisa tu correo")).to_be_visible()
     type_code(p, code_for(c, email))
+    leave_tour(p)
     expect(p.get_by_role("heading", name="Hola, Olga")).to_be_visible()
     p.goto(c.server.base + "/#/cuenta")
-    expect(p.get_by_role("heading", name="Cuenta")).to_be_visible()
+    expect(p.locator("#reputacion-etiqueta")).to_be_visible()
     return p
 
 
@@ -85,6 +90,7 @@ def main() -> int:
         olga = email_born(c, "olga@ejemplo.test")
 
         def toast_clears_tabs() -> str | None:
+            open_section(olga, "perfil")
             olga.fill("#nombre", "Olga Dos")
             olga.get_by_role("button", name="Guardar nombre").click()
             toast = olga.locator("#toast")
@@ -104,6 +110,7 @@ def main() -> int:
 
         def cancel_link_step() -> str | None:
             olga.goto(base + "/#/cuenta")
+            open_section(olga, "seguridad")
             olga.get_by_role("button", name="Cambiar correo", exact=True).click()
             olga.fill("#correo", "marta@ejemplo.test")
             olga.fill("#clave", "clave-nueva-larga-55")
@@ -122,6 +129,7 @@ def main() -> int:
 
         def cancel_code_step() -> str | None:
             pablo.goto(base + "/#/cuenta")
+            open_section(pablo, "seguridad")
             pablo.get_by_role("button", name="Cambiar correo", exact=True).click()
             pablo.fill("#correo", "luz@ejemplo.test")
             pablo.fill("#clave", "clave-nueva-larga-55")
@@ -137,11 +145,13 @@ def main() -> int:
 
         def remove_only_when_allowed() -> str | None:
             pablo.goto(base + "/#/cuenta")
+            open_section(pablo, "seguridad")
             expect(pablo.get_by_role("button", name="Cambiar correo", exact=True)).to_be_visible()
             c.shot(pablo, "3a-cuenta-can-remove")
             if pablo.get_by_role("button", name="Quitar correo").count() != 1:
                 return "passkey older than the email: Quitar correo is missing"
             olga.goto(base + "/#/cuenta")
+            open_section(olga, "seguridad")
             expect(olga.get_by_role("button", name="Cambiar correo", exact=True)).to_be_visible()
             c.shot(olga, "3b-cuenta-cannot-remove")
             if olga.get_by_role("button", name="Quitar correo").count() != 0:
@@ -152,7 +162,7 @@ def main() -> int:
         def price_confirmation() -> str | None:
             _, g = c.phone()
             guest(c, g)
-            g.goto(base + "/#/nuevo")
+            g.goto(base + "/#/nuevo/general")
             g.fill("#titulo", "Guitarra Yamaha")
             g.fill("#monto", "0,50")
             g.get_by_role("button", name="Crear trato").click()
