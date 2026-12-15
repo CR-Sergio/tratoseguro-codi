@@ -1851,8 +1851,11 @@ async function cuenta(id) {
         me.account.email
           ? h("p", { class: "chico", id: "avisos-correo" }, `Te escribimos a ${me.account.email} cuando te toca actuar en un trato, cuando entra un pago y cuando cambia tu acceso o tu CLABE. Por ahora no hay avisos que apagar.`)
           : h("p", { class: "chico", id: "avisos-correo" }, "Tu cuenta no tiene correo, así que no te mandamos avisos. Agrega uno en Seguridad y acceso para recibirlos."),
-        h("p", { class: "aviso aviso-alerta" }, h("b", {}, "Dinero simulado. "),
-          "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie.")),
+        config.demo
+          ? h("p", { class: "aviso aviso-alerta", id: "aviso-dinero" }, h("b", {}, "Demo del hackatón. "),
+              "Los cobros CoDi son reales: usa montos pequeños. La liberación del dinero es simulada: la transferencia de salida la hace una persona.")
+          : h("p", { class: "aviso aviso-alerta", id: "aviso-dinero" }, h("b", {}, "Dinero simulado. "),
+              "Esta es una versión de prueba: el dinero en custodia es simulado y no se mueve dinero real de nadie.")),
       me.account.mediator
         ? section("mediacion", ICONS.balanza, "i-trato", "Mediación", "Solo para mediadores",
             h("p", { class: "chico" }, "Eres parte del equipo que decide las disputas."),
