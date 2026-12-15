@@ -1,0 +1,37 @@
+{
+  "id": "B-9",
+  "sha": "58f988378132e53519de4b19b61a1bfb3a3367cd",
+  "branch": "agent/B-9-lambdas-crash-without-photos-bucket",
+  "createdAt": "2026-12-15T00:36:03.906Z",
+  "commands": [
+    {
+      "cmd": "pnpm check:fast",
+      "exitCode": 0,
+      "outputSha256": "d1d364751e6b161b0187d7ed20ea8528cd076008dc376828d5e5dfeb8fa88025",
+      "log": ".agents/runs/B-9/cmd-0.log"
+    }
+  ],
+  "bug": {
+    "test": "infra/tests/test_stack_cold_start.py",
+    "base": "9bc8851ff76c7cb51c1207fe826a3d6bd35825dc",
+    "before": {
+      "cmd": ".venv/bin/pytest infra/tests/test_stack_cold_start.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-9-fail-1797294955491.xml\"",
+      "exitCode": 1,
+      "outputSha256": "c793450bbb1bcac9bf6c02e070378391155437fc0d6fdf36334a309f35a44873",
+      "log": ".agents/runs/B-9/fail.log",
+      "failed": 3,
+      "passed": 2,
+      "suitesNotLoaded": 0
+    },
+    "after": {
+      "cmd": ".venv/bin/pytest infra/tests/test_stack_cold_start.py -p no:cacheprovider --junitxml=\"/tmp/receipt-B-9-pass-1797294959757.xml\"",
+      "exitCode": 0,
+      "outputSha256": "b9b2d4d654c38081d121ba485a99cc3b7548826d8fe8171764b8a08b446cbd9e",
+      "log": ".agents/runs/B-9/pass.log",
+      "failed": 0,
+      "passed": 5,
+      "suitesNotLoaded": 0
+    }
+  },
+  "ok": true
+}

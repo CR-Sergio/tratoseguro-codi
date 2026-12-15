@@ -95,6 +95,6 @@ def get() -> Deps:
             mediators=mediators,
             web_origin=os.environ.get("WEB_ORIGIN", "").rstrip("/"),
             mailer=SesMailer(os.environ.get("MAIL_FROM", "")),
-            photos=S3PhotoStore(os.environ["PHOTOS_BUCKET"]),
+            photos=S3PhotoStore(os.environ.get("PHOTOS_BUCKET", "")),  # only the API Lambda holds the bucket
         )
     return _deps
